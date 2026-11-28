@@ -164,6 +164,9 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("menu_clicks", true));
         overlay.setRearViewMirrorEnabled(preferences.getBoolean("rear_view_mirror", true));
         overlay.setSfxVolume(preferences.getFloat("sfx_volume", 0.6f));
+        float speedSensitiveSteering = clamp(
+                preferences.getFloat("speed_sensitive_steering", 0.50f), 0f, 1f);
+        overlay.setSpeedSensitiveSteering(speedSensitiveSteering);
         gpLeftDeadzone = clamp(preferences.getFloat("gp_deadzone_left", 0.18f),
                 0f, HudOverlay.MAX_STICK_DEADZONE);
         gpRightDeadzone = clamp(preferences.getFloat("gp_deadzone_right", 0.25f),
@@ -176,6 +179,7 @@ public final class GameController implements HudOverlay.Actions {
         synchronized (simulation) {
             simulation.selectVehicle(savedVehicleType);
             simulation.setManualGearbox(preferences.getBoolean("manual_gearbox", false));
+            simulation.car.speedSensitiveSteering = speedSensitiveSteering;
             vehicleSetup.apply(simulation.car);
         }
         overlay.setVehicleType(savedVehicleType);
@@ -1292,6 +1296,25 @@ public final class GameController implements HudOverlay.Actions {
     public void onSteeringSensitivityChanged(float sensitivity) {
         preferences.putFloat("steering_sensitivity", sensitivity);
         preferences.flush();
+    }
+
+    @Override
+    public void onSpeedSensitiveSteeringChanged(float value) {
+        float clamped = clamp(value, 0f, 1f);
+        synchronized (simulation) {
+            simulation.car.speedSensitiveSteering = clamped;
+        }
+        preferences.putFloat("speed_sensitive_steering", clamped);
+        preferences.flush();
+    }
+
+    @Override
+    public void onParkingBrakeToggle() {
+        synchronized (simulation) {
+            simulation.toggleParkingBrake();
+        }
+        if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+        host.requestOverlayRedraw();
     }
 
     @Override

@@ -9,7 +9,90 @@ public final class VehicleSetupTest {
         settingsRespectGarageLimits();
         assistActiveFlagsReflectInterventionAndToggles();
         ignitionToggleStopsAndRestartsEngine();
+        speedSensitiveSteeringControlsHighSpeedTurn();
+        handbrakeLatchesWhenStationaryAndIsMomentaryWhenMoving();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void speedSensitiveSteeringControlsHighSpeedTurn() {
+        float steerAtMax = measureHighSpeedSteerAngle(1.0f);
+        float steerAtMid = measureHighSpeedSteerAngle(0.5f);
+        float steerAtOff = measureHighSpeedSteerAngle(0.0f);
+        check(steerAtMid > steerAtMax * 2.2f,
+                "50% speed-sensitive steering should allow noticeably more high-speed steering than 100%: "
+                        + steerAtMid + " vs " + steerAtMax);
+        check(steerAtOff > steerAtMid * 2.2f,
+                "0% (OFF) speed-sensitive steering should allow much more high-speed steering than 50%: "
+                        + steerAtOff + " vs " + steerAtMid);
+    }
+
+    private static float measureHighSpeedSteerAngle(float speedSensitivity) {
+        Simulation simulation = new Simulation();
+        simulation.selectVehicle(2);
+        simulation.car.upgradeEngine = 5;
+        simulation.car.upgradeTurbo = 5;
+        simulation.car.speedSensitiveSteering = speedSensitivity;
+        for (Simulation.TrafficCar traffic : simulation.trafficCars) traffic.active = false;
+        simulation.car.x = 0f;
+        simulation.car.z = 1100f;
+        simulation.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        for (int i = 0; i < 600 && simulation.car.speedKmh < 160f; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        check(simulation.car.speedKmh >= 150f,
+                "coupe should reach high speed before steering probe: " + simulation.car.speedKmh);
+        controls.throttle = 0.25f;
+        controls.steer = 1f;
+        for (int i = 0; i < 30; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        return Math.abs(simulation.car.visualSteerAngle);
+    }
+
+    private static void handbrakeLatchesWhenStationaryAndIsMomentaryWhenMoving() {
+        Simulation simulation = new Simulation();
+        for (Simulation.TrafficCar traffic : simulation.trafficCars) traffic.active = false;
+        Simulation.Controls controls = new Simulation.Controls();
+
+        // Stationary tap latches the parking brake ON even after release.
+        check(!simulation.car.parkingBrakeLatched, "parking brake starts released");
+        controls.handbrake = 1f;
+        simulation.step(1f / 60f, controls);
+        check(simulation.car.parkingBrakeLatched,
+                "pressing handbrake while stationary should latch parking brake");
+        controls.handbrake = 0f;
+        for (int i = 0; i < 30; i++) simulation.step(1f / 60f, controls);
+        check(simulation.car.parkingBrakeLatched,
+                "parking brake must stay latched after releasing the button");
+
+        // Second tap releases the parking brake cleanly.
+        controls.handbrake = 1f;
+        simulation.step(1f / 60f, controls);
+        check(!simulation.car.parkingBrakeLatched,
+                "pressing handbrake again should release the latched parking brake");
+        controls.handbrake = 0f;
+        simulation.step(1f / 60f, controls);
+        check(!simulation.car.parkingBrakeLatched,
+                "parking brake should stay released after unlatching");
+
+        // Accelerate to moving speed, then pull and release handbrake: must be temporary only.
+        controls.throttle = 1f;
+        for (int i = 0; i < 120; i++) simulation.step(1f / 60f, controls);
+        check(simulation.car.speedKmh > 25f,
+                "car should be moving before momentary handbrake check");
+        controls.throttle = 0f;
+        controls.handbrake = 1f;
+        for (int i = 0; i < 15; i++) {
+            simulation.step(1f / 60f, controls);
+            check(!simulation.car.parkingBrakeLatched,
+                    "pulling handbrake while moving must not latch parking brake");
+        }
+        controls.handbrake = 0f;
+        simulation.step(1f / 60f, controls);
+        check(!simulation.car.parkingBrakeLatched,
+                "releasing moving handbrake must leave parking brake unlatched");
     }
 
     private static void ignitionToggleStopsAndRestartsEngine() {

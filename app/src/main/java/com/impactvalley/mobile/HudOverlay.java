@@ -49,6 +49,8 @@ public final class HudOverlay {
         void onIgnitionButtonUp();
         void onIgnitionButtonCancel();
         void onSteeringSensitivityChanged(float sensitivity);
+        void onSpeedSensitiveSteeringChanged(float value);
+        void onParkingBrakeToggle();
         void onGamepadDeadzoneChanged(float leftDeadzone, float rightDeadzone);
         void onGamepadRecenterRequested();
         void onSoundVolumeChanged(float volume);
@@ -176,6 +178,7 @@ public final class HudOverlay {
     private static final int ROLE_RIGHT_DEADZONE = 14;
     private static final int ROLE_SFX_VOLUME = 15;
     private static final int ROLE_IGNITION = 16;
+    private static final int ROLE_SPEED_STEERING = 17;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
@@ -244,6 +247,7 @@ public final class HudOverlay {
     private float brakeFluidC;
     private float brakePedalFactor = 1f;
     private float sensitivity = 0.68f;
+    private float speedSensitiveSteering = 0.50f;
     private float leftStickDeadzone = 0.18f;
     private float rightStickDeadzone = 0.25f;
     private float volume = 0.8f;
@@ -350,6 +354,11 @@ public final class HudOverlay {
     }
     public int getControlMode() { return controlMode; }
     public float getSteeringSensitivity() { return sensitivity; }
+    public float getSpeedSensitiveSteering() { return speedSensitiveSteering; }
+    public void setSpeedSensitiveSteering(float value) {
+        this.speedSensitiveSteering = clamp(value, 0f, 1f);
+        invalidate();
+    }
     public float getLeftStickDeadzone() { return leftStickDeadzone; }
     public float getRightStickDeadzone() { return rightStickDeadzone; }
 
@@ -1310,26 +1319,37 @@ public final class HudOverlay {
                     "AUTO WIPERS", "Clears rain off the cockpit windshield");
             optionTwo(canvas, SETTINGS_CTRL_X, 734f, "OFF", "ON", autoWipersEnabled);
         } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-            drawSettingCard(canvas, cardL, 398f, cardR, 504f,
+            drawSettingCard(canvas, cardL, 392f, cardR, 484f,
                     "STEERING MODE", "Touch buttons, wheel, tilt or gamepad");
-            optionRow(canvas, SETTINGS_CTRL_X, 425f,
+            optionRow(canvas, SETTINGS_CTRL_X, 412f,
                     new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER", "GAMEPAD"},
                     controlMode);
 
-            drawSettingCard(canvas, cardL, 522f, cardR, 628f,
+            drawSettingCard(canvas, cardL, 495f, cardR, 587f,
                     "CONTROL PLACEMENT", "Spacing for touch steering & pedals");
-            optionRow(canvas, SETTINGS_CTRL_X, 549f,
+            optionRow(canvas, SETTINGS_CTRL_X, 515f,
                     new String[]{"COMPACT", "STANDARD", "SPREAD"}, controlLayout);
 
-            drawSettingCard(canvas, cardL, 646f, cardR, 752f,
+            drawSettingCard(canvas, cardL, 598f, cardR, 690f,
                     "TRANSMISSION MODE", "Automatic or manual sequential shifts");
-            optionTwo(canvas, SETTINGS_CTRL_X, 673f, "AUTOMATIC", "SEQUENTIAL", manualGearbox);
+            optionTwo(canvas, SETTINGS_CTRL_X, 618f, "AUTOMATIC", "SEQUENTIAL", manualGearbox);
 
-            drawSettingCard(canvas, cardL, 770f, cardR, 876f,
+            drawSettingCard(canvas, cardL, 701f, cardR, 793f,
                     "STEERING SENSITIVITY", "Steering responsiveness & turn-in");
-            drawSlider(canvas, SETTINGS_CTRL_X, 797f, SETTINGS_SLIDER_RIGHT, sensitivity, CYAN);
+            drawSlider(canvas, SETTINGS_CTRL_X, 721f, SETTINGS_SLIDER_RIGHT, sensitivity, CYAN);
             label(canvas, Math.round(sensitivity * 100f) + "%",
-                    SETTINGS_SLIDER_RIGHT + 45f, 832f, 25f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+                    SETTINGS_SLIDER_RIGHT + 45f, 756f, 25f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+
+            drawSettingCard(canvas, cardL, 804f, cardR, 896f,
+                    "SPEED-SENSITIVE STEERING", "Reduces steer angle at high speed (0% = OFF)");
+            drawSlider(canvas, SETTINGS_CTRL_X, 824f, SETTINGS_SLIDER_RIGHT,
+                    speedSensitiveSteering, CYAN);
+            String speedSteerLabel = speedSensitiveSteering <= 0.005f ? "OFF"
+                    : Math.round(speedSensitiveSteering * 100f) + "%";
+            label(canvas, speedSteerLabel,
+                    SETTINGS_SLIDER_RIGHT + 45f, 859f, 25f,
+                    speedSensitiveSteering <= 0.005f ? ORANGE : CYAN,
+                    faceBold, UiCanvas.ALIGN_LEFT);
         } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
             boolean highlightWarn = controlMode == CONTROLS_GAMEPAD && !gamepadConnected;
             int statusAccent = gamepadConnected ? LIME
@@ -1847,6 +1867,7 @@ public final class HudOverlay {
         boolean ignitionOn;
         boolean engineRunning;
         float starterSeconds;
+        boolean parkingBrakeLatched;
         synchronized (simulation) {
             speed = simulation.car.speedKmh;
             rpm = simulation.car.rpm;
@@ -1877,6 +1898,7 @@ public final class HudOverlay {
             ignitionOn = simulation.car.ignitionOn;
             engineRunning = simulation.car.engineRunning;
             starterSeconds = simulation.car.starterSeconds;
+            parkingBrakeLatched = simulation.car.parkingBrakeLatched;
             for (int i = 0; i < simulation.trafficCars.length; i++) {
                 Simulation.TrafficCar traffic = simulation.trafficCars[i];
                 trafficMapCoordinates[i * 2] = traffic.active ? traffic.x : Float.NaN;
@@ -1919,13 +1941,16 @@ public final class HudOverlay {
         drawAssistIndicators(canvas, absOn, absIntervening,
                 tcsOn, tcsIntervening, stabilityEnabled, stabilityIntervening);
         drawIgnitionIndicator(canvas, ignitionOn, engineRunning, starterSeconds, engine);
+        if (parkingBrakeLatched) {
+            drawParkingBrakeIndicator(canvas);
+        }
         drawChallengeHud(canvas, w);
         if (renderer.cameraMode != 2) {
             drawGauge(canvas, w * 0.55f, h - 207f, Math.abs(speed), rpm, gear,
                     selectedVehicle, ecuStage, manualGearbox,
                     ignitionOn, engineRunning, starterSeconds, engine);
         }
-        drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds);
+        drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
     }
 
     private void drawAssistIndicators(UiCanvas canvas,
@@ -2077,6 +2102,14 @@ public final class HudOverlay {
                 ? ORANGE : MUTED;
         label(canvas, hintText, (left + right) * 0.5f, 386f, 12.5f, hintColor,
                 faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void drawParkingBrakeIndicator(UiCanvas canvas) {
+        round(canvas, 578f, 404f, 812f, 452f, 16f, UiCanvas.argb(215, 92, 22, 20));
+        strokeRound(canvas, 578f, 404f, 812f, 452f, 16f, RED, 2.4f);
+        circle(canvas, 604f, 428f, 6.5f, RED);
+        label(canvas, "PARK BRAKE", 622f, 435f, 19.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "ON", 796f, 435f, 18f, RED, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
     private void drawReplay(UiCanvas canvas) {
@@ -2544,11 +2577,11 @@ public final class HudOverlay {
     }
 
     private void drawDrivingControls(UiCanvas canvas, String shiftWarning,
-                                     float shiftWarningSeconds) {
+                                     float shiftWarningSeconds, boolean parkingBrakeLatched) {
         float h = canvasHeight;
         float w = canvasWidth;
         if (controlMode == CONTROLS_GAMEPAD) {
-            drawGamepadDrivingHud(canvas, shiftWarning, shiftWarningSeconds);
+            drawGamepadDrivingHud(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
             return;
         }
         float leftX = steerLeftX();
@@ -2602,8 +2635,10 @@ public final class HudOverlay {
         label(canvas, manualGearbox ? "STOP" : "REVERSE", brakeX(), h - 126f, 17f, WHITE,
                 faceBold, UiCanvas.ALIGN_CENTER);
         control(canvas, gasX(), h - 180f, 119f, "GO", gasPressed, CYAN);
-        control(canvas, w - 190f, h - 425f, 74f, "HB", handbrakePressed, ORANGE);
-        label(canvas, "HANDBRAKE", w - 190f, h - 331f, 17f, WHITE,
+        control(canvas, w - 190f, h - 425f, 74f, parkingBrakeLatched ? "PARK" : "HB",
+                handbrakePressed || parkingBrakeLatched, parkingBrakeLatched ? RED : ORANGE);
+        label(canvas, parkingBrakeLatched ? "PARKING BRAKE" : "HANDBRAKE",
+                w - 190f, h - 331f, 17f, parkingBrakeLatched ? RED : WHITE,
                 faceBold, UiCanvas.ALIGN_CENTER);
         if (manualGearbox) {
             float shiftX = shiftX();
@@ -2621,7 +2656,7 @@ public final class HudOverlay {
     }
 
     private void drawGamepadDrivingHud(UiCanvas canvas, String shiftWarning,
-                                       float shiftWarningSeconds) {
+                                       float shiftWarningSeconds, boolean parkingBrakeLatched) {
         float h = canvasHeight;
         float w = canvasWidth;
         float left = 45f;
@@ -2636,7 +2671,10 @@ public final class HudOverlay {
         label(canvas, gamepadConnected ? "GAMEPAD" : "NO GAMEPAD",
                 left + 44f, top + 35f, 20f, gamepadConnected ? LIME : ORANGE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        if (gamepadHandbrakePreview > 0.5f) {
+        if (parkingBrakeLatched) {
+            label(canvas, "PARK BRAKE", right - 22f, top + 35f, 19f,
+                    RED, faceBold, UiCanvas.ALIGN_RIGHT);
+        } else if (gamepadHandbrakePreview > 0.5f) {
             label(canvas, "HANDBRAKE", right - 22f, top + 35f, 19f,
                     ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
         } else if (manualGearbox) {
@@ -2858,6 +2896,8 @@ public final class HudOverlay {
             lastOrbitY = y;
         } else if (role == ROLE_SENSITIVITY) {
             setSensitivity((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
+        } else if (role == ROLE_SPEED_STEERING) {
+            setSpeedSteering((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
         } else if (role == ROLE_VOLUME) {
             setVolume((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
         } else if (role == ROLE_SFX_VOLUME) {
@@ -2941,6 +2981,16 @@ public final class HudOverlay {
             pointers.put(id, ROLE_IGNITION);
             if (firstPress) actions.onIgnitionButtonDown();
             return;
+        }
+        if (in(x, y, 578f, 404f, 812f, 452f)) {
+            boolean latched;
+            synchronized (simulation) {
+                latched = simulation.car.parkingBrakeLatched;
+            }
+            if (latched) {
+                actions.onParkingBrakeToggle();
+                return;
+            }
         }
         if (controlMode == CONTROLS_GAMEPAD) {
             if (y > 115f && !hasRole(ROLE_ORBIT)) {
@@ -3323,7 +3373,7 @@ public final class HudOverlay {
                     }
                 }
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-                if (between(y, 425f, 477f) && x >= cx && x <= cx + 1028f) {
+                if (between(y, 412f, 464f) && x >= cx && x <= cx + 1028f) {
                     int column = (int) ((x - cx) / 208f);
                     if (column >= 0 && column <= CONTROLS_GAMEPAD
                             && x <= cx + column * 208f + 196f) {
@@ -3333,14 +3383,14 @@ public final class HudOverlay {
                         sliderSteer = 0f;
                         actions.onControlModeChanged(controlMode);
                     }
-                } else if (between(y, 549f, 601f) && x >= cx && x <= cx + 990f) {
+                } else if (between(y, 515f, 567f) && x >= cx && x <= cx + 990f) {
                     int column = (int) ((x - cx) / 340f);
                     if (column >= 0 && column < 3 && x <= cx + column * 340f + 310f) {
                         menuClick();
                         controlLayout = column;
                         actions.onControlLayoutChanged(controlLayout);
                     }
-                } else if (between(y, 673f, 725f)) {
+                } else if (between(y, 618f, 670f)) {
                     boolean next = manualGearbox;
                     if (between(x, cx, cx + 475f)) { menuClick(); next = false; }
                     else if (between(x, cx + 510f, cx + 985f)) { menuClick(); next = true; }
@@ -3348,9 +3398,12 @@ public final class HudOverlay {
                         manualGearbox = next;
                         actions.onTransmissionModeChanged(next);
                     }
-                } else if (in(x, y, cx - 35f, 793f, SETTINGS_SLIDER_RIGHT + 35f, 855f)) {
+                } else if (in(x, y, cx - 35f, 717f, SETTINGS_SLIDER_RIGHT + 35f, 779f)) {
                     pointers.put(id, ROLE_SENSITIVITY);
                     setSensitivity((x - cx) / SETTINGS_SLIDER_WIDTH);
+                } else if (in(x, y, cx - 35f, 820f, SETTINGS_SLIDER_RIGHT + 35f, 882f)) {
+                    pointers.put(id, ROLE_SPEED_STEERING);
+                    setSpeedSteering((x - cx) / SETTINGS_SLIDER_WIDTH);
                 }
             } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
                 if (in(x, y, cx - 35f, 508f, SETTINGS_SLIDER_RIGHT + 35f, 570f)) {
@@ -3391,6 +3444,16 @@ public final class HudOverlay {
         if (Math.abs(next - sensitivity) >= 0.003f) {
             sensitivity = next;
             actions.onSteeringSensitivityChanged(next);
+        }
+    }
+
+    private void setSpeedSteering(float value) {
+        float next = clamp(value, 0f, 1f);
+        if (next < 0.02f) next = 0f;
+        if (next > 0.98f) next = 1f;
+        if (Math.abs(next - speedSensitiveSteering) >= 0.003f) {
+            speedSensitiveSteering = next;
+            actions.onSpeedSensitiveSteeringChanged(next);
         }
     }
 

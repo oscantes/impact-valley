@@ -334,6 +334,10 @@ public final class Simulation {
         public float starterSeconds;
         public boolean tractionControlEnabled = true, absEnabled = true;
         public boolean stabilityControlEnabled = true;
+        /** 0 = direct full-lock steering at all speeds; 1 = maximum grip-limited speed damping. */
+        public float speedSensitiveSteering = 1f;
+        /** True when the handbrake was pulled while standing still to hold the car parked. */
+        public boolean parkingBrakeLatched;
         /** Live intervention flags for HUD and dashboard assist indicators. */
         public boolean absActive, tractionControlActive, stabilityControlActive;
         /** 0 intact to 1 failed. */
@@ -742,6 +746,8 @@ public final class Simulation {
     private float simulationSeconds;
     private final Beam[] beams;
     private int pendingShift;
+    private boolean handbrakeWasPressed;
+    private boolean handbrakeSuppressUntilRelease;
 
     public Simulation() {
         beams = makeBeams(car.structuralNodes);
@@ -774,6 +780,12 @@ public final class Simulation {
         if (car.manualGearbox && (direction == -1 || direction == 1)) {
             pendingShift = direction;
         }
+    }
+
+    /** Releases or latches the parking brake directly (e.g. from a HUD indicator tap). */
+    public boolean toggleParkingBrake() {
+        car.parkingBrakeLatched = !car.parkingBrakeLatched;
+        return car.parkingBrakeLatched;
     }
 
     /** Toggles vehicle ignition power on or off without cranking the starter. */
@@ -835,6 +847,9 @@ public final class Simulation {
         car.turboSpool = 0f;
         car.engineTemperature = 82f;
         car.brakeLight = false;
+        car.parkingBrakeLatched = false;
+        handbrakeWasPressed = false;
+        handbrakeSuppressUntilRelease = false;
         car.ignitionOn = true;
         car.engineRunning = true;
         car.starterSeconds = 0f;
@@ -956,7 +971,23 @@ public final class Simulation {
         float steer = controls == null ? 0f : clamp(finite(controls.steer), -1f, 1f);
         float throttle = controls == null ? 0f : clamp(finite(controls.throttle), 0f, 1f);
         float brake = controls == null ? 0f : clamp(finite(controls.brake), 0f, 1f);
-        float handbrake = controls == null ? 0f : clamp(finite(controls.handbrake), 0f, 1f);
+        float rawHandbrake = controls == null ? 0f : clamp(finite(controls.handbrake), 0f, 1f);
+        float chassisSpeed = (float) Math.hypot(car.vx, car.vz);
+        boolean handbrakePressed = rawHandbrake >= 0.5f;
+        boolean handbrakeRising = handbrakePressed && !handbrakeWasPressed;
+        if (!handbrakePressed) {
+            handbrakeSuppressUntilRelease = false;
+        } else if (handbrakeRising) {
+            if (car.parkingBrakeLatched) {
+                car.parkingBrakeLatched = false;
+                handbrakeSuppressUntilRelease = true;
+            } else if (chassisSpeed < 1.2f) {
+                car.parkingBrakeLatched = true;
+            }
+        }
+        handbrakeWasPressed = handbrakePressed;
+        float handbrake = car.parkingBrakeLatched ? 1f
+                : handbrakeSuppressUntilRelease ? 0f : rawHandbrake;
         for (int i = 0; i < slices; i++) integrate(h, steer, throttle, brake, handbrake);
         float fwdX = (float) Math.sin(car.yaw), fwdZ = -(float) Math.cos(car.yaw);
         car.speedKmh = (car.vx * fwdX + car.vz * fwdZ) * 3.6f;
@@ -1075,9 +1106,20 @@ public final class Simulation {
         float gripSteerLimit = (float) Math.atan(2.93f * 9.81f
                 * Math.max(.15f, roadControlGrip) * lateralGripFraction
                 / Math.max(1f, speed * speed));
+        float speedSensitivity = clamp(finite(car.speedSensitiveSteering), 0f, 1f);
+        float speedAdjustedLimit;
+        if (speedSensitivity <= 0.001f || gripSteerLimit >= parkingSteerLimit) {
+            speedAdjustedLimit = parkingSteerLimit;
+        } else if (speedSensitivity >= 0.999f) {
+            speedAdjustedLimit = gripSteerLimit;
+        } else {
+            float limitRatio = clamp(gripSteerLimit / Math.max(0.001f, parkingSteerLimit), 0f, 1f);
+            speedAdjustedLimit = parkingSteerLimit
+                    * (float) Math.pow(limitRatio, speedSensitivity);
+        }
         float driftAllowance = smoothstep(.12f, .65f, handbrake);
         float steerLimit = Math.min(parkingSteerLimit,
-                gripSteerLimit + driftAllowance * parkingSteerLimit * .55f);
+                speedAdjustedLimit + driftAllowance * parkingSteerLimit * .55f);
         float steerTarget = clamp(steerInput * steerLimit + car.steeringBias,
                 -steerLimit, steerLimit);
         car.steerAngle += (steerTarget - car.steerAngle)
@@ -1107,7 +1149,8 @@ public final class Simulation {
                 car.ignitionOn && (car.engineRunning || cranking), cranking);
         car.rpm = PowertrainModel.engineRpm(car.powertrain);
         car.brakeLight = (brake > .08f && !automaticReverse)
-                || handbrake > .2f || car.stabilityState.intervening;
+                || (handbrake > .2f && !car.parkingBrakeLatched)
+                || car.stabilityState.intervening;
 
         // Differential capacity uses the same yaw-rotated wheel footprints as
         // the tire solver below; fixed world offsets invent a split surface
@@ -1233,7 +1276,7 @@ public final class Simulation {
                                 wheelSurface.gravelBlend,
                                 Math.abs(longitudinalSpeed), car.upgradeTires)
                         * (1f - 0.67f * damage);
-                if (i >= 2) grip *= 1f - 0.70f * handbrake;
+                if (i >= 2) grip *= 1f - 0.70f * handbrake * smoothstep(1.5f, 5.0f, speed);
                 float maxTireForce = normal * grip;
                 float lateralForce = clamp(-lateralSpeed * (i < 2 ? 6000f : 6500f),
                         -maxTireForce, maxTireForce);
@@ -1243,7 +1286,8 @@ public final class Simulation {
                 float hydraulicCommand = brakingInput * (i < 2 ? 1700f : 1350f)
                         * spec.brake * (1f + 0.10f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
-                float parkingCommand = i >= 2 ? handbrake * 2150f : 0f;
+                float parkingCommand = i >= 2
+                        ? handbrake * (car.parkingBrakeLatched && speed < 2f ? 2800f : 2150f) : 0f;
                 float wheelRadiansBefore = car.powertrain.wheelRadians[i];
                 float brakingTorque = BrakeModel.stepWheel(car.brakes, i, dt,
                         hydraulicCommand, parkingCommand,
@@ -1267,6 +1311,12 @@ public final class Simulation {
                                 RoadNetwork.SURFACE_GRASS));
                 float remainingLongitudinalGrip = (float) Math.sqrt(Math.max(0f,
                         maxTireForce * maxTireForce - lateralForce * lateralForce));
+                if (car.parkingBrakeLatched && i >= 2 && Math.abs(longitudinalSpeed) < 1.5f) {
+                    float parkHold = clamp(-longitudinalSpeed * 18000f,
+                            -remainingLongitudinalGrip, remainingLongitudinalGrip);
+                    longitudinalForce = clamp(longitudinalForce + parkHold,
+                            -remainingLongitudinalGrip, remainingLongitudinalGrip);
+                }
                 longitudinalForce = clamp(longitudinalForce + rollingResistance,
                         -remainingLongitudinalGrip, remainingLongitudinalGrip);
                 car.tireSlip[i] = clamp(Math.abs(lateralSpeed)
