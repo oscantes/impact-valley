@@ -278,6 +278,9 @@ public final class HudOverlay {
     private float ignitionHoldProgress;
     private float lastOrbitX;
     private float lastOrbitY;
+    private float fovToastDegrees;
+    private float fovToastSeconds;
+    private boolean fovToastDefault;
     private float unitsPerPixel = 1f;
     private float canvasWidth = 2400f;
     private float canvasHeight = 1080f;
@@ -490,6 +493,19 @@ public final class HudOverlay {
         gamepadRawRightY = clamp(rawRightY, -1f, 1f);
         gamepadOrbitPreviewX = clamp(filteredOrbitX, -1f, 1f);
         gamepadOrbitPreviewY = clamp(filteredOrbitY, -1f, 1f);
+    }
+
+    public void showFovFeedback(float fovDegrees, boolean isDefault) {
+        fovToastDegrees = fovDegrees;
+        fovToastDefault = isDefault;
+        fovToastSeconds = 1.65f;
+        invalidate();
+    }
+
+    public boolean tickTransientFeedback(float dt) {
+        if (fovToastSeconds <= 0f || dt <= 0f) return false;
+        fovToastSeconds = Math.max(0f, fovToastSeconds - dt);
+        return true;
     }
 
     public void showGame() { changeScreen(Screen.GAME); }
@@ -1371,8 +1387,8 @@ public final class HudOverlay {
             fill(canvas, cardL + 28f, 826f, cardR - 28f, 828f,
                     UiCanvas.argb(75, 144, 171, 181));
             label(canvas,
-                    "LS: STEER  \u2022  L3: IGN/HOLD START  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB: REPAIR  \u2022  RB: REPLAY  \u2022  START: PAUSE",
-                    (cardL + cardR) * 0.5f, 865f, 15.5f, gamepadConnected ? WHITE : MUTED,
+                    "LS: STEER  \u2022  L3: IGN/HOLD START  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB/RB: FOV  \u2022  D-UP: REPAIR  \u2022  START: PAUSE",
+                    (cardL + cardR) * 0.5f, 865f, 15f, gamepadConnected ? WHITE : MUTED,
                     faceBold, UiCanvas.ALIGN_CENTER);
         } else {
             drawSettingCard(canvas, cardL, 406f, cardR, 530f,
@@ -1554,6 +1570,9 @@ public final class HudOverlay {
                 UiCanvas.argb(160, 6, 23, 31));
         label(canvas, "PAUSED", w * .5f, 81f, 34f, WHITE,
                 faceNarrow, UiCanvas.ALIGN_CENTER);
+        if (fovToastSeconds > 0f) {
+            drawFovBadge(canvas, w * 0.5f, 122f);
+        }
     }
 
     private void drawRouteMenu(UiCanvas canvas) {
@@ -1787,8 +1806,12 @@ public final class HudOverlay {
                 UiCanvas.ALIGN_LEFT);
         label(canvas, "TEST GROUNDS", 55f, 95f, 18f, CYAN, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, cameraName(renderer.cameraMode), w * 0.50f, 77f,
-                24f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        if (fovToastSeconds > 0f) {
+            drawFovBadge(canvas, w * 0.50f, 34f);
+        } else {
+            label(canvas, cameraName(renderer.cameraMode), w * 0.50f, 77f,
+                    24f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        }
         drawTopPill(canvas, 548f, "ROUTE", CYAN);
         drawTopPill(canvas, 730f, "VIEW RESET", CYAN);
         drawTopPill(canvas, w - 1051f, "REPLAY", CYAN);
@@ -2073,6 +2096,9 @@ public final class HudOverlay {
         drawTopPill(canvas, w - 375f, "CAMERA", WHITE);
         drawTopPill(canvas, w - 206f, "EXIT", ORANGE);
         drawTopPill(canvas, w - 544f, "VIEW RESET", CYAN);
+        if (fovToastSeconds > 0f) {
+            drawFovBadge(canvas, w * 0.5f, 122f);
+        }
 
         float top = h - 245f;
         round(canvas, 30f, top, w - 30f, h - 24f, 27f,
@@ -2645,9 +2671,31 @@ public final class HudOverlay {
                     20f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
         }
         label(canvas,
-                "LS: STEER  \u2022  L3: IGN/HOLD START  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB: REPAIR  \u2022  RB: REPLAY  \u2022  RS: ORBIT",
-                w * 0.5f, h - 29f, 16.5f, UiCanvas.argb(180, 236, 247, 249),
+                "LS: STEER  \u2022  L3: IGN/HOLD START  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB/RB: FOV  \u2022  D-UP: REPAIR  \u2022  RS: ORBIT",
+                w * 0.5f, h - 29f, 16f, UiCanvas.argb(180, 236, 247, 249),
                 face, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void drawFovBadge(UiCanvas canvas, float centerX, float top) {
+        float halfW = 152f;
+        float bottom = top + 64f;
+        round(canvas, centerX - halfW, top, centerX + halfW, bottom, 18f,
+                UiCanvas.argb(215, 8, 34, 44));
+        strokeRound(canvas, centerX - halfW, top, centerX + halfW, bottom, 18f,
+                CYAN, 2.2f);
+        String text = "FOV  " + Math.round(fovToastDegrees) + "\u00B0"
+                + (fovToastDefault ? "  DEF" : "");
+        label(canvas, text, centerX, top + 31f, 22f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        float frac = clamp((fovToastDegrees - GameRenderer.MIN_FOV)
+                / (GameRenderer.MAX_FOV - GameRenderer.MIN_FOV), 0f, 1f);
+        float barL = centerX - halfW + 24f;
+        float barR = centerX + halfW - 24f;
+        round(canvas, barL, top + 43f, barR, top + 53f, 5f,
+                UiCanvas.argb(175, 58, 86, 94));
+        if (frac > 0f) {
+            round(canvas, barL, top + 43f, barL + (barR - barL) * frac, top + 53f,
+                    5f, CYAN);
+        }
     }
 
     private void drawTopPill(UiCanvas canvas, float x, String text, int color) {
