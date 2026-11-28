@@ -11,7 +11,59 @@ public final class VehicleSetupTest {
         ignitionToggleStopsAndRestartsEngine();
         speedSensitiveSteeringControlsHighSpeedTurn();
         handbrakeLatchesWhenStationaryAndIsMomentaryWhenMoving();
+        controlBindingsDefaultDpadLeftRepairAndRebindPersistence();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void controlBindingsDefaultDpadLeftRepairAndRebindPersistence() {
+        ControlBindings bindings = new ControlBindings();
+        check(bindings.gamepadButton(ControlBindings.ACT_REPAIR) == ControlBindings.GP_DPAD_LEFT,
+                "default gamepad repair should be D-Pad Left");
+        check(bindings.actionForGamepad(ControlBindings.GP_DPAD_LEFT) == ControlBindings.ACT_REPAIR,
+                "D-Pad Left should resolve to ACT_REPAIR");
+        check("D-LEFT".equals(bindings.gamepadLabel(ControlBindings.ACT_REPAIR)),
+                "D-Pad Left label should read D-LEFT");
+
+        // Rebinding a key or gamepad button clears any duplicate owner.
+        bindings.setKeyBinding(ControlBindings.ACT_REPAIR, "KeyR");
+        check(bindings.actionForKey("KeyR") == ControlBindings.ACT_REPAIR,
+                "rebound KeyR should map to ACT_REPAIR");
+        check("".equals(bindings.keyCode(ControlBindings.ACT_RESET_CAR)),
+                "previous owner of KeyR should be unbound to avoid conflicts");
+
+        bindings.setGamepadBinding(ControlBindings.ACT_CAMERA, ControlBindings.GP_DPAD_LEFT);
+        check(bindings.actionForGamepad(ControlBindings.GP_DPAD_LEFT) == ControlBindings.ACT_CAMERA,
+                "rebound D-Pad Left should map to ACT_CAMERA");
+        check(bindings.gamepadButton(ControlBindings.ACT_REPAIR) == ControlBindings.GP_UNBOUND,
+                "previous owner of D-Pad Left should be unbound to avoid conflicts");
+
+        // Persistence round-trip through PreferenceStore.
+        java.util.HashMap<String, String> store = new java.util.HashMap<>();
+        PreferenceStore prefs = new PreferenceStore() {
+            @Override public int getInt(String k, int d) {
+                return store.containsKey(k) ? Integer.parseInt(store.get(k)) : d;
+            }
+            @Override public float getFloat(String k, float d) { return d; }
+            @Override public boolean getBoolean(String k, boolean d) { return d; }
+            @Override public String getString(String k, String d) {
+                return store.containsKey(k) ? store.get(k) : d;
+            }
+            @Override public void putInt(String k, int v) { store.put(k, Integer.toString(v)); }
+            @Override public void putFloat(String k, float v) { }
+            @Override public void putBoolean(String k, boolean v) { }
+            @Override public void putString(String k, String v) { store.put(k, v); }
+            @Override public void flush() { }
+        };
+        bindings.save(prefs);
+        ControlBindings reloaded = new ControlBindings();
+        reloaded.load(prefs);
+        check("KeyR".equals(reloaded.keyCode(ControlBindings.ACT_REPAIR)),
+                "saved keyboard binding should reload");
+        check(reloaded.gamepadButton(ControlBindings.ACT_CAMERA) == ControlBindings.GP_DPAD_LEFT,
+                "saved gamepad binding should reload");
+        reloaded.resetToDefaults();
+        check(reloaded.gamepadButton(ControlBindings.ACT_REPAIR) == ControlBindings.GP_DPAD_LEFT,
+                "resetToDefaults should restore D-Pad Left for repair");
     }
 
     private static void speedSensitiveSteeringControlsHighSpeedTurn() {

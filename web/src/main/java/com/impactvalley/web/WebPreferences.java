@@ -52,9 +52,16 @@ public final class WebPreferences implements PreferenceStore {
         return defaultValue;
     }
 
+    @Override
+    public String getString(String key, String defaultValue) {
+        String raw = readRaw(key);
+        return raw != null ? raw : defaultValue;
+    }
+
     @Override public void putInt(String key, int value) { writeRaw(key, Integer.toString(value)); }
     @Override public void putFloat(String key, float value) { writeRaw(key, Float.toString(value)); }
     @Override public void putBoolean(String key, boolean value) { writeRaw(key, value ? "1" : "0"); }
+    @Override public void putString(String key, String value) { writeRaw(key, value == null ? "" : value); }
     @Override public void flush() { /* localStorage writes are synchronous */ }
 
     @JSBody(params = {"key"},

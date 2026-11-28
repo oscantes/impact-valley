@@ -51,6 +51,7 @@ public final class HudOverlay {
         void onSteeringSensitivityChanged(float sensitivity);
         void onSpeedSensitiveSteeringChanged(float value);
         void onParkingBrakeToggle();
+        void onResetBindingsRequested();
         void onGamepadDeadzoneChanged(float leftDeadzone, float rightDeadzone);
         void onGamepadRecenterRequested();
         void onSoundVolumeChanged(float volume);
@@ -217,13 +218,17 @@ public final class HudOverlay {
     private Screen challengesReturnScreen = Screen.MAIN;
     private static final int SETTINGS_TAB_GRAPHICS = 0;
     private static final int SETTINGS_TAB_CONTROLS = 1;
-    private static final int SETTINGS_TAB_GAMEPAD = 2;
-    private static final int SETTINGS_TAB_AUDIO = 3;
+    private static final int SETTINGS_TAB_KEYBINDS = 2;
+    private static final int SETTINGS_TAB_GAMEPAD = 3;
+    private static final int SETTINGS_TAB_AUDIO = 4;
     private static final float SETTINGS_CTRL_X = 1140f;
     private static final float SETTINGS_SLIDER_RIGHT = 2110f;
     private static final float SETTINGS_SLIDER_WIDTH = SETTINGS_SLIDER_RIGHT - SETTINGS_CTRL_X;
 
     private int settingsCategory = SETTINGS_TAB_GRAPHICS;
+    private ControlBindings controlBindings;
+    private int capturingAction = -1;
+    private boolean capturingGamepad;
     private int vehicleType;
     private int selectedMapSpawn;
     private int selectedChallenge;
@@ -444,6 +449,33 @@ public final class HudOverlay {
         invalidate();
     }
 
+    public void setControlBindings(ControlBindings value) {
+        controlBindings = value;
+        invalidate();
+    }
+
+    public boolean isCapturingKeybind() {
+        return screen == Screen.SETTINGS && settingsCategory == SETTINGS_TAB_KEYBINDS
+                && capturingAction >= 0 && !capturingGamepad;
+    }
+
+    public boolean isCapturingGamepadBind() {
+        return screen == Screen.SETTINGS && settingsCategory == SETTINGS_TAB_KEYBINDS
+                && capturingAction >= 0 && capturingGamepad;
+    }
+
+    public int capturingAction() {
+        return capturingAction;
+    }
+
+    public void cancelBindingCapture() {
+        if (capturingAction >= 0) {
+            capturingAction = -1;
+            capturingGamepad = false;
+            invalidate();
+        }
+    }
+
     public void setReplayBuffer(ReplayBuffer value) {
         replayBuffer = value;
         replayUiFrame = value == null ? null : value.newFrame();
@@ -624,6 +656,10 @@ public final class HudOverlay {
 
     private void changeScreen(Screen next) {
         boolean hadIgnition = hasRole(ROLE_IGNITION);
+        if (screen != next) {
+            capturingAction = -1;
+            capturingGamepad = false;
+        }
         screen = next;
         renderer.virtualMirrorVisible = (next == Screen.GAME);
         pointers.clear();
@@ -1255,31 +1291,32 @@ public final class HudOverlay {
                 UiCanvas.argb(85, 45, 216, 222), 1.5f);
         label(canvas, "CATEGORIES", 124f, 338f, 19f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
 
-        String[] tabTitles = { "GRAPHICS", "CONTROLS", "GAMEPAD", "AUDIO" };
+        String[] tabTitles = { "GRAPHICS", "CONTROLS", "KEYBINDS", "GAMEPAD", "AUDIO" };
         String[] tabSubs = {
                 "QUALITY, MIRROR & WIPERS",
                 "STEERING, LAYOUT & GEARBOX",
+                "KEYBOARD & GAMEPAD KEYS",
                 "DEADZONES & CALIBRATION",
                 "VOLUME, EFFECTS & CLICKS"
         };
-        for (int i = 0; i < 4; i++) {
-            float t = 362f + i * 136f;
-            float b = t + 116f;
+        for (int i = 0; i < tabTitles.length; i++) {
+            float t = 356f + i * 108f;
+            float b = t + 96f;
             boolean active = settingsCategory == i;
-            round(canvas, 114f, t, 516f, b, 20f,
+            round(canvas, 114f, t, 516f, b, 18f,
                     active ? UiCanvas.argb(226, 20, 88, 96) : PANEL);
-            strokeRound(canvas, 114f, t, 516f, b, 20f,
+            strokeRound(canvas, 114f, t, 516f, b, 18f,
                     active ? CYAN : UiCanvas.argb(85, 91, 139, 148), active ? 2.5f : 1.5f);
             if (active) {
-                fill(canvas, 115f, t + 18f, 121f, b - 18f, CYAN);
+                fill(canvas, 115f, t + 16f, 121f, b - 16f, CYAN);
             }
-            label(canvas, tabTitles[i], 144f, t + 52f, 29f, WHITE,
+            label(canvas, tabTitles[i], 144f, t + 45f, 27f, WHITE,
                     faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, tabSubs[i], 144f, t + 86f, 16.5f,
+            label(canvas, tabSubs[i], 144f, t + 75f, 15.5f,
                     active ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_LEFT);
             if (i == SETTINGS_TAB_GAMEPAD) {
                 boolean warn = controlMode == CONTROLS_GAMEPAD && !gamepadConnected;
-                circle(canvas, 492f, t + 32f, 6.5f,
+                circle(canvas, 492f, t + 28f, 6.5f,
                         gamepadConnected ? LIME : warn ? ORANGE : MUTED);
             }
         }
@@ -1293,11 +1330,16 @@ public final class HudOverlay {
                 faceBold, UiCanvas.ALIGN_LEFT);
         String badge = settingsCategory == SETTINGS_TAB_GRAPHICS ? "DISPLAY & VISUALS"
                 : settingsCategory == SETTINGS_TAB_CONTROLS ? "DRIVING INPUT"
+                : settingsCategory == SETTINGS_TAB_KEYBINDS
+                ? (capturingAction >= 0
+                ? (capturingGamepad ? "PRESS ANY GAMEPAD BUTTON..." : "PRESS ANY KEYBOARD KEY...")
+                : "CLICK A BINDING TO REMAP")
                 : settingsCategory == SETTINGS_TAB_GAMEPAD
                 ? (gamepadConnected ? "CONTROLLER CONNECTED" : "CONTROLLER SETUP")
                 : "SOUND MIX";
-        label(canvas, badge, panelR - 46f, 350f, 19f,
-                settingsCategory == SETTINGS_TAB_GAMEPAD && gamepadConnected ? LIME : CYAN,
+        int badgeColor = settingsCategory == SETTINGS_TAB_KEYBINDS && capturingAction >= 0 ? ORANGE
+                : settingsCategory == SETTINGS_TAB_GAMEPAD && gamepadConnected ? LIME : CYAN;
+        label(canvas, badge, panelR - 46f, 350f, 19f, badgeColor,
                 faceBold, UiCanvas.ALIGN_RIGHT);
         fill(canvas, panelL + 46f, 374f, panelR - 46f, 376f,
                 UiCanvas.argb(95, 144, 171, 181));
@@ -1350,6 +1392,8 @@ public final class HudOverlay {
                     SETTINGS_SLIDER_RIGHT + 45f, 859f, 25f,
                     speedSensitiveSteering <= 0.005f ? ORANGE : CYAN,
                     faceBold, UiCanvas.ALIGN_LEFT);
+        } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
+            drawKeybindsTab(canvas, cardL, cardR);
         } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
             boolean highlightWarn = controlMode == CONTROLS_GAMEPAD && !gamepadConnected;
             int statusAccent = gamepadConnected ? LIME
@@ -1407,7 +1451,7 @@ public final class HudOverlay {
             fill(canvas, cardL + 28f, 826f, cardR - 28f, 828f,
                     UiCanvas.argb(75, 144, 171, 181));
             label(canvas,
-                    "LS: STEER  \u2022  L3: IGN/HOLD START  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB/RB: FOV  \u2022  D-UP: REPAIR  \u2022  START: PAUSE",
+                    gamepadHintSummary(true),
                     (cardL + cardR) * 0.5f, 865f, 15f, gamepadConnected ? WHITE : MUTED,
                     faceBold, UiCanvas.ALIGN_CENTER);
         } else {
@@ -1429,6 +1473,88 @@ public final class HudOverlay {
         }
 
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
+        if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
+            String footerHint = capturingAction >= 0
+                    ? "LISTENING FOR " + ControlBindings.actionName(capturingAction)
+                            + "  \u2022  PRESS ESC OR START TO CANCEL"
+                    : "CLICK ANY KEYBOARD OR GAMEPAD CELL TO REBIND  \u2022  SAVED AUTOMATICALLY";
+            label(canvas, footerHint, (355f + canvasWidth - 455f) * 0.5f,
+                    canvasHeight - 80f, 19f, capturingAction >= 0 ? ORANGE : MUTED,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            pill(canvas, canvasWidth - 455f, canvasHeight - 130f,
+                    canvasWidth - 90f, canvasHeight - 49f, "RESET DEFAULTS", false);
+        }
+    }
+
+    private void drawKeybindsTab(UiCanvas canvas, float cardL, float cardR) {
+        float colGap = 28f;
+        float colW = (cardR - cardL - colGap) * 0.5f;
+        for (int col = 0; col < 2; col++) {
+            float colL = cardL + col * (colW + colGap);
+            float kbL = colL + colW - 404f;
+            float kbR = colL + colW - 210f;
+            float gpL = colL + colW - 198f;
+            float gpR = colL + colW - 12f;
+            label(canvas, "ACTION", colL + 20f, 408f, 16.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "KEYBOARD", (kbL + kbR) * 0.5f, 408f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "GAMEPAD", (gpL + gpR) * 0.5f, 408f, 16.5f, LIME, faceBold, UiCanvas.ALIGN_CENTER);
+
+            for (int row = 0; row < 7; row++) {
+                int action = col * 7 + row;
+                if (action >= ControlBindings.ACTION_COUNT) continue;
+                float top = 422f + row * 68f;
+                float bot = top + 60f;
+                round(canvas, colL, top, colL + colW, bot, 15f, PANEL);
+                strokeRound(canvas, colL, top, colL + colW, bot, 15f,
+                        UiCanvas.argb(72, 91, 139, 148), 1.3f);
+                label(canvas, ControlBindings.actionName(action), colL + 20f, top + 37f,
+                        19.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+
+                // Keyboard binding button
+                boolean capKb = capturingAction == action && !capturingGamepad;
+                String kbText = capKb ? "PRESS KEY..."
+                        : controlBindings != null ? controlBindings.keyLabel(action) : "---";
+                int kbFill = capKb ? UiCanvas.argb(225, 118, 66, 12) : UiCanvas.argb(200, 14, 46, 54);
+                int kbStroke = capKb ? ORANGE : UiCanvas.argb(120, 45, 216, 222);
+                int kbColor = capKb ? ORANGE : "---".equals(kbText) ? MUTED : WHITE;
+                round(canvas, kbL, top + 8f, kbR, bot - 8f, 11f, kbFill);
+                strokeRound(canvas, kbL, top + 8f, kbR, bot - 8f, 11f, kbStroke, capKb ? 2.6f : 1.5f);
+                label(canvas, kbText, (kbL + kbR) * 0.5f, top + 36f, 17.5f, kbColor,
+                        faceBold, UiCanvas.ALIGN_CENTER);
+
+                // Gamepad binding button
+                boolean analog = ControlBindings.isGamepadAnalogAction(action);
+                boolean capGp = capturingAction == action && capturingGamepad;
+                String gpText = capGp ? "PRESS BTN..."
+                        : controlBindings != null ? controlBindings.gamepadLabel(action) : "---";
+                int gpFill = analog ? UiCanvas.argb(120, 12, 24, 30)
+                        : capGp ? UiCanvas.argb(225, 118, 66, 12)
+                        : UiCanvas.argb(200, 14, 52, 42);
+                int gpStroke = analog ? UiCanvas.argb(60, 91, 139, 148)
+                        : capGp ? ORANGE : UiCanvas.argb(125, 82, 242, 155);
+                int gpColor = analog ? MUTED : capGp ? ORANGE : "---".equals(gpText) ? MUTED : WHITE;
+                round(canvas, gpL, top + 8f, gpR, bot - 8f, 11f, gpFill);
+                strokeRound(canvas, gpL, top + 8f, gpR, bot - 8f, 11f, gpStroke, capGp ? 2.6f : 1.5f);
+                label(canvas, gpText, (gpL + gpR) * 0.5f, top + 36f, analog ? 15.5f : 17.5f, gpColor,
+                        faceBold, UiCanvas.ALIGN_CENTER);
+            }
+        }
+    }
+
+    private String gamepadHintSummary(boolean includePause) {
+        String ign = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_IGNITION) : "L3";
+        String hb = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_HANDBRAKE) : "B";
+        String su = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_SHIFT_UP) : "A";
+        String sd = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_SHIFT_DOWN) : "X";
+        String cam = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_CAMERA) : "Y";
+        String fd = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_FOV_DOWN) : "LB";
+        String fu = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_FOV_UP) : "RB";
+        String rep = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_REPAIR) : "D-LEFT";
+        String tail = includePause ? "START: PAUSE" : "RS: ORBIT";
+        return "LS: STEER  \u2022  " + ign + ": IGN/START  \u2022  RT/LT: GAS/BRAKE  \u2022  "
+                + hb + ": HANDBRAKE  \u2022  " + su + "/" + sd + ": SHIFT  \u2022  "
+                + cam + ": CAM  \u2022  " + fd + "/" + fu + ": FOV  \u2022  "
+                + rep + ": REPAIR  \u2022  " + tail;
     }
 
     private void drawSettingCard(UiCanvas canvas, float l, float t, float r, float b,
@@ -2709,8 +2835,8 @@ public final class HudOverlay {
                     20f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
         }
         label(canvas,
-                "LS: STEER  \u2022  L3: IGN/HOLD START  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB/RB: FOV  \u2022  D-UP: REPAIR  \u2022  RS: ORBIT",
-                w * 0.5f, h - 29f, 16f, UiCanvas.argb(180, 236, 247, 249),
+                gamepadHintSummary(false),
+                w * 0.5f, h - 29f, 15.5f, UiCanvas.argb(180, 236, 247, 249),
                 face, UiCanvas.ALIGN_CENTER);
     }
 
@@ -3329,16 +3455,24 @@ public final class HudOverlay {
         } else if (screen == Screen.SETTINGS) {
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
                 menuClick();
+                cancelBindingCapture();
                 closeSettings();
+                return;
+            }
+            if (settingsCategory == SETTINGS_TAB_KEYBINDS
+                    && in(x, y, w - 455f, h - 130f, w - 90f, h - 49f)) {
+                menuClick();
+                actions.onResetBindingsRequested();
                 return;
             }
             // Left sidebar category tabs
             if (between(x, 114f, 516f)) {
-                for (int i = 0; i < 4; i++) {
-                    float t = 362f + i * 136f;
-                    if (between(y, t, t + 116f)) {
+                for (int i = 0; i < 5; i++) {
+                    float t = 356f + i * 108f;
+                    if (between(y, t, t + 96f)) {
                         if (settingsCategory != i) {
                             menuClick();
+                            cancelBindingCapture();
                             settingsCategory = i;
                         }
                         return;
@@ -3346,6 +3480,7 @@ public final class HudOverlay {
                 }
             }
             float cx = SETTINGS_CTRL_X;
+            float cardL = 620f;
             float cardR = w - 130f;
             if (settingsCategory == SETTINGS_TAB_GRAPHICS) {
                 if (between(y, 442f, 494f) && x >= cx && x <= cx + 990f) {
@@ -3404,6 +3539,49 @@ public final class HudOverlay {
                 } else if (in(x, y, cx - 35f, 820f, SETTINGS_SLIDER_RIGHT + 35f, 882f)) {
                     pointers.put(id, ROLE_SPEED_STEERING);
                     setSpeedSteering((x - cx) / SETTINGS_SLIDER_WIDTH);
+                }
+            } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
+                float colGap = 28f;
+                float colW = (cardR - cardL - colGap) * 0.5f;
+                boolean hitCell = false;
+                for (int col = 0; col < 2 && !hitCell; col++) {
+                    float colL = cardL + col * (colW + colGap);
+                    float kbL = colL + colW - 404f;
+                    float kbR = colL + colW - 210f;
+                    float gpL = colL + colW - 198f;
+                    float gpR = colL + colW - 12f;
+                    for (int row = 0; row < 7; row++) {
+                        int action = col * 7 + row;
+                        if (action >= ControlBindings.ACTION_COUNT) continue;
+                        float top = 422f + row * 68f;
+                        float bot = top + 60f;
+                        if (in(x, y, kbL, top + 8f, kbR, bot - 8f)) {
+                            menuClick();
+                            if (capturingAction == action && !capturingGamepad) {
+                                cancelBindingCapture();
+                            } else {
+                                capturingAction = action;
+                                capturingGamepad = false;
+                            }
+                            hitCell = true;
+                            break;
+                        }
+                        if (!ControlBindings.isGamepadAnalogAction(action)
+                                && in(x, y, gpL, top + 8f, gpR, bot - 8f)) {
+                            menuClick();
+                            if (capturingAction == action && capturingGamepad) {
+                                cancelBindingCapture();
+                            } else {
+                                capturingAction = action;
+                                capturingGamepad = true;
+                            }
+                            hitCell = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hitCell && capturingAction >= 0) {
+                    cancelBindingCapture();
                 }
             } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
                 if (in(x, y, cx - 35f, 508f, SETTINGS_SLIDER_RIGHT + 35f, 570f)) {

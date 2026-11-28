@@ -156,21 +156,19 @@ public final class WebApp implements GameController.Host {
 
     private boolean onKeyDown(String code, boolean repeat) {
         audio.unlockFromUserGesture();
+        if (controller.onRawKeyDown(code, repeat)) {
+            hudDirty = true;
+            return true;
+        }
         if ("KeyF".equals(code) && !repeat) {
             jsToggleFullscreen();
             return true;
         }
-        int mapped = mapKeyCode(code);
-        if (mapped == GameController.KEY_NONE) return false;
-        boolean handled = controller.onKeyDown(mapped, repeat);
-        hudDirty = true;
-        return handled;
+        return false;
     }
 
     private boolean onKeyUp(String code) {
-        int mapped = mapKeyCode(code);
-        if (mapped == GameController.KEY_NONE) return false;
-        return controller.onKeyUp(mapped);
+        return controller.onRawKeyUp(code);
     }
 
     private void onVisibilityHidden() {
@@ -425,7 +423,7 @@ public final class WebApp implements GameController.Host {
             script = "var el = document.getElementById('kb-hint');"
                     + "if (!el) return;"
                     + "el.textContent = connected"
-                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ign/Hold Start \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB/RB FOV \u2022 D-Up Repair \u2022 Back Reset \u2022 RS Orbit \u2022 Start Pause'"
+                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ign/Hold Start \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB/RB FOV \u2022 D-Left Repair \u2022 D-Down Reset \u2022 RS Orbit \u2022 Start Pause'"
                     + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ign/Hold Start \u2022 C: Camera \u2022 [/]: FOV \u2022 R: Reset \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
     private static native void jsUpdateGamepadHint(boolean connected);
 
@@ -562,11 +560,9 @@ public final class WebApp implements GameController.Host {
                     + "  var axes = pad.axes || [];"
                     + "  var btns = pad.buttons || [];"
                     + "  var steer = axes.length > 0 && isFinite(axes[0]) ? axes[0] : 0;"
-                    + "  if (btnDown(btns, 14)) steer = -1;"
-                    + "  else if (btnDown(btns, 15)) steer = 1;"
                     + "  var throttle = dz(btnVal(btns, 7), 0.04);"
                     + "  var brake = dz(btnVal(btns, 6), 0.04);"
-                    + "  var handbrake = btnDown(btns, 1) ? 1 : 0;"
+                    + "  var handbrake = 0;"
                     + "  var rsXIdx = 2, rsYIdx = 3;"
                     + "  if (pad.mapping !== 'standard' && axes.length >= 5) { rsXIdx = 3; rsYIdx = 4; }"
                     + "  var orbitX = axes.length > rsXIdx && isFinite(axes[rsXIdx]) ? axes[rsXIdx] : 0;"

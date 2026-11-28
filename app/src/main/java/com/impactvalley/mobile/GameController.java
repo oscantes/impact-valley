@@ -76,6 +76,7 @@ public final class GameController implements HudOverlay.Actions {
     private boolean routeReturnToPause;
 
     private final VehicleSetup vehicleSetup;
+    private final ControlBindings bindings = new ControlBindings();
     private boolean active;
     private boolean sceneRendering;
     private boolean keyLeft;
@@ -93,6 +94,7 @@ public final class GameController implements HudOverlay.Actions {
     private float gpThrottle;
     private float gpBrake;
     private float gpHandbrake;
+    private boolean gpHandbrakeHeld;
     private float gpOrbitX;
     private float gpOrbitY;
     private float gpRawLeftX;
@@ -132,6 +134,8 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setChallenges(challenges);
         overlay.setRouteNavigator(navigator);
         overlay.setDamageReport(damageReport);
+        bindings.load(preferences);
+        overlay.setControlBindings(bindings);
 
         restorePresets();
         vehicleSetup = new VehicleSetup(
@@ -312,6 +316,7 @@ public final class GameController implements HudOverlay.Actions {
         keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
         cancelIgnitionPress();
         gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+        gpHandbrakeHeld = false;
         gpFovDownHeld = gpFovUpHeld = false;
         gpFovHoldSeconds = 0f;
         flushFovPreference();
@@ -329,6 +334,7 @@ public final class GameController implements HudOverlay.Actions {
         gamepadConnected = connected;
         if (!connected) {
             gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+        gpHandbrakeHeld = false;
             gpFovDownHeld = gpFovUpHeld = false;
             gpFovHoldSeconds = 0f;
             flushFovPreference();
@@ -353,7 +359,7 @@ public final class GameController implements HudOverlay.Actions {
         gpSteer = applyAxisDeadzone(adjLeft, gpLeftDeadzone);
         gpThrottle = clamp(throttle, 0f, 1f);
         gpBrake = clamp(brake, 0f, 1f);
-        gpHandbrake = clamp(handbrake, 0f, 1f);
+        gpHandbrake = Math.max(clamp(handbrake, 0f, 1f), gpHandbrakeHeld ? 1f : 0f);
         float rx = clamp(gpRawRightX - gpRightCenterX, -1f, 1f);
         float ry = clamp(gpRawRightY - gpRightCenterY, -1f, 1f);
         float rMag = (float) Math.hypot(rx, ry);
@@ -380,6 +386,19 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     public boolean onGamepadButtonDown(int button) {
+        if (overlay.isCapturingGamepadBind()) {
+            if (button == GP_START) {
+                overlay.cancelBindingCapture();
+            } else {
+                int action = overlay.capturingAction();
+                bindings.setGamepadBinding(action, button);
+                bindings.save(preferences);
+                overlay.cancelBindingCapture();
+                if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+            }
+            host.requestOverlayRedraw();
+            return true;
+        }
         if (overlay.isReplaying()) {
             switch (button) {
                 case GP_A: onReplayToggleRequested(); return true;
@@ -434,32 +453,50 @@ public final class GameController implements HudOverlay.Actions {
                     return false;
             }
         }
-        switch (button) {
-            case GP_A: onShiftRequested(1); return true;
-            case GP_X: onShiftRequested(-1); return true;
-            case GP_Y: onCamera(); return true;
-            case GP_R3: onCameraViewReset(); return true;
-            case GP_L3: beginIgnitionPress(IGNITION_SRC_GAMEPAD); return true;
-            case GP_LB: beginFovAdjust(-1); return true;
-            case GP_RB: beginFovAdjust(1); return true;
-            case GP_DPAD_UP: onRepair(); return true;
-            case GP_BACK:
-            case GP_DPAD_DOWN: onReset(); return true;
-            case GP_START: handleBackNavigation(); return true;
+        if (button == GP_START) {
+            handleBackNavigation();
+            return true;
+        }
+        int action = bindings.actionForGamepad(button);
+        if (action < 0 && button == GP_BACK) {
+            action = ControlBindings.ACT_RESET_CAR;
+        }
+        switch (action) {
+            case ControlBindings.ACT_HANDBRAKE:
+                gpHandbrakeHeld = true;
+                gpHandbrake = 1f;
+                overlay.setGamepadInputPreview(gpSteer, gpThrottle, gpBrake, gpHandbrake);
+                return true;
+            case ControlBindings.ACT_SHIFT_UP: onShiftRequested(1); return true;
+            case ControlBindings.ACT_SHIFT_DOWN: onShiftRequested(-1); return true;
+            case ControlBindings.ACT_CAMERA: onCamera(); return true;
+            case ControlBindings.ACT_RESET_VIEW: onCameraViewReset(); return true;
+            case ControlBindings.ACT_IGNITION: beginIgnitionPress(IGNITION_SRC_GAMEPAD); return true;
+            case ControlBindings.ACT_REPAIR: onRepair(); return true;
+            case ControlBindings.ACT_RESET_CAR: onReset(); return true;
+            case ControlBindings.ACT_FOV_DOWN: beginFovAdjust(-1); return true;
+            case ControlBindings.ACT_FOV_UP: beginFovAdjust(1); return true;
             default: return false;
         }
     }
 
     public boolean onGamepadButtonUp(int button) {
-        if (button == GP_L3) {
+        int action = bindings.actionForGamepad(button);
+        if (action == ControlBindings.ACT_HANDBRAKE) {
+            gpHandbrakeHeld = false;
+            gpHandbrake = 0f;
+            overlay.setGamepadInputPreview(gpSteer, gpThrottle, gpBrake, gpHandbrake);
+            return true;
+        }
+        if (action == ControlBindings.ACT_IGNITION) {
             endIgnitionPress(IGNITION_SRC_GAMEPAD);
             return true;
         }
-        if (button == GP_LB) {
+        if (action == ControlBindings.ACT_FOV_DOWN || (gpFovDownHeld && button == GP_LB)) {
             endFovAdjust(-1);
             return true;
         }
-        if (button == GP_RB) {
+        if (action == ControlBindings.ACT_FOV_UP || (gpFovUpHeld && button == GP_RB)) {
             endFovAdjust(1);
             return true;
         }
@@ -689,81 +726,148 @@ public final class GameController implements HudOverlay.Actions {
         }
     }
 
-    public boolean onKeyDown(int key, boolean isRepeat) {
-        if (key == KEY_NONE) return false;
-        if (overlay.isReplaying()) {
-            if (key == KEY_BRACKET_LEFT) { applyFovDelta(-2f, true); return true; }
-            if (key == KEY_BRACKET_RIGHT) { applyFovDelta(2f, true); return true; }
-            if (isRepeat) return true;
-            switch (key) {
-                case KEY_ESCAPE:
-                case KEY_P: onReplayExitRequested(); return true;
-                case KEY_SPACE: onReplayToggleRequested(); return true;
-                case KEY_LEFT: onReplayNudgeRequested(-5f); return true;
-                case KEY_RIGHT: onReplayNudgeRequested(5f); return true;
-                case KEY_C: onCamera(); return true;
-                case KEY_V: onCameraViewReset(); return true;
-                default: return true;
+    public boolean onRawKeyDown(String code, boolean isRepeat) {
+        if (code == null || code.isEmpty()) return false;
+        if (overlay.isCapturingKeybind()) {
+            if (!isRepeat) {
+                if ("Escape".equals(code)) {
+                    overlay.cancelBindingCapture();
+                } else {
+                    int action = overlay.capturingAction();
+                    bindings.setKeyBinding(action, code);
+                    bindings.save(preferences);
+                    overlay.cancelBindingCapture();
+                    if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+                }
+                host.requestOverlayRedraw();
             }
+            return true;
+        }
+        if (overlay.isCapturingGamepadBind() && "Escape".equals(code)) {
+            if (!isRepeat) {
+                overlay.cancelBindingCapture();
+                host.requestOverlayRedraw();
+            }
+            return true;
+        }
+        if (overlay.isReplaying()) {
+            int action = bindings.actionForKey(code);
+            if (action == ControlBindings.ACT_FOV_DOWN || "BracketLeft".equals(code)) {
+                applyFovDelta(-2f, true); return true;
+            }
+            if (action == ControlBindings.ACT_FOV_UP || "BracketRight".equals(code)) {
+                applyFovDelta(2f, true); return true;
+            }
+            if (isRepeat) return true;
+            if ("Escape".equals(code) || "KeyP".equals(code)) { onReplayExitRequested(); return true; }
+            if ("Space".equals(code)) { onReplayToggleRequested(); return true; }
+            if ("ArrowLeft".equals(code) || "KeyA".equals(code)) { onReplayNudgeRequested(-5f); return true; }
+            if ("ArrowRight".equals(code) || "KeyD".equals(code)) { onReplayNudgeRequested(5f); return true; }
+            if (action == ControlBindings.ACT_CAMERA || "KeyC".equals(code)) { onCamera(); return true; }
+            if (action == ControlBindings.ACT_RESET_VIEW || "KeyV".equals(code)) { onCameraViewReset(); return true; }
+            return true;
         }
         if (!overlay.isDriving()) {
             if (overlay.isPausedView()) {
-                if (key == KEY_BRACKET_LEFT) { applyFovDelta(-2f, true); return true; }
-                if (key == KEY_BRACKET_RIGHT) { applyFovDelta(2f, true); return true; }
+                int action = bindings.actionForKey(code);
+                if (action == ControlBindings.ACT_FOV_DOWN || "BracketLeft".equals(code)) {
+                    applyFovDelta(-2f, true); return true;
+                }
+                if (action == ControlBindings.ACT_FOV_UP || "BracketRight".equals(code)) {
+                    applyFovDelta(2f, true); return true;
+                }
             }
-            if (key == KEY_P || key == KEY_ESCAPE) {
+            if ("KeyP".equals(code) || "Escape".equals(code)) {
                 if (!isRepeat) handleBackNavigation();
                 return true;
             }
             return false;
         }
-        switch (key) {
-            case KEY_LEFT: keyLeft = true; return true;
-            case KEY_RIGHT: keyRight = true; return true;
-            case KEY_UP: keyAccelerate = true; return true;
-            case KEY_DOWN: keyBrake = true; return true;
-            case KEY_SPACE: keyHandbrake = true; return true;
-            case KEY_BRACKET_LEFT: applyFovDelta(-2f, true); return true;
-            case KEY_BRACKET_RIGHT: applyFovDelta(2f, true); return true;
-            case KEY_E:
+        if ("Escape".equals(code)) {
+            if (!isRepeat) handleBackNavigation();
+            return true;
+        }
+        int action = bindings.actionForKey(code);
+        switch (action) {
+            case ControlBindings.ACT_STEER_LEFT: keyLeft = true; return true;
+            case ControlBindings.ACT_STEER_RIGHT: keyRight = true; return true;
+            case ControlBindings.ACT_THROTTLE: keyAccelerate = true; return true;
+            case ControlBindings.ACT_BRAKE: keyBrake = true; return true;
+            case ControlBindings.ACT_HANDBRAKE: keyHandbrake = true; return true;
+            case ControlBindings.ACT_FOV_DOWN: applyFovDelta(-2f, true); return true;
+            case ControlBindings.ACT_FOV_UP: applyFovDelta(2f, true); return true;
+            case ControlBindings.ACT_SHIFT_UP:
                 if (!isRepeat) onShiftRequested(1);
                 return true;
-            case KEY_Q:
+            case ControlBindings.ACT_SHIFT_DOWN:
                 if (!isRepeat) onShiftRequested(-1);
                 return true;
-            case KEY_C:
+            case ControlBindings.ACT_CAMERA:
                 if (!isRepeat) onCamera();
                 return true;
-            case KEY_V:
+            case ControlBindings.ACT_RESET_VIEW:
                 if (!isRepeat) onCameraViewReset();
                 return true;
-            case KEY_R:
+            case ControlBindings.ACT_RESET_CAR:
                 if (!isRepeat) onReset();
                 return true;
-            case KEY_T:
+            case ControlBindings.ACT_REPAIR:
                 if (!isRepeat) onRepair();
                 return true;
-            case KEY_I:
+            case ControlBindings.ACT_IGNITION:
                 if (!isRepeat) beginIgnitionPress(IGNITION_SRC_KEY);
                 return true;
-            case KEY_P:
-            case KEY_ESCAPE:
-                if (!isRepeat) handleBackNavigation();
-                return true;
+            default:
+                if ("KeyP".equals(code)) {
+                    if (!isRepeat) handleBackNavigation();
+                    return true;
+                }
+                return false;
+        }
+    }
+
+    public boolean onRawKeyUp(String code) {
+        if (code == null || code.isEmpty()) return false;
+        int action = bindings.actionForKey(code);
+        switch (action) {
+            case ControlBindings.ACT_STEER_LEFT: keyLeft = false; return true;
+            case ControlBindings.ACT_STEER_RIGHT: keyRight = false; return true;
+            case ControlBindings.ACT_THROTTLE: keyAccelerate = false; return true;
+            case ControlBindings.ACT_BRAKE: keyBrake = false; return true;
+            case ControlBindings.ACT_HANDBRAKE: keyHandbrake = false; return true;
+            case ControlBindings.ACT_IGNITION: endIgnitionPress(IGNITION_SRC_KEY); return true;
             default: return false;
         }
     }
 
-    public boolean onKeyUp(int key) {
+    private static String legacyKeyCode(int key) {
         switch (key) {
-            case KEY_LEFT: keyLeft = false; return true;
-            case KEY_RIGHT: keyRight = false; return true;
-            case KEY_UP: keyAccelerate = false; return true;
-            case KEY_DOWN: keyBrake = false; return true;
-            case KEY_SPACE: keyHandbrake = false; return true;
-            case KEY_I: endIgnitionPress(IGNITION_SRC_KEY); return true;
-            default: return false;
+            case KEY_LEFT: return "KeyA";
+            case KEY_RIGHT: return "KeyD";
+            case KEY_UP: return "KeyW";
+            case KEY_DOWN: return "KeyS";
+            case KEY_SPACE: return "Space";
+            case KEY_E: return "KeyE";
+            case KEY_Q: return "KeyQ";
+            case KEY_C: return "KeyC";
+            case KEY_V: return "KeyV";
+            case KEY_R: return "KeyR";
+            case KEY_T: return "KeyT";
+            case KEY_I: return "KeyI";
+            case KEY_BRACKET_LEFT: return "BracketLeft";
+            case KEY_BRACKET_RIGHT: return "BracketRight";
+            case KEY_P: return "KeyP";
+            case KEY_ESCAPE: return "Escape";
+            default: return "";
         }
+    }
+
+    public boolean onKeyDown(int key, boolean isRepeat) {
+        return onRawKeyDown(legacyKeyCode(key), isRepeat);
+    }
+
+    public boolean onKeyUp(int key) {
+        return onRawKeyUp(legacyKeyCode(key));
     }
 
     public void handleBackNavigation() {
@@ -1314,6 +1418,14 @@ public final class GameController implements HudOverlay.Actions {
             simulation.toggleParkingBrake();
         }
         if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+        host.requestOverlayRedraw();
+    }
+
+    @Override
+    public void onResetBindingsRequested() {
+        bindings.resetToDefaults();
+        bindings.save(preferences);
+        overlay.cancelBindingCapture();
         host.requestOverlayRedraw();
     }
 
