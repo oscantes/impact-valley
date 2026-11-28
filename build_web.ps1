@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$Clean,
     [switch]$PublishDocs
 )
@@ -71,6 +71,26 @@ $webCompiler = Join-Path $projectRoot 'tools\WebCompile.java'
 if ($LASTEXITCODE -ne 0) { throw 'TeaVM compilation failed.' }
 
 Copy-Item -Path (Join-Path $projectRoot 'web\public\*') -Destination $distWebDir -Recurse -Force
+
+$gitHash = 'dev'
+try {
+    $rev = (& git -C $projectRoot rev-parse --short HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $rev) { $gitHash = $rev.Trim() }
+    $dirty = (& git -C $projectRoot status --porcelain -- app web build_web.ps1 2>$null)
+    if ($dirty) { $gitHash = "$gitHash*" }
+} catch { }
+$buildStamp = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+$cacheBust = (Get-Date).ToString('yyyyMMddHHmmss')
+$bullet = [char]0x2022
+$buildRevLabel = "v0.14.0  $bullet  REV $gitHash  $bullet  $buildStamp"
+
+$distIndex = Join-Path $distWebDir 'index.html'
+$indexHtml = [System.IO.File]::ReadAllText($distIndex, [System.Text.UTF8Encoding]::new($false))
+$revScript = "<script>window.__ivmBuildRev = '$buildRevLabel';</script>"
+$indexHtml = $indexHtml.Replace('<script src="multiplayer.js"></script>', "$revScript`n  <script src=`"multiplayer.js?v=$cacheBust`"></script>")
+$indexHtml = $indexHtml.Replace('<script src="app.js" onload="main()"></script>', "<script src=`"app.js?v=$cacheBust`" onload=`"main()`"></script>")
+[System.IO.File]::WriteAllText($distIndex, $indexHtml, [System.Text.UTF8Encoding]::new($false))
+Write-Host "Build revision: $buildRevLabel"
 
 $bundle = Get-Item (Join-Path $distWebDir 'app.js')
 Write-Host ("Web bundle: {0} ({1:N1} KB)" -f $bundle.FullName, ($bundle.Length / 1024.0))

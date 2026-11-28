@@ -53,6 +53,7 @@ public final class HudOverlay {
     public static final int CONTROLS_WHEEL = 1;
     public static final int CONTROLS_TILT = 2;
     public static final int CONTROLS_SLIDER = 3;
+    public static final int CONTROLS_GAMEPAD = 4;
 
     private static final int WHITE = UiCanvas.rgb(236, 247, 249);
     private static final int MUTED = UiCanvas.rgb(144, 171, 181);
@@ -186,6 +187,7 @@ public final class HudOverlay {
     private static final int faceBold = UiCanvas.FONT_BOLD;
     private static final int faceNarrow = UiCanvas.FONT_NARROW;
     private String platformBadge = "ANDROID  \u2022  FREE DRIVE";
+    private String revisionBadge = "";
     private String exitButtonTitle = "EXIT";
     private String exitButtonSubtitle = "CLOSE GAME";
     private int viewWidth;
@@ -226,6 +228,12 @@ public final class HudOverlay {
     private float tiltSteer;
     private float wheelSteer;
     private float sliderSteer;
+    private boolean gamepadConnected;
+    private String gamepadName = "";
+    private float gamepadSteerPreview;
+    private float gamepadThrottlePreview;
+    private float gamepadBrakePreview;
+    private float gamepadHandbrakePreview;
     private boolean leftPressed;
     private boolean rightPressed;
     private boolean gasPressed;
@@ -257,6 +265,11 @@ public final class HudOverlay {
         }
     }
 
+    public void setRevisionBadge(String revision) {
+        this.revisionBadge = revision == null ? "" : revision.trim();
+        invalidate();
+    }
+
     public void setExitButton(String title, String subtitle) {
         if (title != null) this.exitButtonTitle = title;
         if (subtitle != null) this.exitButtonSubtitle = subtitle;
@@ -272,7 +285,7 @@ public final class HudOverlay {
                             boolean autoWipersEnabled, boolean menuClicksEnabled) {
         this.quality = Math.max(0, Math.min(2, quality));
         this.paintIndex = Math.max(0, Math.min(4, paintIndex));
-        this.controlMode = Math.max(0, Math.min(CONTROLS_SLIDER, controlMode));
+        this.controlMode = Math.max(0, Math.min(CONTROLS_GAMEPAD, controlMode));
         this.controlLayout = Math.max(0, Math.min(2, controlLayout));
         this.sensitivity = clamp(sensitivity, 0f, 1f);
         this.volume = clamp(volume, 0f, 1f);
@@ -291,6 +304,7 @@ public final class HudOverlay {
         invalidate();
     }
     public int getControlMode() { return controlMode; }
+    public float getSteeringSensitivity() { return sensitivity; }
     public boolean isDriving() { return screen == Screen.GAME; }
     public boolean isReplaying() { return screen == Screen.REPLAY; }
     public boolean isPaused() { return screen == Screen.PAUSED_GAME || screen == Screen.PAUSE; }
@@ -375,6 +389,27 @@ public final class HudOverlay {
         tiltSteer = clamp(value, -1f, 1f);
     }
 
+    public void setGamepadStatus(boolean connected, String name) {
+        String clean = name == null ? "" : name.trim();
+        if (this.gamepadConnected == connected && this.gamepadName.equals(clean)) return;
+        this.gamepadConnected = connected;
+        this.gamepadName = clean;
+        if (!connected) {
+            gamepadSteerPreview = 0f;
+            gamepadThrottlePreview = 0f;
+            gamepadBrakePreview = 0f;
+            gamepadHandbrakePreview = 0f;
+        }
+        invalidate();
+    }
+
+    public void setGamepadInputPreview(float steer, float throttle, float brake, float handbrake) {
+        gamepadSteerPreview = clamp(steer, -1f, 1f);
+        gamepadThrottlePreview = clamp(throttle, 0f, 1f);
+        gamepadBrakePreview = clamp(brake, 0f, 1f);
+        gamepadHandbrakePreview = clamp(handbrake, 0f, 1f);
+    }
+
     public void showGame() { changeScreen(Screen.GAME); }
     public void showPausedView() { changeScreen(Screen.PAUSED_GAME); }
     public void showReplay() { changeScreen(Screen.REPLAY); }
@@ -433,7 +468,8 @@ public final class HudOverlay {
 
     public void fillControls(Simulation.Controls out) {
         float rawSteer;
-        if (controlMode == CONTROLS_WHEEL) rawSteer = wheelSteer;
+        if (controlMode == CONTROLS_GAMEPAD) rawSteer = 0f;
+        else if (controlMode == CONTROLS_WHEEL) rawSteer = wheelSteer;
         else if (controlMode == CONTROLS_TILT) rawSteer = tiltSteer;
         else if (controlMode == CONTROLS_SLIDER) rawSteer = sliderSteer;
         else rawSteer = (rightPressed ? 1f : 0f) - (leftPressed ? 1f : 0f);
@@ -525,6 +561,10 @@ public final class HudOverlay {
                 UiCanvas.ALIGN_LEFT);
         label(canvas, platformBadge, canvasWidth - 82f, 96f, 21f, MUTED,
                 faceBold, UiCanvas.ALIGN_RIGHT);
+        if (!revisionBadge.isEmpty()) {
+            label(canvas, revisionBadge, canvasWidth - 82f, 134f, 18f, CYAN,
+                    faceBold, UiCanvas.ALIGN_RIGHT);
+        }
     }
 
     private void drawMainMenu(UiCanvas canvas) {
@@ -1045,7 +1085,7 @@ public final class HudOverlay {
         label(canvas, "STEERING MODE", 150f, 403f, 29f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
         optionRow(canvas, 900f, 358f,
-                new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER"},
+                new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER", "GAMEPAD"},
                 controlMode);
         label(canvas, "CONTROL PLACEMENT", 150f, 479f, 29f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
@@ -1071,6 +1111,39 @@ public final class HudOverlay {
         label(canvas, Math.round(volume * 100f) + "%", 2020f, 870f, 27f,
                 ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
+        drawGamepadSettingsFooter(canvas);
+    }
+
+    private void drawGamepadSettingsFooter(UiCanvas canvas) {
+        float left = 395f;
+        float top = canvasHeight - 130f;
+        float right = canvasWidth - 90f;
+        float bottom = canvasHeight - 49f;
+        boolean highlightWarn = controlMode == CONTROLS_GAMEPAD && !gamepadConnected;
+        int accent = gamepadConnected ? LIME
+                : highlightWarn ? ORANGE : UiCanvas.argb(95, 98, 143, 153);
+        round(canvas, left, top, right, bottom, 21f, PANEL_SOFT);
+        strokeRound(canvas, left, top, right, bottom, 21f, accent,
+                gamepadConnected || highlightWarn ? 2.5f : 1.5f);
+        circle(canvas, left + 28f, top + 27f, 7f,
+                gamepadConnected ? LIME : highlightWarn ? ORANGE : MUTED);
+        String statusText = gamepadConnected
+                ? "GAMEPAD CONNECTED  \u2022  " + shortGamepadName(gamepadName)
+                : "NO GAMEPAD DETECTED  \u2022  CONNECT CONTROLLER & PRESS ANY BUTTON";
+        label(canvas, statusText, left + 48f, top + 34f, 20f,
+                gamepadConnected ? LIME : highlightWarn ? ORANGE : MUTED,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas,
+                "LS: STEER  \u2022  RT/LT: GAS/BRAKE  \u2022  A: HANDBRAKE  \u2022  LB/RB: SHIFT  \u2022  Y: CAMERA  \u2022  X: REPAIR  \u2022  RS: ORBIT  \u2022  START: PAUSE",
+                left + 48f, top + 65f, 16.5f, gamepadConnected ? WHITE : MUTED,
+                face, UiCanvas.ALIGN_LEFT);
+    }
+
+    private static String shortGamepadName(String raw) {
+        if (raw == null || raw.isEmpty()) return "STANDARD CONTROLLER";
+        String clean = raw.replaceAll("\\s+", " ").trim();
+        if (clean.length() > 48) clean = clean.substring(0, 45) + "...";
+        return clean.toUpperCase();
     }
 
     private void drawPauseMenu(UiCanvas canvas) {
@@ -1843,6 +1916,10 @@ public final class HudOverlay {
                                      float shiftWarningSeconds) {
         float h = canvasHeight;
         float w = canvasWidth;
+        if (controlMode == CONTROLS_GAMEPAD) {
+            drawGamepadDrivingHud(canvas, shiftWarning, shiftWarningSeconds);
+            return;
+        }
         float leftX = steerLeftX();
         float rightX = steerRightX();
         float steerY = h - 180f;
@@ -1912,6 +1989,62 @@ public final class HudOverlay {
                 19f, UiCanvas.argb(170, 236, 247, 249), face, UiCanvas.ALIGN_CENTER);
     }
 
+    private void drawGamepadDrivingHud(UiCanvas canvas, String shiftWarning,
+                                       float shiftWarningSeconds) {
+        float h = canvasHeight;
+        float w = canvasWidth;
+        float left = 45f;
+        float top = h - 224f;
+        float right = 495f;
+        float bottom = h - 76f;
+        round(canvas, left, top, right, bottom, 22f, UiCanvas.argb(150, 6, 23, 31));
+        strokeRound(canvas, left, top, right, bottom, 22f,
+                gamepadConnected ? UiCanvas.argb(135, 82, 242, 155)
+                        : UiCanvas.argb(145, 255, 172, 68), 2f);
+        circle(canvas, left + 26f, top + 28f, 6.5f, gamepadConnected ? LIME : ORANGE);
+        label(canvas, gamepadConnected ? "GAMEPAD" : "NO GAMEPAD",
+                left + 44f, top + 35f, 20f, gamepadConnected ? LIME : ORANGE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        if (gamepadHandbrakePreview > 0.5f) {
+            label(canvas, "HANDBRAKE", right - 22f, top + 35f, 19f,
+                    ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+        } else if (manualGearbox) {
+            label(canvas, "LB/RB SHIFT", right - 22f, top + 35f, 18f,
+                    MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+        }
+        // Steer bar centered
+        float barLeft = left + 108f;
+        float barRight = right - 24f;
+        float barCenter = (barLeft + barRight) * 0.5f;
+        label(canvas, "STEER", left + 22f, top + 74f, 17f, MUTED,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        round(canvas, barLeft, top + 59f, barRight, top + 73f, 7f,
+                UiCanvas.argb(192, 60, 84, 90));
+        line(canvas, barCenter, top + 55f, barCenter, top + 77f, WHITE, 2f);
+        if (Math.abs(gamepadSteerPreview) > 0.01f) {
+            float steerEnd = barCenter + gamepadSteerPreview * (barRight - barCenter);
+            round(canvas, Math.min(barCenter, steerEnd), top + 59f,
+                    Math.max(barCenter, steerEnd), top + 73f, 7f, CYAN);
+        }
+        // Throttle & Brake bars
+        float halfGap = 14f;
+        float midX = (barLeft + barRight) * 0.5f;
+        label(canvas, "RT / LT", left + 22f, top + 118f, 17f, MUTED,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        meter(canvas, barLeft, top + 101f, midX - halfGap * 0.5f,
+                gamepadThrottlePreview, LIME);
+        meter(canvas, midX + halfGap * 0.5f, top + 101f, barRight,
+                gamepadBrakePreview, RED);
+        if (manualGearbox && shiftWarningSeconds > 0f && shiftWarning != null) {
+            label(canvas, shiftWarning, (left + right) * 0.5f, top - 16f,
+                    20f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+        label(canvas,
+                "LS: STEER  \u2022  RT/LT: GAS/BRAKE  \u2022  A: HANDBRAKE  \u2022  LB/RB: SHIFT  \u2022  Y: CAMERA  \u2022  RS: ORBIT  \u2022  START: PAUSE",
+                w * 0.5f, h - 29f, 18f, UiCanvas.argb(180, 236, 247, 249),
+                face, UiCanvas.ALIGN_CENTER);
+    }
+
     private void drawTopPill(UiCanvas canvas, float x, String text, int color) {
         round(canvas, x, 37f, x + 156f, 96f, 18f, UiCanvas.argb(175, 15, 36, 44));
         strokeRound(canvas, x, 37f, x + 156f, 96f, 18f,
@@ -1961,8 +2094,9 @@ public final class HudOverlay {
     }
 
     private void optionRow(UiCanvas canvas, float x, float y, String[] labels, int selected) {
-        float step = labels.length == 4 ? 260f : 340f;
-        float width = labels.length == 4 ? 245f : 310f;
+        float step = labels.length == 5 ? 208f : labels.length == 4 ? 260f : 340f;
+        float width = labels.length == 5 ? 196f : labels.length == 4 ? 245f : 310f;
+        float fontSize = labels.length == 5 ? 21f : 23f;
         for (int i = 0; i < labels.length; i++) {
             float left = x + i * step;
             float right = left + width;
@@ -1971,7 +2105,7 @@ public final class HudOverlay {
             strokeRound(canvas, left, y, right, y + 68f, 18f,
                     i == selected ? CYAN : UiCanvas.argb(90, 98, 143, 153), 2f);
             label(canvas, labels[i], (left + right) * 0.5f, y + 44f,
-                    23f, i == selected ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+                    fontSize, i == selected ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
         }
     }
 
@@ -2117,6 +2251,15 @@ public final class HudOverlay {
         if (in(x, y, w - 345f, 138f, w - 35f, 455f)) {
             menuClick();
             actions.onRouteRequested();
+            return;
+        }
+        if (controlMode == CONTROLS_GAMEPAD) {
+            if (y > 115f && !hasRole(ROLE_ORBIT)) {
+                pointers.put(id, ROLE_ORBIT);
+                lastOrbitX = x;
+                lastOrbitY = y;
+            }
+            updatePressedStates();
             return;
         }
         if (manualGearbox) {
@@ -2445,10 +2588,10 @@ public final class HudOverlay {
                 changeScreen(Screen.MAIN);
                 return;
             }
-            if (between(y, 358f, 426f) && x >= 900f && x <= 1925f) {
-                int column = (int) ((x - 900f) / 260f);
-                if (column >= 0 && column <= CONTROLS_SLIDER
-                        && x <= 900f + column * 260f + 245f) {
+            if (between(y, 358f, 426f) && x >= 900f && x <= 1928f) {
+                int column = (int) ((x - 900f) / 208f);
+                if (column >= 0 && column <= CONTROLS_GAMEPAD
+                        && x <= 900f + column * 208f + 196f) {
                     menuClick();
                     controlMode = column;
                     wheelSteer = 0f;

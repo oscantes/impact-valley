@@ -13,7 +13,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Choreographer;
 import android.view.DisplayCutout;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.WindowInsets;
@@ -36,6 +38,16 @@ public final class MainActivity extends Activity
     private SensorManager sensorManager;
     private Sensor tiltSensor;
     private boolean active;
+    private float gpSteer;
+    private float gpThrottle;
+    private float gpBrake;
+    private float gpOrbitX;
+    private float gpOrbitY;
+    private boolean gpHandbrakeA;
+    private boolean gpHandbrakeB;
+    private boolean gpTriggerR2;
+    private boolean gpTriggerL2;
+    private int gpPrevHatDir;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -63,6 +75,12 @@ public final class MainActivity extends Activity
         AndroidPreferences prefs = new AndroidPreferences(getSharedPreferences(PREFS, MODE_PRIVATE));
         controller = new GameController(gl, audio, prefs, this,
                 "ANDROID  \u2022  FREE DRIVE", "EXIT", "CLOSE GAME");
+        try {
+            android.content.pm.PackageInfo pkg = getPackageManager().getPackageInfo(getPackageName(), 0);
+            String ver = pkg.versionName != null ? pkg.versionName : "0.14.0";
+            long code = Build.VERSION.SDK_INT >= 28 ? pkg.getLongVersionCode() : pkg.versionCode;
+            controller.overlay.setRevisionBadge("v" + ver + "  \u2022  BUILD " + code);
+        } catch (Exception ignored) { }
         surface = new GameSurfaceView(this, controller.renderer);
         overlay = new InputOverlay(this, controller.overlay);
 
@@ -116,6 +134,7 @@ public final class MainActivity extends Activity
         surface.onResume();
         active = true;
         controller.onResume();
+        refreshAndroidGamepadPresence();
         if (sensorManager != null && tiltSensor != null) {
             sensorManager.registerListener(this, tiltSensor, SensorManager.SENSOR_DELAY_GAME);
         }
@@ -172,7 +191,45 @@ public final class MainActivity extends Activity
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { }
 
     @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                && event.getAction() == MotionEvent.ACTION_MOVE) {
+            InputDevice device = event.getDevice();
+            controller.setGamepadConnected(true, device != null ? device.getName() : "Gamepad");
+            float stickX = deadzone(event.getAxisValue(MotionEvent.AXIS_X), 0.12f);
+            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+            float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            gpSteer = stickX != 0f ? stickX : (hatX < -0.5f ? -1f : hatX > 0.5f ? 1f : 0f);
+            float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+                    event.getAxisValue(MotionEvent.AXIS_GAS));
+            float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+                    event.getAxisValue(MotionEvent.AXIS_BRAKE));
+            gpThrottle = deadzone(rt, 0.04f);
+            gpBrake = deadzone(lt, 0.04f);
+            gpOrbitX = deadzone(event.getAxisValue(MotionEvent.AXIS_Z), 0.15f);
+            gpOrbitY = deadzone(event.getAxisValue(MotionEvent.AXIS_RZ), 0.15f);
+            int hatDir = hatX < -0.5f ? 1 : hatX > 0.5f ? 2 : hatY > 0.5f ? 3 : 0;
+            if (hatDir != 0 && hatDir != gpPrevHatDir) {
+                if (hatDir == 1) controller.onGamepadButtonDown(GameController.GP_DPAD_LEFT);
+                else if (hatDir == 2) controller.onGamepadButtonDown(GameController.GP_DPAD_RIGHT);
+                else if (hatDir == 3) controller.onGamepadButtonDown(GameController.GP_DPAD_DOWN);
+            }
+            gpPrevHatDir = hatDir;
+            pushAndroidGamepadAnalog();
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (isGamepadSource(event.getSource())) {
+            InputDevice device = event.getDevice();
+            controller.setGamepadConnected(true, device != null ? device.getName() : "Gamepad");
+            if (handleGamepadKeyDown(keyCode, event.getRepeatCount() != 0)) {
+                return true;
+            }
+        }
         int mapped = mapKey(keyCode);
         if (mapped != GameController.KEY_NONE
                 && controller.onKeyDown(mapped, event.getRepeatCount() != 0)) {
@@ -183,11 +240,117 @@ public final class MainActivity extends Activity
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (isGamepadSource(event.getSource()) && handleGamepadKeyUp(keyCode)) {
+            return true;
+        }
         int mapped = mapKey(keyCode);
         if (mapped != GameController.KEY_NONE && controller.onKeyUp(mapped)) {
             return true;
         }
         return super.onKeyUp(keyCode, event);
+    }
+
+    private void refreshAndroidGamepadPresence() {
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice dev = InputDevice.getDevice(id);
+            if (dev == null) continue;
+            int src = dev.getSources();
+            if ((src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                    || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+                controller.setGamepadConnected(true, dev.getName());
+                return;
+            }
+        }
+        controller.setGamepadConnected(false, "");
+    }
+
+    private static boolean isGamepadSource(int source) {
+        return (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+    }
+
+    private boolean handleGamepadKeyDown(int keyCode, boolean repeat) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A:
+                gpHandbrakeA = true;
+                pushAndroidGamepadAnalog();
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_A);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_B:
+                gpHandbrakeB = true;
+                pushAndroidGamepadAnalog();
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_B);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_R2:
+                gpTriggerR2 = true;
+                pushAndroidGamepadAnalog();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_L2:
+                gpTriggerL2 = true;
+                pushAndroidGamepadAnalog();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_X:
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_X);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_Y:
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_Y);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_L1:
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_LB);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_R1:
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_RB);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_SELECT:
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_BACK);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_START:
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_START);
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR:
+                if (!repeat) controller.onGamepadButtonDown(GameController.GP_R3);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private boolean handleGamepadKeyUp(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A:
+                gpHandbrakeA = false;
+                pushAndroidGamepadAnalog();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_B:
+                gpHandbrakeB = false;
+                pushAndroidGamepadAnalog();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_R2:
+                gpTriggerR2 = false;
+                pushAndroidGamepadAnalog();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_L2:
+                gpTriggerL2 = false;
+                pushAndroidGamepadAnalog();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void pushAndroidGamepadAnalog() {
+        float throttle = Math.max(gpThrottle, gpTriggerR2 ? 1f : 0f);
+        float brake = Math.max(gpBrake, gpTriggerL2 ? 1f : 0f);
+        float handbrake = (gpHandbrakeA || gpHandbrakeB) ? 1f : 0f;
+        controller.setGamepadAnalog(gpSteer, throttle, brake, handbrake, gpOrbitX, gpOrbitY);
+    }
+
+    private static float deadzone(float value, float dz) {
+        if (!Float.isFinite(value)) return 0f;
+        float mag = Math.abs(value);
+        if (mag <= dz) return 0f;
+        float scaled = Math.min(1f, (mag - dz) / (1f - dz));
+        return value < 0f ? -scaled : scaled;
     }
 
     private static int mapKey(int keyCode) {

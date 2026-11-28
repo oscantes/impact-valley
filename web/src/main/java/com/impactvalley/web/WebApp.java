@@ -64,6 +64,10 @@ public final class WebApp implements GameController.Host {
                 glApi, audio, prefs, this,
                 "WEBGL 2  \u2022  MULTIPLAYER",
                 "FULLSCREEN", "TOGGLE FULLSCREEN");
+        String buildRev = jsBuildRevision();
+        if (buildRev != null && !buildRev.isEmpty()) {
+            this.controller.overlay.setRevisionBadge(buildRev);
+        }
         this.multiplayer = new WebMultiplayerBridge(this.controller);
     }
 
@@ -88,6 +92,9 @@ public final class WebApp implements GameController.Host {
                 this::onVisibilityHidden,
                 this::onVisibilityVisible,
                 this::onDeviceTilt,
+                this::onGamepadStatus,
+                this::onGamepadAnalog,
+                this::onGamepadButton,
                 this::onContextLost,
                 this::onContextRestored,
                 this::onAnimationFrame);
@@ -193,7 +200,26 @@ public final class WebApp implements GameController.Host {
         controller.overlay.setTiltSteer(Math.max(-1f, Math.min(1f, steer)));
     }
 
+    private void onGamepadStatus(boolean connected, String name) {
+        controller.setGamepadConnected(connected, name);
+        jsUpdateGamepadHint(connected);
+        hudDirty = true;
+    }
+
+    private void onGamepadAnalog(float steer, float throttle, float brake,
+                                 float handbrake, float orbitX, float orbitY) {
+        controller.setGamepadAnalog(steer, throttle, brake, handbrake, orbitX, orbitY);
+    }
+
+    private void onGamepadButton(int button) {
+        audio.unlockFromUserGesture();
+        if (controller.onGamepadButtonDown(button)) {
+            hudDirty = true;
+        }
+    }
+
     private void onAnimationFrame(double timestampMs) {
+        jsPollGamepad();
         long frameNanos = (long) (timestampMs * 1_000_000.0);
         controller.tick(frameNanos);
         multiplayer.tick(timestampMs);
@@ -250,6 +276,7 @@ public final class WebApp implements GameController.Host {
         if (now - lastShiftVibrateMs < 95.0) return;
         lastShiftVibrateMs = now;
         jsVibratePulse(14);
+        jsRumbleGamepad(35, 0.25f, 0.08f);
     }
 
     @Override
@@ -264,6 +291,10 @@ public final class WebApp implements GameController.Host {
         } else {
             jsVibratePattern(65, 22, 48);
         }
+        int rumbleMs = Math.round(90f + strength * 210f);
+        float weak = Math.min(1f, 0.25f + strength * 0.75f);
+        float strong = Math.min(1f, strength * strength * 0.95f + 0.12f);
+        jsRumbleGamepad(rumbleMs, weak, strong);
     }
 
     @Override
@@ -292,6 +323,10 @@ public final class WebApp implements GameController.Host {
     @JSFunctor interface KeyDownCallback extends JSObject { boolean run(String code, boolean repeat); }
     @JSFunctor interface KeyUpCallback extends JSObject { boolean run(String code); }
     @JSFunctor interface FloatCallback extends JSObject { void run(float value); }
+    @JSFunctor interface GamepadStatusCallback extends JSObject { void run(boolean connected, String name); }
+    @JSFunctor interface GamepadAnalogCallback extends JSObject {
+        void run(float steer, float throttle, float brake, float handbrake, float orbitX, float orbitY);
+    }
     @JSFunctor interface FrameCallback extends JSObject { void run(double timestampMs); }
 
     @JSBody(params = {"id"}, script = "return document.getElementById(id);")
@@ -303,6 +338,9 @@ public final class WebApp implements GameController.Host {
 
     @JSBody(params = {"canvas"}, script = "return canvas.getContext('2d');")
     private static native JSObject jsGet2DContext(JSObject canvas);
+
+    @JSBody(script = "return typeof window.__ivmBuildRev === 'string' ? window.__ivmBuildRev : '';")
+    private static native String jsBuildRevision();
 
     @JSBody(script = "return window.devicePixelRatio || 1;")
     private static native float jsDevicePixelRatio();
@@ -356,6 +394,31 @@ public final class WebApp implements GameController.Host {
             script = "try { if (navigator.vibrate) navigator.vibrate([a, b, c]); } catch (err) {}")
     private static native void jsVibratePattern(int a, int b, int c);
 
+    @JSBody(params = {"durationMs", "weakMag", "strongMag"},
+            script = "try {"
+                    + "var idx = typeof window.__ivmGpIdx === 'number' ? window.__ivmGpIdx : -1;"
+                    + "if (idx < 0 || !navigator.getGamepads) return;"
+                    + "var pads = navigator.getGamepads();"
+                    + "var pad = pads ? pads[idx] : null;"
+                    + "if (pad && pad.vibrationActuator && typeof pad.vibrationActuator.playEffect === 'function') {"
+                    + "  pad.vibrationActuator.playEffect('dual-rumble', {"
+                    + "    startDelay: 0, duration: durationMs, weakMagnitude: weakMag, strongMagnitude: strongMag"
+                    + "  }).catch(function() {});"
+                    + "}"
+                    + "} catch (err) {}")
+    private static native void jsRumbleGamepad(int durationMs, float weakMag, float strongMag);
+
+    @JSBody(params = {"connected"},
+            script = "var el = document.getElementById('kb-hint');"
+                    + "if (!el) return;"
+                    + "el.textContent = connected"
+                    + "  ? 'Gamepad: LS Steer \u2022 RT/LT Gas/Brake \u2022 A Handbrake \u2022 LB/RB Shift \u2022 Y Camera \u2022 X Repair \u2022 RS Orbit \u2022 Start Pause'"
+                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 C: Camera \u2022 R: Reset \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
+    private static native void jsUpdateGamepadHint(boolean connected);
+
+    @JSBody(script = "if (window.__ivmPollGamepad) window.__ivmPollGamepad();")
+    private static native void jsPollGamepad();
+
     @JSBody(script = "try {"
             + "if (typeof DeviceOrientationEvent !== 'undefined'"
             + "    && typeof DeviceOrientationEvent.requestPermission === 'function') {"
@@ -383,6 +446,7 @@ public final class WebApp implements GameController.Host {
 
     @JSBody(params = {"glCanvas", "hud", "onResize", "onDown", "onMove", "onUp", "onCancel",
                       "onKeyDown", "onKeyUp", "onHidden", "onVisible", "onTilt",
+                      "onGpStatus", "onGpAnalog", "onGpButton",
                       "onCtxLost", "onCtxRestored", "onFrame"},
             script = "var scheduleResize = function() {"
                     + "  onResize();"
@@ -433,6 +497,91 @@ public final class WebApp implements GameController.Host {
                     + "  var dir = orient === 270 || orient === -90 ? -1 : 1;"
                     + "  onTilt(Math.max(-1, Math.min(1, dir * (ev.beta / 35.0))));"
                     + "});"
+                    + "var gpConnected = false, gpIdx = -1, gpId = '', gpPrevMask = 0;"
+                    + "window.__ivmGpIdx = -1;"
+                    + "var dz = function(v, d) {"
+                    + "  if (!isFinite(v)) return 0;"
+                    + "  var a = Math.abs(v);"
+                    + "  if (a <= d) return 0;"
+                    + "  return (v < 0 ? -1 : 1) * Math.min(1, (a - d) / (1 - d));"
+                    + "};"
+                    + "var btnVal = function(btns, i) {"
+                    + "  var b = btns && i < btns.length ? btns[i] : null;"
+                    + "  if (!b) return 0;"
+                    + "  return typeof b === 'number' ? b : (typeof b.value === 'number' ? b.value : (b.pressed ? 1 : 0));"
+                    + "};"
+                    + "var btnDown = function(btns, i) {"
+                    + "  var b = btns && i < btns.length ? btns[i] : null;"
+                    + "  return Boolean(b && (b.pressed || (typeof b.value === 'number' && b.value > 0.5)));"
+                    + "};"
+                    + "var hasActivity = function(p) {"
+                    + "  if (!p || !p.connected) return false;"
+                    + "  var b = p.buttons || [];"
+                    + "  for (var j = 0; j < b.length; j++) if (btnDown(b, j)) return true;"
+                    + "  return false;"
+                    + "};"
+                    + "window.__ivmPollGamepad = function() {"
+                    + "  if (!navigator.getGamepads) return;"
+                    + "  var pads = navigator.getGamepads();"
+                    + "  var pad = (pads && gpIdx >= 0 && pads[gpIdx] && pads[gpIdx].connected) ? pads[gpIdx] : null;"
+                    + "  if (pads) {"
+                    + "    for (var i = 0; i < pads.length; i++) {"
+                    + "      var cand = pads[i];"
+                    + "      if (!cand || !cand.connected) continue;"
+                    + "      if (hasActivity(cand)) { pad = cand; break; }"
+                    + "      if (!pad || (pad.mapping !== 'standard' && cand.mapping === 'standard')) pad = cand;"
+                    + "    }"
+                    + "  }"
+                    + "  if (!pad) {"
+                    + "    if (gpConnected) {"
+                    + "      gpConnected = false; gpIdx = -1; gpId = ''; gpPrevMask = 0;"
+                    + "      window.__ivmGpIdx = -1;"
+                    + "      onGpStatus(false, '');"
+                    + "    }"
+                    + "    return;"
+                    + "  }"
+                    + "  var nextId = pad.id || '';"
+                    + "  if (!gpConnected || gpIdx !== pad.index || gpId !== nextId) {"
+                    + "    gpConnected = true; gpIdx = pad.index; gpId = nextId; gpPrevMask = 0;"
+                    + "    window.__ivmGpIdx = gpIdx;"
+                    + "    onGpStatus(true, gpId);"
+                    + "  }"
+                    + "  var axes = pad.axes || [];"
+                    + "  var btns = pad.buttons || [];"
+                    + "  var steer = dz(axes.length > 0 ? axes[0] : 0, 0.12);"
+                    + "  if (steer === 0) {"
+                    + "    if (btnDown(btns, 14)) steer = -1;"
+                    + "    else if (btnDown(btns, 15)) steer = 1;"
+                    + "  }"
+                    + "  var throttle = dz(btnVal(btns, 7), 0.04);"
+                    + "  var brake = dz(btnVal(btns, 6), 0.04);"
+                    + "  var handbrake = (btnDown(btns, 0) || btnDown(btns, 1)) ? 1 : 0;"
+                    + "  var orbitX = dz(axes.length > 2 ? axes[2] : 0, 0.15);"
+                    + "  var orbitY = dz(axes.length > 3 ? axes[3] : 0, 0.15);"
+                    + "  onGpAnalog(steer, throttle, brake, handbrake, orbitX, orbitY);"
+                    + "  var mask = 0;"
+                    + "  if (btnDown(btns, 0)) mask |= 1 << 0;"
+                    + "  if (btnDown(btns, 1)) mask |= 1 << 1;"
+                    + "  if (btnDown(btns, 2)) mask |= 1 << 2;"
+                    + "  if (btnDown(btns, 3)) mask |= 1 << 3;"
+                    + "  if (btnDown(btns, 4)) mask |= 1 << 4;"
+                    + "  if (btnDown(btns, 5)) mask |= 1 << 5;"
+                    + "  if (btnDown(btns, 8)) mask |= 1 << 6;"
+                    + "  if (btnDown(btns, 9)) mask |= 1 << 7;"
+                    + "  if (btnDown(btns, 11)) mask |= 1 << 8;"
+                    + "  if (btnDown(btns, 14)) mask |= 1 << 9;"
+                    + "  if (btnDown(btns, 15)) mask |= 1 << 10;"
+                    + "  if (btnDown(btns, 13)) mask |= 1 << 11;"
+                    + "  var rising = mask & ~gpPrevMask;"
+                    + "  gpPrevMask = mask;"
+                    + "  if (rising) {"
+                    + "    for (var bit = 0; bit < 12; bit++) {"
+                    + "      if (rising & (1 << bit)) onGpButton(bit);"
+                    + "    }"
+                    + "  }"
+                    + "};"
+                    + "window.addEventListener('gamepadconnected', function() { window.__ivmPollGamepad(); });"
+                    + "window.addEventListener('gamepaddisconnected', function() { window.__ivmPollGamepad(); });"
                     + "function loop(ts) { onFrame(ts); requestAnimationFrame(loop); }"
                     + "requestAnimationFrame(loop);")
     private static native void jsRegisterHandlers(JSObject glCanvas,
@@ -447,6 +596,9 @@ public final class WebApp implements GameController.Host {
                                                   VoidCallback onHidden,
                                                   VoidCallback onVisible,
                                                   FloatCallback onTilt,
+                                                  GamepadStatusCallback onGpStatus,
+                                                  GamepadAnalogCallback onGpAnalog,
+                                                  IntCallback onGpButton,
                                                   VoidCallback onCtxLost,
                                                   VoidCallback onCtxRestored,
                                                   FrameCallback onFrame);

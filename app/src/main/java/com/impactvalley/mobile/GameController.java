@@ -17,6 +17,19 @@ public final class GameController implements HudOverlay.Actions {
     public static final int KEY_P = 12;
     public static final int KEY_ESCAPE = 13;
 
+    public static final int GP_A = 0;
+    public static final int GP_B = 1;
+    public static final int GP_X = 2;
+    public static final int GP_Y = 3;
+    public static final int GP_LB = 4;
+    public static final int GP_RB = 5;
+    public static final int GP_BACK = 6;
+    public static final int GP_START = 7;
+    public static final int GP_R3 = 8;
+    public static final int GP_DPAD_LEFT = 9;
+    public static final int GP_DPAD_RIGHT = 10;
+    public static final int GP_DPAD_DOWN = 11;
+
     public interface Host {
         void onSceneRenderingChanged(boolean continuous);
         void requestRender();
@@ -61,6 +74,13 @@ public final class GameController implements HudOverlay.Actions {
     private boolean keyAccelerate;
     private boolean keyBrake;
     private boolean keyHandbrake;
+    private boolean gamepadConnected;
+    private float gpSteer;
+    private float gpThrottle;
+    private float gpBrake;
+    private float gpHandbrake;
+    private float gpOrbitX;
+    private float gpOrbitY;
     private long previousFrameNanos;
     private float accumulator;
     private Simulation.DamageEvent lastSoundImpact;
@@ -245,9 +265,98 @@ public final class GameController implements HudOverlay.Actions {
 
     public void releaseTransientControls() {
         keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
+        gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+        overlay.setGamepadInputPreview(0f, 0f, 0f, 0f);
         overlay.releaseTransientControls();
         accumulator = 0f;
         previousFrameNanos = 0L;
+    }
+
+    public boolean isGamepadConnected() {
+        return gamepadConnected;
+    }
+
+    public void setGamepadConnected(boolean connected, String name) {
+        gamepadConnected = connected;
+        if (!connected) {
+            gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+        }
+        overlay.setGamepadStatus(connected, name);
+    }
+
+    public void setGamepadAnalog(float steer, float throttle, float brake, float handbrake,
+                                 float orbitX, float orbitY) {
+        gpSteer = clamp(steer, -1f, 1f);
+        gpThrottle = clamp(throttle, 0f, 1f);
+        gpBrake = clamp(brake, 0f, 1f);
+        gpHandbrake = clamp(handbrake, 0f, 1f);
+        gpOrbitX = clamp(orbitX, -1f, 1f);
+        gpOrbitY = clamp(orbitY, -1f, 1f);
+        overlay.setGamepadInputPreview(gpSteer, gpThrottle, gpBrake, gpHandbrake);
+    }
+
+    public boolean onGamepadButtonDown(int button) {
+        if (overlay.isReplaying()) {
+            switch (button) {
+                case GP_A: onReplayToggleRequested(); return true;
+                case GP_B:
+                case GP_START: onReplayExitRequested(); return true;
+                case GP_LB:
+                case GP_DPAD_LEFT: onReplayNudgeRequested(-5f); return true;
+                case GP_RB:
+                case GP_DPAD_RIGHT: onReplayNudgeRequested(5f); return true;
+                case GP_Y: onCamera(); return true;
+                case GP_R3: onCameraViewReset(); return true;
+                default: return false;
+            }
+        }
+        if (!overlay.isDriving()) {
+            switch (button) {
+                case GP_START:
+                    if (overlay.isOnMainMenu()) onPlay();
+                    else handleBackNavigation();
+                    return true;
+                case GP_A:
+                    if (overlay.isPaused()) {
+                        onResumeRequested();
+                        return true;
+                    }
+                    return false;
+                case GP_B:
+                    if (!overlay.isOnMainMenu()) {
+                        handleBackNavigation();
+                        return true;
+                    }
+                    return false;
+                case GP_R3:
+                    if (overlay.isPausedView()) {
+                        onCameraViewReset();
+                        return true;
+                    }
+                    return false;
+                default:
+                    return false;
+            }
+        }
+        switch (button) {
+            case GP_RB: onShiftRequested(1); return true;
+            case GP_LB: onShiftRequested(-1); return true;
+            case GP_Y: onCamera(); return true;
+            case GP_R3: onCameraViewReset(); return true;
+            case GP_X: onRepair(); return true;
+            case GP_BACK:
+            case GP_DPAD_DOWN: onReset(); return true;
+            case GP_START: handleBackNavigation(); return true;
+            default: return false;
+        }
+    }
+
+    private float shapedGamepadSteer() {
+        float mag = Math.abs(gpSteer);
+        if (mag <= 0.0001f) return 0f;
+        float exponent = 1.60f - 0.85f * overlay.getSteeringSensitivity();
+        float shaped = (float) Math.pow(mag, exponent);
+        return gpSteer < 0f ? -shaped : shaped;
     }
 
     public void pauseForInterruption() {
@@ -272,6 +381,16 @@ public final class GameController implements HudOverlay.Actions {
             if (renderScene) host.requestRender();
             sceneRendering = renderScene;
         }
+        if (previousFrameNanos != 0L
+                && (overlay.isDriving() || overlay.isReplaying() || overlay.isPausedView())
+                && (Math.abs(gpOrbitX) > 0.001f || Math.abs(gpOrbitY) > 0.001f)) {
+            float orbitDt = Math.min(0.10f,
+                    Math.max(0f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f));
+            renderer.orbitYaw += gpOrbitX * 2.2f * orbitDt;
+            renderer.orbitPitch = clamp(renderer.orbitPitch - gpOrbitY * 1.6f * orbitDt,
+                    -0.4f, 1.25f);
+            if (overlay.isPausedView()) host.requestRender();
+        }
         if (previousFrameNanos != 0L && overlay.isDriving()) {
             float elapsed = Math.min(0.10f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f);
             accumulator += Math.max(0f, elapsed);
@@ -280,6 +399,12 @@ public final class GameController implements HudOverlay.Actions {
                 overlay.fillControls(controls);
                 if (keyLeft) controls.steer -= 1f;
                 if (keyRight) controls.steer += 1f;
+                if (gamepadConnected) {
+                    controls.steer += shapedGamepadSteer();
+                    controls.throttle = Math.max(controls.throttle, gpThrottle);
+                    controls.brake = Math.max(controls.brake, gpBrake);
+                    controls.handbrake = Math.max(controls.handbrake, gpHandbrake);
+                }
                 controls.steer = clamp(controls.steer, -1f, 1f);
                 if (keyAccelerate) controls.throttle = 1f;
                 if (keyBrake) controls.brake = 1f;
