@@ -835,6 +835,7 @@ public final class GameRenderer {
                 destination.wheelSpin = source.wheelSpin; destination.paintIndex = source.paintIndex;
                 destination.damage = source.damage; destination.active = source.active;
                 destination.brakeLight = source.brakeLight;
+                destination.racing = source.racing;
             }
             for (int i = 0; i < remotes.length && i < simulation.remotePlayers.length; i++) {
                 RemotePlayer src = simulation.remotePlayers[i];
@@ -989,6 +990,7 @@ public final class GameRenderer {
             destination.paintIndex = frame.trafficPaintIndex[i];
             destination.active = frame.trafficActive[i];
             destination.brakeLight = frame.trafficBrakeLight[i];
+            destination.racing = destination.speedKmh > 135f;
         }
         if (replayDamageRevision != frame.damageEventRevision
                 || impacts.size() != frame.damageEventCount) {
@@ -1212,12 +1214,15 @@ public final class GameRenderer {
                     weathered * ((paint >>> 8) & 255) / 255f,
                     weathered * (paint & 255) / 255f);
             draw(playerTrim[npcType], trafficModel, 1f, 1f, 1f);
-            if (headlightVisualLevel > .01f) {
+            float trafficBeam = npc.racing ? Math.max(headlightVisualLevel, .85f)
+                    : headlightVisualLevel;
+            if (trafficBeam > .01f) {
                 gl.glUniform1f(uLight,
-                        weatherLight + 1.7f * headlightVisualLevel);
+                        weatherLight + 1.7f * trafficBeam);
                 for (int side = 0; side < 2; side++)
                     draw(playerLitHeadlights[npcType][side], trafficModel, 1f, 1f, 1f);
-                draw(playerRunningTailLights[npcType], trafficModel, 1f, 1f, 1f);
+                if (headlightVisualLevel > .01f)
+                    draw(playerRunningTailLights[npcType], trafficModel, 1f, 1f, 1f);
                 gl.glUniform1f(uLight, weatherLight);
             }
             if (npc.brakeLight)
@@ -2310,7 +2315,7 @@ public final class GameRenderer {
     private static final class TrafficSnapshot {
         float x, y, z, yaw, speedKmh, wheelSpin, damage;
         int paintIndex;
-        boolean active, brakeLight;
+        boolean active, brakeLight, racing;
     }
 
     private static final class SkidSegment {

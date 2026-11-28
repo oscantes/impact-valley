@@ -131,7 +131,7 @@ public final class WebAudioEngine implements AudioOutput {
             frame.trafficZ[i] = finiteOrZero(car.z);
             frame.trafficYaw[i] = finiteOrZero(car.yaw);
             frame.trafficSpeedKmh[i] = clampFinite(Math.abs(car.speedKmh), 0f, 320f);
-            frame.trafficType[i] = i % 3;
+            frame.trafficType[i] = Math.floorMod(car.paintIndex, 3);
         }
     }
 

@@ -419,13 +419,19 @@ public final class Simulation {
         public boolean active = true;
         /** Updated at the physics rate, so brake lamps do not depend on display refresh. */
         public boolean brakeLight;
+        /** True when this car uses the high-speed highway racer personality. */
+        public boolean racer;
+        /** True while actively racing the player or another fast highway car. */
+        public boolean racing;
         private float brakeLightSeconds;
         private float vx, vz;
         private float previousX, previousY, previousZ;
         private float debrisImpactCooldown;
+        private float localSpeedFactor = 1f;
         private final int route;
         private final float startX, startZ, startYaw;
         private final int startWaypoint;
+        private final int startPaintIndex;
         private int waypoint;
 
         private TrafficCar(float x, float z, float yaw, int route, int waypoint, int paintIndex) {
@@ -434,6 +440,7 @@ public final class Simulation {
             this.startYaw = yaw;
             this.route = route;
             this.startWaypoint = waypoint;
+            this.startPaintIndex = paintIndex;
             this.paintIndex = paintIndex;
             reset();
         }
@@ -446,9 +453,13 @@ public final class Simulation {
             previousY = y;
             previousZ = z;
             debrisImpactCooldown = 0f;
+            localSpeedFactor = 1f;
+            paintIndex = startPaintIndex;
             yaw = startYaw;
             vx = vz = speedKmh = damage = wheelSpin = 0f;
             brakeLight = false;
+            racer = false;
+            racing = false;
             brakeLightSeconds = 0f;
             waypoint = startWaypoint;
             active = true;
@@ -847,6 +858,7 @@ public final class Simulation {
             traffic.reset();
             if (multiplayerTrafficSuppressed) traffic.active = false;
         }
+        trafficPlanner.setRandomSeed(0L);
         trafficPlanner.resetAll();
     }
 
@@ -859,6 +871,7 @@ public final class Simulation {
         TrafficSpawnPlanner.Spawn[] spawns = TrafficSpawnPlanner.plan(
                 car.x, car.z, seed, FACILITY_ROUTE, SERVICE_ROUTE,
                 REST_ROUTE, NORTH_FRONTAGE_ROUTE);
+        trafficPlanner.setRandomSeed(seed == 0L ? 0x9E3779B97F4A7C15L : seed);
         trafficPlanner.resetAll();
         for (int i = 0; i < trafficCars.length; i++) {
             TrafficCar traffic = trafficCars[i];
@@ -869,14 +882,30 @@ public final class Simulation {
             traffic.y = traffic.previousY = terrainHeight(spawn.x, spawn.z) + 1.075f;
             traffic.yaw = spawn.yaw;
             traffic.waypoint = spawn.waypoint;
+            traffic.paintIndex = spawn.paintIndex;
+            traffic.racer = spawn.racer;
+            traffic.racing = false;
             if (i < 20) {
                 TrafficPlanner.Vehicle planned = trafficPlanner.vehicles[i];
+                trafficPlanner.configurePersonality(i, spawn.preferredLane,
+                        spawn.driverStyle, spawn.speedFactor,
+                        spawn.racer, spawn.paintIndex);
                 planned.x = spawn.x;
                 planned.z = spawn.z;
                 planned.yaw = spawn.yaw;
                 planned.targetLaneX = spawn.x;
+                trafficPlanner.setInitialSpeed(i, spawn.initialSpeed);
+                traffic.vx = planned.vx;
+                traffic.vz = planned.vz;
+                traffic.speedKmh = planned.speedKmh;
+            } else {
+                traffic.localSpeedFactor = spawn.speedFactor;
             }
         }
+    }
+
+    TrafficPlanner trafficPlanner() {
+        return trafficPlanner;
     }
 
     /** Repairs damage in place without moving or stopping the vehicle. */
@@ -2729,14 +2758,14 @@ public final class Simulation {
         float forwardZ = -(float) Math.cos(traffic.yaw);
         float rightX = -forwardZ, rightZ = forwardX;
         float wetness = weather.asphaltWetness();
-        float speedLimit = traffic.route == 3 ? 14f
+        float speedLimit = (traffic.route == 3 ? 14f
                 : traffic.route == 5 ? 16f
                 : traffic.route == 4 ? 6.2f
-                : Math.abs(traffic.x) > 27f ? 4.6f : 8.5f;
+                : Math.abs(traffic.x) > 27f ? 4.6f : 8.5f) * traffic.localSpeedFactor;
         if (traffic.route == 3 && (traffic.z > 268f || traffic.z < -368f))
-            speedLimit = 3.4f;
+            speedLimit = Math.min(speedLimit, 3.4f);
         if (traffic.route == 5 && (traffic.z > 1200f || traffic.z < 400f))
-            speedLimit = 3.2f;
+            speedLimit = Math.min(speedLimit, 3.2f);
         if (traffic.route == 5 && Math.abs(yawError) > .30f)
             speedLimit = Math.min(speedLimit, 4.0f);
         if (traffic.route == 4 && Math.abs(yawError) > .32f)
@@ -2843,6 +2872,9 @@ public final class Simulation {
             traffic.yaw = planned.yaw;
             traffic.speedKmh = planned.speedKmh;
             traffic.damage = planned.damage;
+            traffic.paintIndex = planned.paintIndex;
+            traffic.racer = planned.racer;
+            traffic.racing = planned.racing;
             traffic.wheelSpin += planned.forwardSpeed() / WHEEL_RADIUS * dt;
             traffic.y = terrainHeight(traffic.x, traffic.z) + 1.075f;
             for (Obstacle obstacle : OBSTACLES) collideTrafficObstacle(traffic, obstacle);

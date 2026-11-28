@@ -112,6 +112,7 @@ public final class GameController implements HudOverlay.Actions {
     private Simulation.DamageEvent lastSoundImpact;
     private int lastHapticGear = Integer.MIN_VALUE;
     private int activeSpawnIndex;
+    private long trafficSeedSerial;
 
     public GameController(GlApi gl, AudioOutput audio, PreferenceStore preferences,
                           Host host, String platformBadge,
@@ -121,6 +122,7 @@ public final class GameController implements HudOverlay.Actions {
         this.host = host;
 
         this.simulation = new Simulation();
+        this.simulation.randomizeTraffic(nextTrafficSeed());
         this.renderer = new GameRenderer(simulation, gl);
         this.overlay = new HudOverlay(simulation, renderer, this, host::requestOverlayRedraw);
         if (platformBadge != null) overlay.setPlatformBadge(platformBadge);
@@ -804,7 +806,7 @@ public final class GameController implements HudOverlay.Actions {
             simulation.reset();
             vehicleSetup.apply(simulation.car);
             positionAtSpawn(activeSpawnIndex);
-            simulation.randomizeTraffic(System.nanoTime());
+            simulation.randomizeTraffic(nextTrafficSeed());
             session.reset();
             challenges.abandon();
             replay.record(simulation, 0f);
@@ -855,7 +857,7 @@ public final class GameController implements HudOverlay.Actions {
             simulation.reset();
             vehicleSetup.apply(simulation.car);
             positionAtHandling(mode);
-            simulation.randomizeTraffic(System.nanoTime());
+            simulation.randomizeTraffic(nextTrafficSeed());
             session.reset();
             challenges.abandon();
             replay.record(simulation, 0f);
@@ -1026,7 +1028,7 @@ public final class GameController implements HudOverlay.Actions {
                 recordedHandlingFinish = false;
             } else {
                 positionAtSpawn(activeSpawnIndex);
-                simulation.randomizeTraffic(System.nanoTime());
+                simulation.randomizeTraffic(nextTrafficSeed());
             }
             replanRouteFromCar();
             replay.record(simulation, 0f);
@@ -1034,6 +1036,15 @@ public final class GameController implements HudOverlay.Actions {
         renderer.resetVisualPose();
         lastSoundImpact = null;
         lastHapticGear = simulation.car.gear;
+    }
+
+    private long nextTrafficSeed() {
+        long z = System.currentTimeMillis() * 0x9E3779B97F4A7C15L
+                ^ System.nanoTime()
+                ^ (++trafficSeedSerial * 0xBF58476D1CE4E5B9L);
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
     }
 
     @Override
