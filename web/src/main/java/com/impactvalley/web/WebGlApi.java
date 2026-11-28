@@ -28,6 +28,15 @@ public final class WebGlApi implements GlApi {
     private int freeBufferCount;
     private int bufferCount = 1;
 
+    private JSObject[] framebuffers = new JSObject[8];
+    private int framebufferCount = 1;
+
+    private JSObject[] renderbuffers = new JSObject[8];
+    private int renderbufferCount = 1;
+
+    private JSObject[] textures = new JSObject[8];
+    private int textureCount = 1;
+
     public WebGlApi(JSObject gl) {
         this.gl = gl;
     }
@@ -48,6 +57,12 @@ public final class WebGlApi implements GlApi {
         freeBuffers = new int[64];
         freeBufferCount = 0;
         bufferCount = 1;
+        framebuffers = new JSObject[8];
+        framebufferCount = 1;
+        renderbuffers = new JSObject[8];
+        renderbufferCount = 1;
+        textures = new JSObject[8];
+        textureCount = 1;
     }
 
     private static JSObject[] ensureCapacity(JSObject[] array, int index) {
@@ -121,6 +136,11 @@ public final class WebGlApi implements GlApi {
     }
 
     @Override
+    public void glUniform1i(int location, int x) {
+        if (location > 0) jsUniform1i(gl, uniforms[location], x);
+    }
+
+    @Override
     public void glUniform1f(int location, float x) {
         if (location > 0) jsUniform1f(gl, uniforms[location], x);
     }
@@ -133,6 +153,110 @@ public final class WebGlApi implements GlApi {
     @Override
     public void glUniformMatrix4fv(int location, float[] value) {
         if (location > 0) jsUniformMatrix4fv(gl, uniforms[location], Float32Array.fromJavaArray(value));
+    }
+
+    @Override
+    public int glGenFramebuffer() {
+        JSObject fb = jsCreateFramebuffer(gl);
+        int id = framebufferCount++;
+        framebuffers = ensureCapacity(framebuffers, id);
+        framebuffers[id] = fb;
+        return id;
+    }
+
+    @Override
+    public void glBindFramebuffer(int target, int framebuffer) {
+        jsBindFramebuffer(gl, target, framebuffer == 0 ? null : framebuffers[framebuffer]);
+    }
+
+    @Override
+    public int glCheckFramebufferStatus(int target) {
+        return jsCheckFramebufferStatus(gl, target);
+    }
+
+    @Override
+    public void glDeleteFramebuffer(int framebuffer) {
+        if (framebuffer > 0 && framebuffer < framebuffers.length && framebuffers[framebuffer] != null) {
+            jsDeleteFramebuffer(gl, framebuffers[framebuffer]);
+            framebuffers[framebuffer] = null;
+        }
+    }
+
+    @Override
+    public int glGenRenderbuffer() {
+        JSObject rb = jsCreateRenderbuffer(gl);
+        int id = renderbufferCount++;
+        renderbuffers = ensureCapacity(renderbuffers, id);
+        renderbuffers[id] = rb;
+        return id;
+    }
+
+    @Override
+    public void glBindRenderbuffer(int target, int renderbuffer) {
+        jsBindRenderbuffer(gl, target, renderbuffer == 0 ? null : renderbuffers[renderbuffer]);
+    }
+
+    @Override
+    public void glRenderbufferStorage(int target, int internalFormat, int width, int height) {
+        jsRenderbufferStorage(gl, target, internalFormat, width, height);
+    }
+
+    @Override
+    public void glFramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
+        jsFramebufferRenderbuffer(gl, target, attachment, renderbufferTarget,
+                renderbuffer == 0 ? null : renderbuffers[renderbuffer]);
+    }
+
+    @Override
+    public void glDeleteRenderbuffer(int renderbuffer) {
+        if (renderbuffer > 0 && renderbuffer < renderbuffers.length && renderbuffers[renderbuffer] != null) {
+            jsDeleteRenderbuffer(gl, renderbuffers[renderbuffer]);
+            renderbuffers[renderbuffer] = null;
+        }
+    }
+
+    @Override
+    public int glGenTexture() {
+        JSObject tex = jsCreateTexture(gl);
+        int id = textureCount++;
+        textures = ensureCapacity(textures, id);
+        textures[id] = tex;
+        return id;
+    }
+
+    @Override
+    public void glActiveTexture(int texture) {
+        jsActiveTexture(gl, texture);
+    }
+
+    @Override
+    public void glBindTexture(int target, int texture) {
+        jsBindTexture(gl, target, texture == 0 ? null : textures[texture]);
+    }
+
+    @Override
+    public void glTexImage2DEmpty(int target, int level, int internalFormat, int width, int height,
+                                  int format, int type) {
+        jsTexImage2DEmpty(gl, target, level, internalFormat, width, height, format, type);
+    }
+
+    @Override
+    public void glTexParameteri(int target, int pname, int param) {
+        jsTexParameteri(gl, target, pname, param);
+    }
+
+    @Override
+    public void glFramebufferTexture2D(int target, int attachment, int textarget, int texture, int level) {
+        jsFramebufferTexture2D(gl, target, attachment, textarget,
+                texture == 0 ? null : textures[texture], level);
+    }
+
+    @Override
+    public void glDeleteTexture(int texture) {
+        if (texture > 0 && texture < textures.length && textures[texture] != null) {
+            jsDeleteTexture(gl, textures[texture]);
+            textures[texture] = null;
+        }
     }
 
     @Override
@@ -318,4 +442,59 @@ public final class WebGlApi implements GlApi {
 
     @JSBody(params = {"gl", "mode", "first", "count"}, script = "gl.drawArrays(mode, first, count);")
     private static native void jsDrawArrays(JSObject gl, int mode, int first, int count);
+
+    @JSBody(params = {"gl", "loc", "x"}, script = "gl.uniform1i(loc, x);")
+    private static native void jsUniform1i(JSObject gl, JSObject loc, int x);
+
+    @JSBody(params = {"gl"}, script = "return gl.createFramebuffer();")
+    private static native JSObject jsCreateFramebuffer(JSObject gl);
+
+    @JSBody(params = {"gl", "target", "fb"}, script = "gl.bindFramebuffer(target, fb);")
+    private static native void jsBindFramebuffer(JSObject gl, int target, JSObject fb);
+
+    @JSBody(params = {"gl", "target"}, script = "return gl.checkFramebufferStatus(target);")
+    private static native int jsCheckFramebufferStatus(JSObject gl, int target);
+
+    @JSBody(params = {"gl", "fb"}, script = "gl.deleteFramebuffer(fb);")
+    private static native void jsDeleteFramebuffer(JSObject gl, JSObject fb);
+
+    @JSBody(params = {"gl"}, script = "return gl.createRenderbuffer();")
+    private static native JSObject jsCreateRenderbuffer(JSObject gl);
+
+    @JSBody(params = {"gl", "target", "rb"}, script = "gl.bindRenderbuffer(target, rb);")
+    private static native void jsBindRenderbuffer(JSObject gl, int target, JSObject rb);
+
+    @JSBody(params = {"gl", "target", "fmt", "w", "h"}, script = "gl.renderbufferStorage(target, fmt, w, h);")
+    private static native void jsRenderbufferStorage(JSObject gl, int target, int fmt, int w, int h);
+
+    @JSBody(params = {"gl", "target", "att", "rbt", "rb"}, script = "gl.framebufferRenderbuffer(target, att, rbt, rb);")
+    private static native void jsFramebufferRenderbuffer(JSObject gl, int target, int att, int rbt, JSObject rb);
+
+    @JSBody(params = {"gl", "rb"}, script = "gl.deleteRenderbuffer(rb);")
+    private static native void jsDeleteRenderbuffer(JSObject gl, JSObject rb);
+
+    @JSBody(params = {"gl"}, script = "return gl.createTexture();")
+    private static native JSObject jsCreateTexture(JSObject gl);
+
+    @JSBody(params = {"gl", "unit"}, script = "gl.activeTexture(unit);")
+    private static native void jsActiveTexture(JSObject gl, int unit);
+
+    @JSBody(params = {"gl", "target", "tex"}, script = "gl.bindTexture(target, tex);")
+    private static native void jsBindTexture(JSObject gl, int target, JSObject tex);
+
+    @JSBody(params = {"gl", "target", "lvl", "ifmt", "w", "h", "fmt", "type"},
+            script = "gl.texImage2D(target, lvl, ifmt, w, h, 0, fmt, type, null);")
+    private static native void jsTexImage2DEmpty(JSObject gl, int target, int lvl, int ifmt,
+                                                 int w, int h, int fmt, int type);
+
+    @JSBody(params = {"gl", "target", "pname", "param"}, script = "gl.texParameteri(target, pname, param);")
+    private static native void jsTexParameteri(JSObject gl, int target, int pname, int param);
+
+    @JSBody(params = {"gl", "target", "att", "tt", "tex", "lvl"},
+            script = "gl.framebufferTexture2D(target, att, tt, tex, lvl);")
+    private static native void jsFramebufferTexture2D(JSObject gl, int target, int att, int tt,
+                                                      JSObject tex, int lvl);
+
+    @JSBody(params = {"gl", "tex"}, script = "gl.deleteTexture(tex);")
+    private static native void jsDeleteTexture(JSObject gl, JSObject tex);
 }

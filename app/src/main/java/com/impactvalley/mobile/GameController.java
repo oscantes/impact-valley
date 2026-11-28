@@ -142,6 +142,7 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("manual_gearbox", false),
                 preferences.getBoolean("auto_wipers", true),
                 preferences.getBoolean("menu_clicks", true));
+        overlay.setRearViewMirrorEnabled(preferences.getBoolean("rear_view_mirror", true));
         gpLeftDeadzone = clamp(preferences.getFloat("gp_deadzone_left", 0.18f),
                 0f, HudOverlay.MAX_STICK_DEADZONE);
         gpRightDeadzone = clamp(preferences.getFloat("gp_deadzone_right", 0.25f),
@@ -173,6 +174,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setReplayBuffer(replay);
         renderer.quality = overlay.getQuality();
         renderer.autoWipersEnabled = overlay.areAutoWipersEnabled();
+        renderer.rearViewMirrorEnabled = overlay.isRearViewMirrorEnabled();
         renderer.paintIndex = overlay.getPaintIndex();
         if (audio != null) {
             audio.setVolume(overlay.getSoundVolume());
@@ -379,11 +381,12 @@ public final class GameController implements HudOverlay.Actions {
             }
         }
         switch (button) {
-            case GP_RB: onShiftRequested(1); return true;
-            case GP_LB: onShiftRequested(-1); return true;
+            case GP_A: onShiftRequested(1); return true;
+            case GP_X: onShiftRequested(-1); return true;
             case GP_Y: onCamera(); return true;
             case GP_R3: onCameraViewReset(); return true;
-            case GP_X: onRepair(); return true;
+            case GP_LB: onRepair(); return true;
+            case GP_RB: onReplayRequested(); return true;
             case GP_BACK:
             case GP_DPAD_DOWN: onReset(); return true;
             case GP_START: handleBackNavigation(); return true;
@@ -923,6 +926,13 @@ public final class GameController implements HudOverlay.Actions {
     public void onAutoWipersChanged(boolean enabled) {
         renderer.autoWipersEnabled = enabled;
         preferences.putBoolean("auto_wipers", enabled);
+        preferences.flush();
+    }
+
+    @Override
+    public void onRearViewMirrorChanged(boolean enabled) {
+        renderer.rearViewMirrorEnabled = enabled;
+        preferences.putBoolean("rear_view_mirror", enabled);
         preferences.flush();
     }
 

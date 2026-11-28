@@ -53,11 +53,52 @@ public final class AndroidGlApi implements GlApi {
     @Override public void glUseProgram(int program) { GLES30.glUseProgram(program); }
 
     @Override public int glGetUniformLocation(int program, String name) { return GLES30.glGetUniformLocation(program, name); }
+    @Override public void glUniform1i(int location, int x) { GLES30.glUniform1i(location, x); }
     @Override public void glUniform1f(int location, float x) { GLES30.glUniform1f(location, x); }
     @Override public void glUniform3f(int location, float x, float y, float z) { GLES30.glUniform3f(location, x, y, z); }
     @Override public void glUniformMatrix4fv(int location, float[] value) {
         GLES30.glUniformMatrix4fv(location, 1, false, value, 0);
     }
+
+    @Override public int glGenFramebuffer() {
+        int[] ids = new int[1];
+        GLES30.glGenFramebuffers(1, ids, 0);
+        return ids[0];
+    }
+    @Override public void glBindFramebuffer(int target, int framebuffer) { GLES30.glBindFramebuffer(target, framebuffer); }
+    @Override public int glCheckFramebufferStatus(int target) { return GLES30.glCheckFramebufferStatus(target); }
+    @Override public void glDeleteFramebuffer(int framebuffer) { GLES30.glDeleteFramebuffers(1, new int[]{framebuffer}, 0); }
+
+    @Override public int glGenRenderbuffer() {
+        int[] ids = new int[1];
+        GLES30.glGenRenderbuffers(1, ids, 0);
+        return ids[0];
+    }
+    @Override public void glBindRenderbuffer(int target, int renderbuffer) { GLES30.glBindRenderbuffer(target, renderbuffer); }
+    @Override public void glRenderbufferStorage(int target, int internalFormat, int width, int height) {
+        GLES30.glRenderbufferStorage(target, internalFormat, width, height);
+    }
+    @Override public void glFramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
+        GLES30.glFramebufferRenderbuffer(target, attachment, renderbufferTarget, renderbuffer);
+    }
+    @Override public void glDeleteRenderbuffer(int renderbuffer) { GLES30.glDeleteRenderbuffers(1, new int[]{renderbuffer}, 0); }
+
+    @Override public int glGenTexture() {
+        int[] ids = new int[1];
+        GLES30.glGenTextures(1, ids, 0);
+        return ids[0];
+    }
+    @Override public void glActiveTexture(int texture) { GLES30.glActiveTexture(texture); }
+    @Override public void glBindTexture(int target, int texture) { GLES30.glBindTexture(target, texture); }
+    @Override public void glTexImage2DEmpty(int target, int level, int internalFormat, int width, int height,
+                                            int format, int type) {
+        GLES30.glTexImage2D(target, level, internalFormat, width, height, 0, format, type, null);
+    }
+    @Override public void glTexParameteri(int target, int pname, int param) { GLES30.glTexParameteri(target, pname, param); }
+    @Override public void glFramebufferTexture2D(int target, int attachment, int textarget, int texture, int level) {
+        GLES30.glFramebufferTexture2D(target, attachment, textarget, texture, level);
+    }
+    @Override public void glDeleteTexture(int texture) { GLES30.glDeleteTextures(1, new int[]{texture}, 0); }
 
     @Override public int glGenVertexArray() {
         int[] ids = new int[1];
