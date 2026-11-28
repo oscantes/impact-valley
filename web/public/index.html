@@ -17,7 +17,13 @@
       --sab: env(safe-area-inset-bottom, 0px);
       --sal: env(safe-area-inset-left, 0px);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+    }
     html, body {
       width: 100%;
       height: 100%;
@@ -46,7 +52,10 @@
       display: block;
       touch-action: none;
     }
-    #hud-canvas { cursor: pointer; }
+    #hud-canvas { cursor: pointer; outline: none; }
+    @media (hover: none) and (pointer: coarse) {
+      #hud-canvas { cursor: default; }
+    }
     #loading {
       position: fixed;
       inset: 0;
