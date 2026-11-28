@@ -49,6 +49,8 @@ public final class VehicleSoundSynth {
         public boolean uiClick;
         /** Mutes the world while a menu click is played after gameplay audio pauses. */
         public boolean uiOnly;
+        /** True when host Web Audio renders the player's base engine from audio samples. */
+        public boolean externalEngine;
         public float listenerX, listenerZ, listenerYaw, listenerSpeedKmh;
         public int trafficCount;
         public final float[] trafficX = new float[MAX_TRAFFIC];
@@ -70,6 +72,7 @@ public final class VehicleSoundSynth {
     private float smoothRpm = 900f, smoothSpeed, smoothThrottle, smoothHandbrake;
     private float smoothBrake, smoothTireSlip, smoothCabin;
     private float smoothSpool, smoothOffroad, smoothVolume = 0.8f, smoothSfxVolume = 1f;
+    private float smoothExternalEngine;
     private float smoothRain, smoothWetRoad;
     private float exhaustLowPass, intakeFastLowPass, intakeSlowLowPass;
     private float exhaustMidPass, exhaustImpulseLowPass, intakeThroatLowPass;
@@ -202,6 +205,7 @@ public final class VehicleSoundSynth {
         int requestedVehicle = Math.max(SEDAN, Math.min(SPORT_COUPE, state.vehicleType));
         if (requestedTurboLevel == 0) blowOffEnvelope = 0f;
         float requestedCabin = state.cockpit ? 1f : 0f;
+        float requestedExternalEngine = state.externalEngine ? 1f : 0f;
         float cylinderDivisor = requestedVehicle == PICKUP ? 15f : 20f;
         float firstWeight = requestedVehicle == PICKUP ? 0.50f
                 : requestedVehicle == SPORT_COUPE ? 0.39f : 0.56f;
@@ -303,6 +307,7 @@ public final class VehicleSoundSynth {
             smoothVolume += (requestedVolume - smoothVolume) * 0.001f;
             smoothSfxVolume += (requestedSfxVolume - smoothSfxVolume) * 0.001f;
             smoothCabin += (requestedCabin - smoothCabin) * 0.00055f;
+            smoothExternalEngine += (requestedExternalEngine - smoothExternalEngine) * 0.0015f;
 
             noiseState ^= noiseState << 13;
             noiseState ^= noiseState >>> 17;
@@ -849,10 +854,11 @@ public final class VehicleSoundSynth {
             trafficLeft /= 1f + 1.7f * trafficBusEnvelopeLeft;
             trafficRight /= 1f + 1.7f * trafficBusEnvelopeRight;
 
-            float exterior = motor + gearWhine + turbo + blowOff
+            float playerMotor = motor * (1f - smoothExternalEngine);
+            float exterior = playerMotor + gearWhine + turbo + blowOff
                     + shiftPop + backfire + tires + wind;
             cabinLowPass += (exterior - cabinLowPass) * (0.062f + 0.022f * highRevCurve);
-            float interior = 0.82f * cabinLowPass + 0.14f * motor;
+            float interior = 0.82f * cabinLowPass + 0.14f * playerMotor;
             float centered = (1f - smoothCabin) * exterior
                     + smoothCabin * interior + interfaceClick;
             if (state.uiOnly) {

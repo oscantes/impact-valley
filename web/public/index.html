@@ -535,6 +535,9 @@
         if (ctx.state === 'suspended') {
           ctx.resume().catch(function () {});
         }
+        if (window.__ivmEngineSampleEnsure) {
+          window.__ivmEngineSampleEnsure(ctx);
+        }
         if (ready || initializing) return;
         initializing = true;
         if (ctx.audioWorklet && window.isSecureContext) {
@@ -592,6 +595,7 @@
 
       window.__ivmAudioClear = function () {
         bufferedFrames = 0;
+        if (window.__ivmEngineSampleMute) window.__ivmEngineSampleMute();
         if (workletNode) {
           workletNode.port.postMessage({ type: 'clear' });
         } else {
@@ -602,6 +606,7 @@
 
       window.__ivmAudioClose = function () {
         ready = false;
+        if (window.__ivmEngineSampleClose) window.__ivmEngineSampleClose();
         if (ctx) {
           ctx.close().catch(function () {});
           ctx = null;
@@ -613,6 +618,7 @@
   </script>
   <script src="peerjs.min.js"></script>
   <script src="multiplayer.js"></script>
+  <script src="engine-sampler.js"></script>
   <script src="app.js" onload="main()"></script>
 </body>
 </html>

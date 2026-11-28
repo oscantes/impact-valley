@@ -24,6 +24,7 @@ public final class VehicleSoundSynthTest {
         denseTrafficPreservesPlayerEngine();
         stereoStressDoesNotClip();
         deterministicAndUnclipped();
+        externalEngineMutesProceduralMotorOnly();
         System.out.println("Vehicle sound synth tests passed.");
     }
 
@@ -561,6 +562,25 @@ public final class VehicleSoundSynthTest {
             for (short sample : left) if (Math.abs((int) sample) >= 32766) clipped++;
         }
         check(clipped == 0, "normal driving and crashes must not saturate PCM: " + clipped);
+    }
+
+    private static void externalEngineMutesProceduralMotorOnly() {
+        VehicleSoundSynth.Frame frame = drivingFrame();
+        frame.speedKmh = 0f;
+        frame.rainIntensity = 0f;
+        frame.volume = 1f;
+        frame.externalEngine = false;
+        double synthEngineRms = rms(renderTail(frame));
+        frame.externalEngine = true;
+        double mutedEngineRms = rms(renderTail(frame));
+        check(mutedEngineRms < synthEngineRms * 0.02,
+                "externalEngine should mute procedural engine tone: "
+                        + mutedEngineRms + "/" + synthEngineRms);
+        frame.rainIntensity = 1f;
+        double rainWithExternalEngine = rms(renderTail(frame));
+        check(rainWithExternalEngine > 1050,
+                "rain and world effects must remain active when externalEngine is enabled: "
+                        + rainWithExternalEngine);
     }
 
     private static VehicleSoundSynth.Frame drivingFrame() {

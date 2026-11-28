@@ -88,6 +88,7 @@ $distIndex = Join-Path $distWebDir 'index.html'
 $indexHtml = [System.IO.File]::ReadAllText($distIndex, [System.Text.UTF8Encoding]::new($false))
 $revScript = "<script>window.__ivmBuildRev = '$buildRevLabel';</script>"
 $indexHtml = $indexHtml.Replace('<script src="multiplayer.js"></script>', "$revScript`n  <script src=`"multiplayer.js?v=$cacheBust`"></script>")
+$indexHtml = $indexHtml.Replace('<script src="engine-sampler.js"></script>', "<script src=`"engine-sampler.js?v=$cacheBust`"></script>")
 $indexHtml = $indexHtml.Replace('<script src="app.js" onload="main()"></script>', "<script src=`"app.js?v=$cacheBust`" onload=`"main()`"></script>")
 [System.IO.File]::WriteAllText($distIndex, $indexHtml, [System.Text.UTF8Encoding]::new($false))
 Write-Host "Build revision: $buildRevLabel"

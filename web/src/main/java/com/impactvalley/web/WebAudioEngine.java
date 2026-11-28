@@ -148,6 +148,7 @@ public final class WebAudioEngine implements AudioOutput {
     /** Called every animation frame to keep the Web Audio ring buffer fed smoothly. */
     public void pump() {
         if (released || !jsIsReady()) return;
+        jsUpdateSampleEngine(rpm, throttle, volume, vehicleType, cockpit, gear, !playing);
         if (!playing && (!uiClicksEnabled || (!pendingUiClick && clickTailBuffers == 0))) {
             return;
         }
@@ -184,6 +185,7 @@ public final class WebAudioEngine implements AudioOutput {
         frame.gear = gear;
         frame.uiClick = clickEvent;
         frame.uiOnly = uiOnly;
+        frame.externalEngine = jsIsSampleEngineActive();
         frame.impactStrength = pendingImpactStrength;
         frame.impactType = pendingImpactType;
         frame.impactPan = pendingImpactPan;
@@ -221,4 +223,14 @@ public final class WebAudioEngine implements AudioOutput {
 
     @JSBody(script = "if (window.__ivmAudioClose) window.__ivmAudioClose();")
     private static native void jsClose();
+
+    @JSBody(script = "return Boolean(window.__ivmEngineSampleActive && window.__ivmEngineSampleActive());")
+    private static native boolean jsIsSampleEngineActive();
+
+    @JSBody(params = {"rpm", "throttle", "volume", "vehicleType", "cockpit", "gear", "uiOnly"},
+            script = "if (window.__ivmEngineSampleUpdate) "
+                    + "window.__ivmEngineSampleUpdate(rpm, throttle, volume, vehicleType, cockpit, gear, uiOnly);")
+    private static native void jsUpdateSampleEngine(float rpm, float throttle, float volume,
+                                                    int vehicleType, boolean cockpit, int gear,
+                                                    boolean uiOnly);
 }
