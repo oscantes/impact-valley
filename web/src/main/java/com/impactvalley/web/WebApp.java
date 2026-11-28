@@ -97,6 +97,11 @@ public final class WebApp implements GameController.Host {
         pixelHeight = nextH;
         jsSetCanvasSize(glCanvas, pixelWidth, pixelHeight);
         jsSetCanvasSize(hudCanvas, pixelWidth, pixelHeight);
+        controller.overlay.setSafeInsets(
+                Math.round(jsSafeInset("--sal") * dpr),
+                Math.round(jsSafeInset("--sat") * dpr),
+                Math.round(jsSafeInset("--sar") * dpr),
+                Math.round(jsSafeInset("--sab") * dpr));
         controller.renderer.onSurfaceChanged(pixelWidth, pixelHeight);
         hudDirty = true;
         glDirty = true;
@@ -278,15 +283,25 @@ public final class WebApp implements GameController.Host {
                     + "}")
     private static native void jsUpdateDrivingUiHint(boolean driving);
 
-    @JSBody(script = "try {"
-            + "if (!document.fullscreenElement) { document.documentElement.requestFullscreen(); }"
-            + "else { document.exitFullscreen(); }"
-            + "} catch (err) {}")
+    @JSBody(params = {"prop"},
+            script = "var val = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(prop));"
+                    + "return isFinite(val) && val > 0 ? val : 0;")
+    private static native float jsSafeInset(String prop);
+
+    @JSBody(script = "if (window.__ivmToggleFullscreen) window.__ivmToggleFullscreen();")
     private static native void jsToggleFullscreen();
 
     @JSBody(params = {"hud", "onResize", "onDown", "onMove", "onUp", "onCancel",
                       "onKeyDown", "onKeyUp", "onHidden", "onTilt", "onFrame"},
-            script = "window.addEventListener('resize', function() { onResize(); });"
+            script = "var scheduleResize = function() {"
+                    + "  onResize();"
+                    + "  setTimeout(function() { onResize(); }, 180);"
+                    + "};"
+                    + "window.addEventListener('resize', scheduleResize);"
+                    + "window.addEventListener('orientationchange', scheduleResize);"
+                    + "document.addEventListener('fullscreenchange', scheduleResize);"
+                    + "document.addEventListener('webkitfullscreenchange', scheduleResize);"
+                    + "if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleResize);"
                     + "hud.addEventListener('contextmenu', function(ev) { ev.preventDefault(); });"
                     + "hud.addEventListener('pointerdown', function(ev) {"
                     + "  ev.preventDefault();"

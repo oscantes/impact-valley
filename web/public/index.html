@@ -4,13 +4,24 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#06141d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Impact Valley — WebGL 2 Driving &amp; Crash Sandbox</title>
+  <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sar: env(safe-area-inset-right, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+      --sal: env(safe-area-inset-left, 0px);
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
       background: #06141d;
       color: #ecf7f9;
@@ -24,6 +35,7 @@
       inset: 0;
       width: 100vw;
       height: 100vh;
+      height: 100dvh;
       overflow: hidden;
     }
     canvas {
@@ -385,6 +397,71 @@
     <div class="spinner"></div>
   </div>
 
+  <script>
+    (function () {
+      var isMobileBrowser =
+        (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+      var autoFsDone = false;
+
+      function isFullscreen() {
+        return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      }
+
+      function lockLandscape() {
+        try {
+          if (screen.orientation && screen.orientation.lock) {
+            screen.orientation.lock('landscape').catch(function () {});
+          }
+        } catch (_) {}
+      }
+
+      function enterFullscreen() {
+        if (isFullscreen()) {
+          if (isMobileBrowser) lockLandscape();
+          return;
+        }
+        var root = document.documentElement;
+        try {
+          var req = root.requestFullscreen
+            ? root.requestFullscreen({ navigationUI: 'hide' })
+            : (root.webkitRequestFullscreen ? root.webkitRequestFullscreen() : null);
+          if (req && typeof req.then === 'function') {
+            req.then(function () {
+              autoFsDone = true;
+              if (isMobileBrowser) lockLandscape();
+            }).catch(function () {});
+          } else if (isMobileBrowser) {
+            autoFsDone = true;
+            lockLandscape();
+          }
+        } catch (_) {}
+      }
+
+      window.__ivmToggleFullscreen = function () {
+        if (isFullscreen()) {
+          try {
+            if (document.exitFullscreen) document.exitFullscreen();
+            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+          } catch (_) {}
+        } else {
+          enterFullscreen();
+        }
+      };
+
+      // Automatically enter fullscreen + landscape on the first user tap on mobile browsers
+      if (isMobileBrowser) {
+        var onFirstMobileGesture = function (ev) {
+          if (autoFsDone || isFullscreen()) return;
+          var tag = ev.target && ev.target.tagName ? ev.target.tagName : '';
+          if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+          enterFullscreen();
+        };
+        window.addEventListener('touchend', onFirstMobileGesture, { capture: true, passive: true });
+        window.addEventListener('click', onFirstMobileGesture, { capture: true, passive: true });
+      }
+    })();
+  </script>
   <script>
     (function () {
       var ctx = null;
