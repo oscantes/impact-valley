@@ -140,6 +140,108 @@ final class CameraPoseModel {
         }
     }
 
+    /**
+     * Detached fly-anywhere camera (BeamNG-style free cam). Spawns from the
+     * active camera's world position and look direction, flies freely along its
+     * 3D view basis, and keeps pitch clear of the +/-90 degree gimbal poles.
+     */
+    static final class FreeRig {
+        static final float MAX_PITCH = 1.48f;
+
+        float x, y, z;
+        float yaw, pitch;
+        float vx, vy, vz;
+
+        void attachFrom(float camX, float camY, float camZ,
+                        float targetX, float targetY, float targetZ) {
+            x = camX;
+            y = camY;
+            z = camZ;
+            vx = vy = vz = 0f;
+            lookAt(targetX, targetY, targetZ);
+        }
+
+        void lookAt(float targetX, float targetY, float targetZ) {
+            float dx = targetX - x;
+            float dy = targetY - y;
+            float dz = targetZ - z;
+            float horiz = (float) Math.hypot(dx, dz);
+            if (horiz > 1e-4f) {
+                yaw = (float) Math.atan2(dx, -dz);
+            }
+            pitch = clamp((float) Math.atan2(dy, Math.max(1e-4f, horiz)),
+                    -MAX_PITCH, MAX_PITCH);
+        }
+
+        void rotate(float deltaYaw, float deltaPitch) {
+            yaw += deltaYaw;
+            float pi = (float) Math.PI;
+            while (yaw > pi) yaw -= 2f * pi;
+            while (yaw < -pi) yaw += 2f * pi;
+            pitch = clamp(pitch + deltaPitch, -MAX_PITCH, MAX_PITCH);
+        }
+
+        void step(float forwardInput, float rightInput, float upInput,
+                  float speedMetersPerSec, float dt, float minY) {
+            if (dt <= 0f) return;
+            float cp = (float) Math.cos(pitch);
+            float sp = (float) Math.sin(pitch);
+            float sy = (float) Math.sin(yaw);
+            float cy = (float) Math.cos(yaw);
+            float fwdX = sy * cp;
+            float fwdY = sp;
+            float fwdZ = -cy * cp;
+            float rightX = cy;
+            float rightZ = sy;
+
+            float dirX = fwdX * forwardInput + rightX * rightInput;
+            float dirY = fwdY * forwardInput + upInput;
+            float dirZ = fwdZ * forwardInput + rightZ * rightInput;
+            float mag = (float) Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
+            if (mag > 1f) {
+                float inv = 1f / mag;
+                dirX *= inv;
+                dirY *= inv;
+                dirZ *= inv;
+            }
+            float targetVx = dirX * speedMetersPerSec;
+            float targetVy = dirY * speedMetersPerSec;
+            float targetVz = dirZ * speedMetersPerSec;
+            float blend = 1f - (float) Math.exp(-dt * 12f);
+            vx += (targetVx - vx) * blend;
+            vy += (targetVy - vy) * blend;
+            vz += (targetVz - vz) * blend;
+            if (Math.abs(vx) < 0.005f && targetVx == 0f) vx = 0f;
+            if (Math.abs(vy) < 0.005f && targetVy == 0f) vy = 0f;
+            if (Math.abs(vz) < 0.005f && targetVz == 0f) vz = 0f;
+
+            x += vx * dt;
+            y += vy * dt;
+            z += vz * dt;
+            if (y < minY) {
+                y = minY;
+                if (vy < 0f) vy = 0f;
+            }
+        }
+
+        boolean isMoving() {
+            return Math.abs(vx) > 0.01f || Math.abs(vy) > 0.01f || Math.abs(vz) > 0.01f;
+        }
+
+        void writeCamera(float[] outCamera, float[] outTarget) {
+            float cp = (float) Math.cos(pitch);
+            float sp = (float) Math.sin(pitch);
+            float sy = (float) Math.sin(yaw);
+            float cy = (float) Math.cos(yaw);
+            outCamera[0] = x;
+            outCamera[1] = y;
+            outCamera[2] = z;
+            outTarget[0] = x + sy * cp * 12f;
+            outTarget[1] = y + sp * 12f;
+            outTarget[2] = z - cy * cp * 12f;
+        }
+    }
+
     static float shortestAngle(float from, float to) {
         float delta = to - from;
         return (float) Math.atan2(Math.sin(delta), Math.cos(delta));

@@ -1744,12 +1744,24 @@ public final class HudOverlay {
         drawTopPill(canvas, w - 544f, "VIEW RESET", CYAN);
         drawTopPill(canvas, w - 375f, "RESUME", CYAN);
         drawTopPill(canvas, w - 206f, "MENU", ORANGE);
-        round(canvas, w * .5f - 146f, 29f, w * .5f + 146f, 106f, 24f,
+        round(canvas, w * .5f - 186f, 29f, w * .5f + 186f, 106f, 24f,
                 UiCanvas.argb(160, 6, 23, 31));
-        label(canvas, "PAUSED", w * .5f, 81f, 34f, WHITE,
+        label(canvas, renderer.isFreeCameraActive() ? "PAUSED  \u2022  FREE CAM" : "PAUSED",
+                w * .5f, 81f, renderer.isFreeCameraActive() ? 28f : 34f,
+                renderer.isFreeCameraActive() ? CYAN : WHITE,
                 faceNarrow, UiCanvas.ALIGN_CENTER);
         if (fovToastSeconds > 0f) {
             drawFovBadge(canvas, w * 0.5f, 122f);
+        }
+        if (renderer.isFreeCameraActive()) {
+            float h = canvasHeight;
+            round(canvas, w * 0.5f - 620f, h - 66f, w * 0.5f + 620f, h - 18f, 18f,
+                    UiCanvas.argb(170, 6, 23, 31));
+            strokeRound(canvas, w * 0.5f - 620f, h - 66f, w * 0.5f + 620f, h - 18f, 18f,
+                    UiCanvas.argb(115, 45, 216, 222), 1.6f);
+            label(canvas,
+                    "FREE CAM  \u2022  WASD / LS: FLY  \u2022  Q/E or LT/RT: DOWN/UP  \u2022  SHIFT: FAST  \u2022  DRAG / RS: LOOK  \u2022  C: RETURN",
+                    w * 0.5f, h - 35f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
         }
     }
 
@@ -1988,6 +2000,9 @@ public final class HudOverlay {
             drawRewindBadge(canvas, w * 0.50f, 34f);
         } else if (fovToastSeconds > 0f) {
             drawFovBadge(canvas, w * 0.50f, 34f);
+        } else if (renderer.isFreeCameraActive()) {
+            label(canvas, "FREE CAMERA", w * 0.50f, 77f,
+                    24f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
         } else {
             label(canvas, cameraName(renderer.cameraMode), w * 0.50f, 77f,
                     24f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
@@ -2094,7 +2109,7 @@ public final class HudOverlay {
         drawDriveStats(canvas);
         drawWeatherHud(canvas, weatherCondition, rainIntensity, asphaltWetness);
         drawLocalMap(canvas, w, carX, carZ, carYaw);
-        if (rearViewMirrorEnabled && renderer.cameraMode != 2) {
+        if (rearViewMirrorEnabled && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
             drawVirtualMirrorBezel(canvas, w);
         }
         drawNavigationHud(canvas, w);
@@ -2740,6 +2755,16 @@ public final class HudOverlay {
                                      float shiftWarningSeconds, boolean parkingBrakeLatched) {
         float h = canvasHeight;
         float w = canvasWidth;
+        if (renderer.isFreeCameraActive()) {
+            round(canvas, w * 0.5f - 620f, h - 66f, w * 0.5f + 620f, h - 18f, 18f,
+                    UiCanvas.argb(170, 6, 23, 31));
+            strokeRound(canvas, w * 0.5f - 620f, h - 66f, w * 0.5f + 620f, h - 18f, 18f,
+                    UiCanvas.argb(115, 45, 216, 222), 1.6f);
+            label(canvas,
+                    "FREE CAM  \u2022  WASD / LS: FLY  \u2022  Q/E or LT/RT: DOWN/UP  \u2022  SHIFT: FAST  \u2022  DRAG / RS: LOOK  \u2022  C: RETURN",
+                    w * 0.5f, h - 35f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            return;
+        }
         if (controlMode == CONTROLS_GAMEPAD) {
             drawGamepadDrivingHud(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
             return;
@@ -3057,7 +3082,7 @@ public final class HudOverlay {
         float x = (px - safeLeftPixels) * unitsPerPixel;
         float y = (py - safeTopPixels) * unitsPerPixel;
         if (screen == Screen.GAME) touchGameDown(id, x, y);
-        else if (screen == Screen.PAUSED_GAME) touchPausedViewDown(x, y);
+        else if (screen == Screen.PAUSED_GAME) touchPausedViewDown(id, x, y);
         else if (screen == Screen.REPLAY) touchReplayDown(id, x, y);
         else touchMenuDown(id, x, y);
         invalidate();
@@ -3084,9 +3109,14 @@ public final class HudOverlay {
             int next = pedalRoleAt(x, y);
             pointers.put(id, next == 0 ? ROLE_PEDAL_FLOAT : next);
         } else if (role == ROLE_ORBIT) {
-            renderer.orbitYaw += (x - lastOrbitX) * 0.006f;
-            renderer.orbitPitch = clamp(renderer.orbitPitch -
-                    (y - lastOrbitY) * 0.0045f, -0.4f, 1.25f);
+            if (renderer.isFreeCameraActive()) {
+                renderer.rotateFreeCamera((x - lastOrbitX) * 0.0055f,
+                        -(y - lastOrbitY) * 0.0045f);
+            } else {
+                renderer.orbitYaw += (x - lastOrbitX) * 0.006f;
+                renderer.orbitPitch = clamp(renderer.orbitPitch -
+                        (y - lastOrbitY) * 0.0045f, -0.4f, 1.25f);
+            }
             lastOrbitX = x;
             lastOrbitY = y;
         } else if (role == ROLE_SENSITIVITY) {
@@ -3197,6 +3227,15 @@ public final class HudOverlay {
                 return;
             }
         }
+        if (renderer.isFreeCameraActive()) {
+            if (y > 115f && !hasRole(ROLE_ORBIT)) {
+                pointers.put(id, ROLE_ORBIT);
+                lastOrbitX = x;
+                lastOrbitY = y;
+            }
+            updatePressedStates();
+            return;
+        }
         if (controlMode == CONTROLS_GAMEPAD) {
             if (y > 115f && !hasRole(ROLE_ORBIT)) {
                 pointers.put(id, ROLE_ORBIT);
@@ -3245,18 +3284,25 @@ public final class HudOverlay {
         updatePressedStates();
     }
 
-    private void touchPausedViewDown(float x, float y) {
+    private void touchPausedViewDown(int id, float x, float y) {
         float w = canvasWidth;
-        if (y < 30f || y > 104f) return;
-        if (between(x, w - 544f, w - 388f)) {
-            menuClick();
-            actions.onCameraViewReset();
-        } else if (between(x, w - 375f, w - 219f)) {
-            menuClick();
-            actions.onResumeRequested();
-        } else if (between(x, w - 206f, w - 50f)) {
-            menuClick();
-            actions.onMenuRequested();
+        if (y >= 30f && y <= 104f) {
+            if (between(x, w - 544f, w - 388f)) {
+                menuClick();
+                actions.onCameraViewReset();
+            } else if (between(x, w - 375f, w - 219f)) {
+                menuClick();
+                actions.onResumeRequested();
+            } else if (between(x, w - 206f, w - 50f)) {
+                menuClick();
+                actions.onMenuRequested();
+            }
+            return;
+        }
+        if (y > 115f && !hasRole(ROLE_ORBIT)) {
+            pointers.put(id, ROLE_ORBIT);
+            lastOrbitX = x;
+            lastOrbitY = y;
         }
     }
 
@@ -3293,6 +3339,10 @@ public final class HudOverlay {
             pointers.put(id, ROLE_REPLAY_SCRUB);
             actions.onReplaySeekRequested((x - replayTimelineLeft(w)) /
                     Math.max(1f, replayTimelineRight(w) - replayTimelineLeft(w)));
+        } else if (y > 115f && y < h - 250f && !hasRole(ROLE_ORBIT)) {
+            pointers.put(id, ROLE_ORBIT);
+            lastOrbitX = x;
+            lastOrbitY = y;
         }
     }
 

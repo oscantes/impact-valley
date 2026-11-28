@@ -90,6 +90,11 @@ public final class GameController implements HudOverlay.Actions {
     private boolean keyAccelerate;
     private boolean keyBrake;
     private boolean keyHandbrake;
+    private boolean keyFreeCamUp;
+    private boolean keyFreeCamDown;
+    private boolean keyFreeCamFast;
+    private boolean keyFreeCamSlow;
+    private int lastSeenFreeCamSerial;
     private boolean ignitionTouchHeld;
     private boolean ignitionKeyHeld;
     private boolean ignitionGamepadHeld;
@@ -102,6 +107,7 @@ public final class GameController implements HudOverlay.Actions {
     private boolean rewindingActive;
     private boolean gamepadConnected;
     private float gpSteer;
+    private float gpLeftY;
     private float gpThrottle;
     private float gpBrake;
     private float gpHandbrake;
@@ -325,9 +331,10 @@ public final class GameController implements HudOverlay.Actions {
 
     public void releaseTransientControls() {
         keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
+        keyFreeCamUp = keyFreeCamDown = keyFreeCamFast = keyFreeCamSlow = false;
         cancelIgnitionPress();
         cancelResetPress();
-        gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+        gpSteer = gpLeftY = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
         gpHandbrakeHeld = false;
         gpFovDownHeld = gpFovUpHeld = false;
         gpFovHoldSeconds = 0f;
@@ -345,7 +352,7 @@ public final class GameController implements HudOverlay.Actions {
     public void setGamepadConnected(boolean connected, String name) {
         gamepadConnected = connected;
         if (!connected) {
-            gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+            gpSteer = gpLeftY = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
             gpHandbrakeHeld = false;
             gpFovDownHeld = gpFovUpHeld = false;
             gpFovHoldSeconds = 0f;
@@ -392,6 +399,11 @@ public final class GameController implements HudOverlay.Actions {
         }
         overlay.setGamepadInputPreview(gpSteer, gpThrottle, gpBrake, gpHandbrake);
         overlay.setGamepadStickTelemetry(adjLeft, rx, ry, gpOrbitX, gpOrbitY);
+    }
+
+    public void setGamepadLeftY(float leftY) {
+        float raw = Float.isFinite(leftY) ? clamp(leftY, -1f, 1f) : 0f;
+        gpLeftY = applyAxisDeadzone(raw, gpLeftDeadzone);
     }
 
     private static float applyAxisDeadzone(float value, float deadzone) {
@@ -452,6 +464,12 @@ public final class GameController implements HudOverlay.Actions {
                 case GP_R3:
                     if (overlay.isPausedView()) {
                         onCameraViewReset();
+                        return true;
+                    }
+                    return false;
+                case GP_Y:
+                    if (overlay.isPausedView()) {
+                        onCamera();
                         return true;
                     }
                     return false;
@@ -616,7 +634,19 @@ public final class GameController implements HudOverlay.Actions {
                 applyFovDelta(dir * 26f * frameDt, false);
             }
         }
-        if (frameDt > 0f
+        if (frameDt > 0f && isSceneRendering() && renderer.isFreeCameraActive()) {
+            if (Math.abs(gpOrbitX) > 0.001f || Math.abs(gpOrbitY) > 0.001f) {
+                renderer.rotateFreeCamera(gpOrbitX * 2.2f * frameDt, -gpOrbitY * 1.6f * frameDt);
+            }
+            float fwd = (keyAccelerate ? 1f : 0f) - (keyBrake ? 1f : 0f)
+                    - (gamepadConnected ? gpLeftY : 0f);
+            float right = (keyRight ? 1f : 0f) - (keyLeft ? 1f : 0f)
+                    + (gamepadConnected ? gpSteer : 0f);
+            float up = (keyFreeCamUp ? 1f : 0f) - (keyFreeCamDown ? 1f : 0f)
+                    + (gamepadConnected ? (gpThrottle - gpBrake) : 0f);
+            float flySpeed = keyFreeCamFast ? 48f : keyFreeCamSlow ? 5.5f : 16f;
+            renderer.stepFreeCamera(fwd, right, up, flySpeed, frameDt);
+        } else if (frameDt > 0f
                 && (overlay.isDriving() || overlay.isReplaying() || overlay.isPausedView())
                 && (Math.abs(gpOrbitX) > 0.001f || Math.abs(gpOrbitY) > 0.001f)) {
             int camMode = renderer.cameraMode;
@@ -649,6 +679,11 @@ public final class GameController implements HudOverlay.Actions {
                     minPitch, maxPitch);
             if (overlay.isPausedView()) host.requestRender();
         }
+        int freeSerial = renderer.freeCameraMutationSerial();
+        if (freeSerial != lastSeenFreeCamSerial) {
+            lastSeenFreeCamSerial = freeSerial;
+            if (overlay.isPausedView()) host.requestRender();
+        }
         if (previousFrameNanos != 0L && overlay.isDriving()) {
             float elapsed = Math.min(0.10f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f);
             updateIgnitionHold(Math.max(0f, elapsed));
@@ -660,19 +695,26 @@ public final class GameController implements HudOverlay.Actions {
             }
             int steps = 0;
             while (!rewindingActive && accumulator >= FIXED_STEP && steps < 6) {
-                overlay.fillControls(controls);
-                if (keyLeft) controls.steer -= 1f;
-                if (keyRight) controls.steer += 1f;
-                if (gamepadConnected) {
-                    controls.steer += shapedGamepadSteer();
-                    controls.throttle = Math.max(controls.throttle, gpThrottle);
-                    controls.brake = Math.max(controls.brake, gpBrake);
-                    controls.handbrake = Math.max(controls.handbrake, gpHandbrake);
+                if (renderer.isFreeCameraActive()) {
+                    controls.steer = 0f;
+                    controls.throttle = 0f;
+                    controls.brake = 0f;
+                    controls.handbrake = 0f;
+                } else {
+                    overlay.fillControls(controls);
+                    if (keyLeft) controls.steer -= 1f;
+                    if (keyRight) controls.steer += 1f;
+                    if (gamepadConnected) {
+                        controls.steer += shapedGamepadSteer();
+                        controls.throttle = Math.max(controls.throttle, gpThrottle);
+                        controls.brake = Math.max(controls.brake, gpBrake);
+                        controls.handbrake = Math.max(controls.handbrake, gpHandbrake);
+                    }
+                    controls.steer = clamp(controls.steer, -1f, 1f);
+                    if (keyAccelerate) controls.throttle = 1f;
+                    if (keyBrake) controls.brake = 1f;
+                    if (keyHandbrake) controls.handbrake = 1f;
                 }
-                controls.steer = clamp(controls.steer, -1f, 1f);
-                if (keyAccelerate) controls.throttle = 1f;
-                if (keyBrake) controls.brake = 1f;
-                if (keyHandbrake) controls.handbrake = 1f;
                 synchronized (simulation) {
                     simulation.step(FIXED_STEP, controls);
                     replay.record(simulation, FIXED_STEP);
@@ -759,6 +801,10 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     public boolean onRawKeyDown(String code, boolean isRepeat) {
+        return onRawKeyDown(code, isRepeat, false);
+    }
+
+    public boolean onRawKeyDown(String code, boolean isRepeat, boolean ctrlPressed) {
         if (code == null || code.isEmpty()) return false;
         if (overlay.isCapturingKeybind()) {
             if (!isRepeat) {
@@ -781,6 +827,60 @@ public final class GameController implements HudOverlay.Actions {
                 host.requestOverlayRedraw();
             }
             return true;
+        }
+        if (ctrlPressed && isSceneRendering()
+                && ("KeyC".equals(code) || bindings.actionForKey(code) == ControlBindings.ACT_CAMERA)) {
+            if (!isRepeat) onToggleFreeCamera();
+            return true;
+        }
+        if (renderer.isFreeCameraActive() && isSceneRendering()) {
+            int fcAction = bindings.actionForKey(code);
+            if ("KeyW".equals(code) || "ArrowUp".equals(code)
+                    || fcAction == ControlBindings.ACT_THROTTLE) {
+                keyAccelerate = true; return true;
+            }
+            if ("KeyS".equals(code) || "ArrowDown".equals(code)
+                    || fcAction == ControlBindings.ACT_BRAKE) {
+                keyBrake = true; return true;
+            }
+            if ("KeyA".equals(code) || "ArrowLeft".equals(code)
+                    || fcAction == ControlBindings.ACT_STEER_LEFT) {
+                keyLeft = true; return true;
+            }
+            if ("KeyD".equals(code) || "ArrowRight".equals(code)
+                    || fcAction == ControlBindings.ACT_STEER_RIGHT) {
+                keyRight = true; return true;
+            }
+            if ("KeyE".equals(code) || "Space".equals(code)) {
+                keyFreeCamUp = true; return true;
+            }
+            if ("KeyQ".equals(code)) {
+                keyFreeCamDown = true; return true;
+            }
+            if ("ShiftLeft".equals(code) || "ShiftRight".equals(code)) {
+                keyFreeCamFast = true; return true;
+            }
+            if ("AltLeft".equals(code) || "AltRight".equals(code)) {
+                keyFreeCamSlow = true; return true;
+            }
+            if (fcAction == ControlBindings.ACT_FOV_DOWN || "BracketLeft".equals(code)) {
+                applyFovDelta(-2f, true); return true;
+            }
+            if (fcAction == ControlBindings.ACT_FOV_UP || "BracketRight".equals(code)) {
+                applyFovDelta(2f, true); return true;
+            }
+            if (fcAction == ControlBindings.ACT_CAMERA || "KeyC".equals(code)) {
+                if (!isRepeat) onCamera();
+                return true;
+            }
+            if (fcAction == ControlBindings.ACT_RESET_VIEW || "KeyV".equals(code)) {
+                if (!isRepeat) onCameraViewReset();
+                return true;
+            }
+            if ("KeyP".equals(code) || "Escape".equals(code)) {
+                if (!isRepeat) handleBackNavigation();
+                return true;
+            }
         }
         if (overlay.isReplaying()) {
             int action = bindings.actionForKey(code);
@@ -807,6 +907,14 @@ public final class GameController implements HudOverlay.Actions {
                 }
                 if (action == ControlBindings.ACT_FOV_UP || "BracketRight".equals(code)) {
                     applyFovDelta(2f, true); return true;
+                }
+                if (action == ControlBindings.ACT_CAMERA || "KeyC".equals(code)) {
+                    if (!isRepeat) onCamera();
+                    return true;
+                }
+                if (action == ControlBindings.ACT_RESET_VIEW || "KeyV".equals(code)) {
+                    if (!isRepeat) onCameraViewReset();
+                    return true;
                 }
             }
             if ("KeyP".equals(code) || "Escape".equals(code)) {
@@ -860,6 +968,23 @@ public final class GameController implements HudOverlay.Actions {
 
     public boolean onRawKeyUp(String code) {
         if (code == null || code.isEmpty()) return false;
+        boolean handled = false;
+        if ("KeyE".equals(code) || "Space".equals(code)) {
+            if (keyFreeCamUp) { keyFreeCamUp = false; handled = true; }
+        }
+        if ("KeyQ".equals(code)) {
+            if (keyFreeCamDown) { keyFreeCamDown = false; handled = true; }
+        }
+        if ("ShiftLeft".equals(code) || "ShiftRight".equals(code)) {
+            if (keyFreeCamFast) { keyFreeCamFast = false; handled = true; }
+        }
+        if ("AltLeft".equals(code) || "AltRight".equals(code)) {
+            if (keyFreeCamSlow) { keyFreeCamSlow = false; handled = true; }
+        }
+        if ("KeyW".equals(code) || "ArrowUp".equals(code)) keyAccelerate = false;
+        if ("KeyS".equals(code) || "ArrowDown".equals(code)) keyBrake = false;
+        if ("KeyA".equals(code) || "ArrowLeft".equals(code)) keyLeft = false;
+        if ("KeyD".equals(code) || "ArrowRight".equals(code)) keyRight = false;
         int action = bindings.actionForKey(code);
         switch (action) {
             case ControlBindings.ACT_STEER_LEFT: keyLeft = false; return true;
@@ -869,7 +994,7 @@ public final class GameController implements HudOverlay.Actions {
             case ControlBindings.ACT_HANDBRAKE: keyHandbrake = false; return true;
             case ControlBindings.ACT_IGNITION: endIgnitionPress(IGNITION_SRC_KEY); return true;
             case ControlBindings.ACT_RESET_CAR: endResetPress(RESET_SRC_KEY); return true;
-            default: return false;
+            default: return handled;
         }
     }
 
@@ -954,6 +1079,7 @@ public final class GameController implements HudOverlay.Actions {
             replay.record(simulation, 0f);
             rewindBuffer.record(simulation.car, 0f);
         }
+        renderer.exitFreeCamera();
         renderer.resetVisualPose();
         lastSoundImpact = null;
         lastHapticGear = simulation.car.gear;
@@ -980,6 +1106,7 @@ public final class GameController implements HudOverlay.Actions {
             replay.record(simulation, 0f);
             rewindBuffer.record(simulation.car, 0f);
         }
+        renderer.exitFreeCamera();
         renderer.resetVisualPose();
         lastSoundImpact = null;
         lastHapticGear = simulation.car.gear;
@@ -1009,6 +1136,7 @@ public final class GameController implements HudOverlay.Actions {
             replay.record(simulation, 0f);
             rewindBuffer.record(simulation.car, 0f);
         }
+        renderer.exitFreeCamera();
         renderer.resetVisualPose();
         lastSoundImpact = null;
         lastHapticGear = simulation.car.gear;
@@ -1148,6 +1276,7 @@ public final class GameController implements HudOverlay.Actions {
         if (audio != null) audio.start();
     }
     @Override public void onMainMenuRequested() {
+        renderer.exitFreeCamera();
         challenges.abandon();
         handlingSession = null;
         overlay.setHandlingSession(null);
@@ -1184,6 +1313,7 @@ public final class GameController implements HudOverlay.Actions {
             replay.record(simulation, 0f);
             rewindBuffer.record(simulation.car, 0f);
         }
+        renderer.exitFreeCamera();
         renderer.resetVisualPose();
         lastSoundImpact = null;
         lastHapticGear = simulation.car.gear;
@@ -1211,7 +1341,22 @@ public final class GameController implements HudOverlay.Actions {
 
     @Override public void onCamera() {
         renderer.nextCamera();
-        if (audio != null) audio.setCockpit(renderer.cameraMode == 2);
+        keyFreeCamUp = keyFreeCamDown = keyFreeCamFast = keyFreeCamSlow = false;
+        if (audio != null) audio.setCockpit(!renderer.isFreeCameraActive() && renderer.cameraMode == 2);
+        if (overlay.isPausedView()) host.requestRender();
+        host.requestOverlayRedraw();
+    }
+
+    public void onToggleFreeCamera() {
+        if (renderer.isFreeCameraActive()) {
+            renderer.exitFreeCamera();
+        } else {
+            renderer.enterFreeCamera();
+        }
+        keyFreeCamUp = keyFreeCamDown = keyFreeCamFast = keyFreeCamSlow = false;
+        if (audio != null) audio.setCockpit(!renderer.isFreeCameraActive() && renderer.cameraMode == 2);
+        if (overlay.isPausedView()) host.requestRender();
+        host.requestOverlayRedraw();
     }
 
     @Override public void onCameraViewReset() {
@@ -1735,6 +1880,7 @@ public final class GameController implements HudOverlay.Actions {
             replay.record(simulation, 0f);
             rewindBuffer.record(simulation.car, 0f);
         }
+        renderer.exitFreeCamera();
         renderer.resetVisualPose();
         lastSoundImpact = null;
         overlay.setVehicleType(vehicleType);
@@ -1767,7 +1913,8 @@ public final class GameController implements HudOverlay.Actions {
                     float z = 15f + row * 7.5f;
                     positionAtWorld(x, z, 0f);
                 }
-                renderer.resetVisualPose();
+                renderer.exitFreeCamera();
+        renderer.resetVisualPose();
             }
         }
     }
@@ -1839,6 +1986,7 @@ public final class GameController implements HudOverlay.Actions {
             simulation.stopCarMotion();
             positionAtWorld(backX, backZ, target.yaw);
         }
+        renderer.exitFreeCamera();
         renderer.resetVisualPose();
         if (!overlay.isDriving()) {
             overlay.showGame();

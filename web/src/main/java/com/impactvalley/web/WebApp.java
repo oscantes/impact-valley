@@ -154,13 +154,13 @@ public final class WebApp implements GameController.Host {
         hudDirty = true;
     }
 
-    private boolean onKeyDown(String code, boolean repeat) {
+    private boolean onKeyDown(String code, boolean repeat, boolean ctrlKey) {
         audio.unlockFromUserGesture();
-        if (controller.onRawKeyDown(code, repeat)) {
+        if (controller.onRawKeyDown(code, repeat, ctrlKey)) {
             hudDirty = true;
             return true;
         }
-        if ("KeyF".equals(code) && !repeat) {
+        if ("KeyF".equals(code) && !repeat && !ctrlKey) {
             jsToggleFullscreen();
             return true;
         }
@@ -205,9 +205,10 @@ public final class WebApp implements GameController.Host {
         hudDirty = true;
     }
 
-    private void onGamepadAnalog(float steer, float throttle, float brake,
+    private void onGamepadAnalog(float steer, float leftY, float throttle, float brake,
                                  float handbrake, float orbitX, float orbitY) {
         controller.setGamepadAnalog(steer, throttle, brake, handbrake, orbitX, orbitY);
+        controller.setGamepadLeftY(leftY);
         if (controller.overlay.isOnSettings()) {
             hudDirty = true;
         }
@@ -331,12 +332,12 @@ public final class WebApp implements GameController.Host {
     @JSFunctor interface VoidCallback extends JSObject { void run(); }
     @JSFunctor interface PointerCallback extends JSObject { void run(int id, float x, float y); }
     @JSFunctor interface IntCallback extends JSObject { void run(int id); }
-    @JSFunctor interface KeyDownCallback extends JSObject { boolean run(String code, boolean repeat); }
+    @JSFunctor interface KeyDownCallback extends JSObject { boolean run(String code, boolean repeat, boolean ctrlKey); }
     @JSFunctor interface KeyUpCallback extends JSObject { boolean run(String code); }
     @JSFunctor interface FloatCallback extends JSObject { void run(float value); }
     @JSFunctor interface GamepadStatusCallback extends JSObject { void run(boolean connected, String name); }
     @JSFunctor interface GamepadAnalogCallback extends JSObject {
-        void run(float steer, float throttle, float brake, float handbrake, float orbitX, float orbitY);
+        void run(float steer, float leftY, float throttle, float brake, float handbrake, float orbitX, float orbitY);
     }
     @JSFunctor interface FrameCallback extends JSObject { void run(double timestampMs); }
 
@@ -424,7 +425,7 @@ public final class WebApp implements GameController.Host {
                     + "if (!el) return;"
                     + "el.textContent = connected"
                     + "  ? 'Gamepad: LS Steer \u2022 L3 Ign/Hold Start \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB/RB FOV \u2022 D-Left Reset/Hold Rewind \u2022 D-Down Repair \u2022 RS Orbit \u2022 Start Pause'"
-                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ign/Hold Start \u2022 C: Camera \u2022 [/]: FOV \u2022 R: Reset/Hold Rewind \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
+                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ign/Hold Start \u2022 C: Camera \u2022 Ctrl+C: Free Cam \u2022 [/]: FOV \u2022 R: Reset/Hold Rewind \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
     private static native void jsUpdateGamepadHint(boolean connected);
 
     @JSBody(script = "if (window.__ivmPollGamepad) window.__ivmPollGamepad();")
@@ -491,7 +492,7 @@ public final class WebApp implements GameController.Host {
                     + "window.addEventListener('keydown', function(ev) {"
                     + "  var activeTag = document.activeElement ? document.activeElement.tagName : '';"
                     + "  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;"
-                    + "  if (onKeyDown(ev.code, ev.repeat)) ev.preventDefault();"
+                    + "  if (onKeyDown(ev.code, ev.repeat, Boolean(ev.ctrlKey && !ev.altKey))) ev.preventDefault();"
                     + "});"
                     + "window.addEventListener('keyup', function(ev) {"
                     + "  var activeTag = document.activeElement ? document.activeElement.tagName : '';"
@@ -560,6 +561,7 @@ public final class WebApp implements GameController.Host {
                     + "  var axes = pad.axes || [];"
                     + "  var btns = pad.buttons || [];"
                     + "  var steer = axes.length > 0 && isFinite(axes[0]) ? axes[0] : 0;"
+                    + "  var leftY = axes.length > 1 && isFinite(axes[1]) ? axes[1] : 0;"
                     + "  var throttle = dz(btnVal(btns, 7), 0.04);"
                     + "  var brake = dz(btnVal(btns, 6), 0.04);"
                     + "  var handbrake = 0;"
@@ -567,7 +569,7 @@ public final class WebApp implements GameController.Host {
                     + "  if (pad.mapping !== 'standard' && axes.length >= 5) { rsXIdx = 3; rsYIdx = 4; }"
                     + "  var orbitX = axes.length > rsXIdx && isFinite(axes[rsXIdx]) ? axes[rsXIdx] : 0;"
                     + "  var orbitY = axes.length > rsYIdx && isFinite(axes[rsYIdx]) ? axes[rsYIdx] : 0;"
-                    + "  onGpAnalog(steer, throttle, brake, handbrake, orbitX, orbitY);"
+                    + "  onGpAnalog(steer, leftY, throttle, brake, handbrake, orbitX, orbitY);"
                     + "  var mask = 0;"
                     + "  if (btnDown(btns, 0)) mask |= 1 << 0;"
                     + "  if (btnDown(btns, 1)) mask |= 1 << 1;"

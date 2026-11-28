@@ -11,6 +11,7 @@ public final class CameraPoseModelTest {
         cockpitLookRotatesFull360Degrees();
         chaseOrbitKeepsTheCarAtItsCenter();
         followRigKeepsCarCenteredAtHighSpeed();
+        freeRigDetachesAndFliesAlongViewBasis();
         System.out.println("Camera pose model tests passed");
     }
 
@@ -152,6 +153,46 @@ public final class CameraPoseModelTest {
         close(radius, 6.2f, "turning must preserve chase orbit radius around car");
         check(cam[0] < -0.1f && cam[0] > offset[0],
                 "turning should smoothly trail rather than snap instantly");
+    }
+
+    private static void freeRigDetachesAndFliesAlongViewBasis() {
+        CameraPoseModel.FreeRig rig = new CameraPoseModel.FreeRig();
+        float[] cam = new float[3];
+        float[] tgt = new float[3];
+        rig.attachFrom(2f, 4f, 10f, 2f, 4f, -2f);
+        rig.writeCamera(cam, tgt);
+        close(cam[0], 2f, "free cam attaches at exact current x");
+        close(cam[1], 4f, "free cam attaches at exact current y");
+        close(cam[2], 10f, "free cam attaches at exact current z");
+        close(tgt[0], 2f, "free cam preserves straight-ahead look x");
+        close(tgt[1], 4f, "free cam preserves straight-ahead look y");
+        close(tgt[2], -2f, "free cam preserves straight-ahead look z");
+
+        // Fly forward along -Z for 1 second
+        for (int i = 0; i < 60; i++) {
+            rig.step(1f, 0f, 0f, 20f, 1f / 60f, 0.3f);
+        }
+        check(rig.z < -5f, "free cam forward should fly toward -Z");
+        close(rig.x, 2f, "pure forward flight keeps x steady");
+
+        // Rotate right 90 degrees (+pi/2) and fly forward -> moves toward +X
+        rig.rotate((float) (Math.PI * 0.5), 0f);
+        float beforeX = rig.x;
+        for (int i = 0; i < 60; i++) {
+            rig.step(1f, 0f, 0f, 20f, 1f / 60f, 0.3f);
+        }
+        check(rig.x > beforeX + 12f, "flying forward after turning right should move +X");
+
+        // Ground clamp keeps free cam above terrain floor
+        for (int i = 0; i < 60; i++) {
+            rig.step(0f, 0f, -1f, 30f, 1f / 60f, 1.5f);
+        }
+        check(rig.y >= 1.5f - 1e-4f, "free cam must not clip below minimum ground clearance");
+
+        // Pitch clamps cleanly without flipping over the poles
+        rig.rotate(0f, 5f);
+        check(rig.pitch <= CameraPoseModel.FreeRig.MAX_PITCH + 1e-4f,
+                "free cam pitch must clamp below vertical pole");
     }
 
     private static void chaseOrbitKeepsTheCarAtItsCenter() {

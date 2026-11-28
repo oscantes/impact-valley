@@ -28,6 +28,10 @@ public final class GameRenderer {
     public volatile float orbitYaw = 0f;
     public volatile float orbitPitch = 0.24f;
     public volatile float fovOffset = 0f;
+    private volatile boolean freeCamActive;
+    private volatile int freeCamMutationSerial;
+    private final Object freeCamLock = new Object();
+    private final CameraPoseModel.FreeRig freeRig = new CameraPoseModel.FreeRig();
     private volatile long cinematicOrbitEpochMillis = uptimeMillis();
     private volatile int cameraResetGeneration;
     private int appliedCameraResetGeneration;
@@ -248,13 +252,84 @@ public final class GameRenderer {
     }
 
     public void nextCamera() {
+        if (freeCamActive) {
+            exitFreeCamera();
+            return;
+        }
         cameraMode = (cameraMode + 1) % 5;
         if (cameraMode == 4) cinematicOrbitEpochMillis = uptimeMillis();
         cameraResetGeneration++;
     }
 
+    /** Detaches into a BeamNG-style free camera starting at the active camera's pose. */
+    public void enterFreeCamera() {
+        synchronized (freeCamLock) {
+            if (freeCamActive) return;
+            if (cameraReady) {
+                freeRig.attachFrom(camera[0], camera[1], camera[2],
+                        target[0], target[1], target[2]);
+            } else {
+                float sx = (float) Math.sin(carYaw), cz = (float) Math.cos(carYaw);
+                freeRig.attachFrom(carX - sx * 6.2f, carY + 2.1f, carZ + cz * 6.2f,
+                        carX, carY, carZ);
+            }
+            freeCamActive = true;
+            freeCamMutationSerial++;
+        }
+    }
+
+    /** Returns directly to the last camera mode and its saved position around the car. */
+    public void exitFreeCamera() {
+        synchronized (freeCamLock) {
+            if (!freeCamActive) return;
+            freeCamActive = false;
+            freeCamMutationSerial++;
+        }
+        cameraResetGeneration++;
+    }
+
+    public boolean isFreeCameraActive() {
+        return freeCamActive;
+    }
+
+    public int freeCameraMutationSerial() {
+        return freeCamMutationSerial;
+    }
+
+    public void rotateFreeCamera(float deltaYaw, float deltaPitch) {
+        synchronized (freeCamLock) {
+            if (!freeCamActive) return;
+            freeRig.rotate(deltaYaw, deltaPitch);
+            freeCamMutationSerial++;
+        }
+    }
+
+    public boolean stepFreeCamera(float forwardInput, float rightInput, float upInput,
+                                  float speedMetersPerSec, float dt) {
+        synchronized (freeCamLock) {
+            if (!freeCamActive) return false;
+            boolean hadInput = Math.abs(forwardInput) > 0.001f
+                    || Math.abs(rightInput) > 0.001f
+                    || Math.abs(upInput) > 0.001f;
+            if (!hadInput && !freeRig.isMoving()) return false;
+            float minY = Simulation.terrainHeight(freeRig.x, freeRig.z) + 0.30f;
+            freeRig.step(forwardInput, rightInput, upInput, speedMetersPerSec, dt, minY);
+            float groundAfter = Simulation.terrainHeight(freeRig.x, freeRig.z) + 0.30f;
+            if (freeRig.y < groundAfter) freeRig.y = groundAfter;
+            freeCamMutationSerial++;
+            return true;
+        }
+    }
+
     /** Restores the selected camera's forward view without switching cameras. */
     public void resetCameraView() {
+        if (freeCamActive) {
+            synchronized (freeCamLock) {
+                freeRig.lookAt(carX, carY, carZ);
+                freeCamMutationSerial++;
+            }
+            return;
+        }
         orbitYaw = 0f;
         orbitPitch = .24f;
         cinematicOrbitEpochMillis = uptimeMillis();
@@ -266,7 +341,8 @@ public final class GameRenderer {
     }
 
     public float currentBaseFov() {
-        return clamp(baseFovForMode(cameraMode) + fovOffset, MIN_FOV, MAX_FOV);
+        int mode = freeCamActive ? 0 : cameraMode;
+        return clamp(baseFovForMode(mode) + fovOffset, MIN_FOV, MAX_FOV);
     }
 
     public float setFovOffset(float offsetDegrees) {
@@ -275,7 +351,7 @@ public final class GameRenderer {
     }
 
     public float adjustFov(float deltaDegrees) {
-        float base = baseFovForMode(cameraMode);
+        float base = baseFovForMode(freeCamActive ? 0 : cameraMode);
         float minOffset = Math.max(MIN_FOV_OFFSET, MIN_FOV - base);
         float maxOffset = Math.min(MAX_FOV_OFFSET, MAX_FOV - base);
         fovOffset = clamp(fovOffset + deltaDegrees, minOffset, maxOffset);
@@ -524,11 +600,20 @@ public final class GameRenderer {
             carPitch = renderPose.pitch;
             carRoll = renderPose.roll;
         }
-        streamTerrain(carX, carZ);
+        float focusX = carX;
+        float focusZ = carZ;
+        if (freeCamActive) {
+            synchronized (freeCamLock) {
+                focusX = freeRig.x;
+                focusZ = freeRig.z;
+            }
+        }
+        streamTerrain(focusX, focusZ);
         buildCarModel();
         if (!snapshotIsReplay) updateEffects(dt);
         weatherVisualTime += dt;
         updateCamera(dt);
+        boolean cockpitView = !freeCamActive && cameraMode == 2;
         prepareEffectMeshes();
         prepareWeatherMesh();
         prepareWindshieldMesh(dt);
@@ -539,8 +624,8 @@ public final class GameRenderer {
         float horizonB = mix(.067f, .91f - .32f * storm, daylight);
         float headlightLevel = ignitionOn ? clamp((.50f - weatherLight) / .17f, 0f, 1f) : 0f;
         headlightVisualLevel = headlightLevel;
-        if (rearViewMirrorEnabled && mirrorFbo != 0
-                && (cameraMode == 2 || virtualMirrorVisible)) {
+        if (!freeCamActive && rearViewMirrorEnabled && mirrorFbo != 0
+                && (cockpitView || virtualMirrorVisible)) {
             renderRearViewMirror(horizonR, horizonG, horizonB, headlightLevel);
         }
         gl.glClearColor(horizonR, horizonG, horizonB, 1f);
@@ -592,7 +677,7 @@ public final class GameRenderer {
             if (prop == null) continue;
             boolean fixture = obstacle.kind >= Simulation.Obstacle.ROAD_SIGN;
             if (fixture) {
-                float dx=obstacleX[i]-carX,dz=obstacleZ[i]-carZ;
+                float dx=obstacleX[i]-focusX,dz=obstacleZ[i]-focusZ;
                 float range=quality<=0?150f:quality>=2?340f:230f;
                 if(dx*dx+dz*dz>range*range) continue;
             }
@@ -619,7 +704,7 @@ public final class GameRenderer {
         drawDetachedWheels();
 
         // A soft projected silhouette costs one small draw call on tile-based GPUs.
-        if (cameraMode != 2) {
+        if (!cockpitView) {
             Mat4.setIdentityM(model, 0);
             Mat4.translateM(model, 0, carX,
                     RoadNetwork.drivingSurfaceHeight(carX, carZ, carY) + .025f,
@@ -637,8 +722,8 @@ public final class GameRenderer {
         drawDetachedPanels(r, g, b);
         // The cockpit shell keeps the same deformable hood vertices, but omits
         // the roof and B-pillars that otherwise sit across the driver's eye.
-        draw(cameraMode == 2 ? cockpitBody : body, carModel, r, g, b);
-        if (cameraMode != 2 && roofDamage > .18f)
+        draw(cockpitView ? cockpitBody : body, carModel, r, g, b);
+        if (!cockpitView && roofDamage > .18f)
             draw(panelScars[vehicleType][0], carModel, 1f, 1f, 1f);
         if (leftDoorDamage > .18f && !detachedPartActive[Simulation.PART_LEFT_DOOR])
             draw(panelScars[vehicleType][1], carModel, 1f, 1f, 1f);
@@ -687,23 +772,23 @@ public final class GameRenderer {
                         1f - .42f * aeroDamage, 1f - .42f * aeroDamage, 1f - .42f * aeroDamage);
             if (turboLevel > 0) draw(turboRear[vehicleType][turboLevel], model, 1f, 1f, 1f);
         }
-        draw(cameraMode == 2 ? playerCockpitInterior[vehicleType]
+        draw(cockpitView ? playerCockpitInterior[vehicleType]
                 : playerInterior[vehicleType], carModel, 1f, 1f, 1f);
-        if (cameraMode == 2 && ignitionOn) {
+        if (cockpitView && ignitionOn) {
             gl.glUniform1f(uLight,
                     mix(Math.max(weatherLight, 0.96f), 1.22f, headlightLevel));
             draw(playerInstrumentBacklight[vehicleType], carModel, 1f, 1f, 1f);
             gl.glUniform1f(uLight, weatherLight);
         }
         if (structureLevel > 0) draw(cabinStructure[vehicleType][structureLevel], carModel, 1f, 1f, 1f);
-        if (cameraMode == 2) {
+        if (cockpitView) {
             draw(playerCockpitFrame[vehicleType], carModel, 1f, 1f, 1f);
             if (rearViewMirrorEnabled && mirrorTex != 0) {
                 drawCockpitRearViewMirror();
             }
         }
         drawPlayerInstruments();
-        if (cameraMode != 2) {
+        if (!cockpitView) {
             gl.glDepthMask(false);
             if (renderedPanelMask == 0) {
                 draw(playerWindows[vehicleType], carModel, 1f, 1f, 1f);
@@ -732,7 +817,7 @@ public final class GameRenderer {
         drawEffects(particleMesh);
         drawEffects(weatherMesh);
         gl.glDepthMask(true);
-        if (cameraMode != 2 && rearViewMirrorEnabled && virtualMirrorVisible && mirrorTex != 0) {
+        if (!freeCamActive && !cockpitView && rearViewMirrorEnabled && virtualMirrorVisible && mirrorTex != 0) {
             drawVirtualRearViewMirror();
         }
     }
@@ -1023,6 +1108,20 @@ public final class GameRenderer {
             followRig.reset();
             appliedCameraResetGeneration = cameraResetGeneration;
         }
+        if (freeCamActive) {
+            followRig.reset();
+            synchronized (freeCamLock) {
+                freeRig.writeCamera(camera, target);
+            }
+            cameraUp[0] = 0f; cameraUp[1] = 1f; cameraUp[2] = 0f;
+            cameraReady = true;
+            Mat4.setLookAtM(view, 0, camera[0], camera[1], camera[2], target[0], target[1], target[2],
+                    cameraUp[0], cameraUp[1], cameraUp[2]);
+            float fov = clamp(baseFovForMode(0) + fovOffset, MIN_FOV, MAX_FOV);
+            Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f, 240f);
+            Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
+            return;
+        }
         int mode = cameraMode;
         float sy = (float) Math.sin(carYaw), cy = (float) Math.cos(carYaw);
         float ox = 0, oy = 0, oz = 0;
@@ -1188,9 +1287,11 @@ public final class GameRenderer {
     private void drawTraffic() {
         float visibleRadius = quality <= 0 ? 130f : quality >= 2 ? 215f : 170f;
         float visibleRadiusSquared = visibleRadius * visibleRadius;
+        float refX = freeCamActive ? camera[0] : carX;
+        float refZ = freeCamActive ? camera[2] : carZ;
         for (TrafficSnapshot npc : traffic) {
             if (!npc.active) continue;
-            float dx = npc.x - carX, dz = npc.z - carZ;
+            float dx = npc.x - refX, dz = npc.z - refZ;
             if (dx * dx + dz * dz > visibleRadiusSquared) continue;
             if (!trafficInsideView(npc)) continue;
             Mat4.setIdentityM(model, 0);
@@ -1355,7 +1456,7 @@ public final class GameRenderer {
         Mat4.rotateM(instrumentModel, 0, -visualSteer * DEG * 2.5f, 0, 0, 1);
         Mat4.scaleM(instrumentModel, 0, .90f, .90f, .90f);
         draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
-        if (cameraMode != 2) return;
+        if (freeCamActive || cameraMode != 2) return;
         float gaugeLight = ignitionOn
                 ? Math.max(weatherLight,
                 mix(0.96f, 1.12f, clamp((.50f - weatherLight) / .17f, 0f, 1f)))
@@ -1680,7 +1781,7 @@ public final class GameRenderer {
             int budget = quality <= 0 ? 42 : quality >= 2 ? MAX_RAIN_STREAKS : 70;
             int count = Math.min(budget, Math.max(1,
                     (int) (budget * (.20f + .80f * weatherRain))));
-            float minDepth = cameraMode == 2 ? 2.6f : 2.8f;
+            float minDepth = (!freeCamActive && cameraMode == 2) ? 2.6f : 2.8f;
             float fallRate = 8.4f + 4.2f * weatherRain;
             float opacity = .14f + .09f * weatherRain;
             for (int i = 0; i < count; i++) {
@@ -1741,7 +1842,7 @@ public final class GameRenderer {
         float lowerZ = vehicleType == 1 ? -1.13f : vehicleType == 2 ? -.99f : -.96f;
         float upperZ = vehicleType == 1 ? -.59f : vehicleType == 2 ? -.25f : -.61f;
         float lowerHalf = vehicleType == 1 ? .80f : vehicleType == 2 ? .77f : .78f;
-        if (cameraMode == 2 && weatherRain > .03f) {
+        if (!freeCamActive && cameraMode == 2 && weatherRain > .03f) {
             int budget = quality <= 0 ? 38 : quality >= 2 ? 88 : 62;
             int count = Math.max(12, (int) (budget * (.25f + .75f * weatherRain)));
             for (int i = 0; i < count; i++) {
