@@ -222,6 +222,20 @@ public final class VehicleSoundSynthTest {
         check(stereoSpread > 1200,
                 "exterior rain should have wide stereo decorrelation: " + stereoSpread);
 
+        // Sound Effect Volume scales rain independently of master volume
+        frame.cockpit = true;
+        frame.rainIntensity = 1f;
+        frame.sfxVolume = 0.5f;
+        double halfSfxCabin = rmsDifference(renderTail(frame), quietCabin);
+        check(halfSfxCabin > interiorRain * 0.42 && halfSfxCabin < interiorRain * 0.58,
+                "sfxVolume 0.5 should scale cockpit rain proportionally: "
+                        + halfSfxCabin + "/" + interiorRain);
+        frame.sfxVolume = 0f;
+        double mutedSfxCabin = rmsDifference(renderTail(frame), quietCabin);
+        check(mutedSfxCabin < 2.0,
+                "sfxVolume 0 should silence rain completely: " + mutedSfxCabin);
+        frame.sfxVolume = 1f;
+
         frame.cockpit = false;
         frame.rainIntensity = 0f;
         frame.speedKmh = 105f;

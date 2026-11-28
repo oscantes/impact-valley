@@ -48,6 +48,7 @@ public final class HudOverlay {
         void onGamepadDeadzoneChanged(float leftDeadzone, float rightDeadzone);
         void onGamepadRecenterRequested();
         void onSoundVolumeChanged(float volume);
+        void onSfxVolumeChanged(float volume);
         void onUpgradeChanged(int part, int level);
         void onVehicleChanged(int vehicleType);
     }
@@ -169,6 +170,7 @@ public final class HudOverlay {
     private static final int ROLE_STEERING_SLIDER = 12;
     private static final int ROLE_LEFT_DEADZONE = 13;
     private static final int ROLE_RIGHT_DEADZONE = 14;
+    private static final int ROLE_SFX_VOLUME = 15;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
@@ -230,6 +232,7 @@ public final class HudOverlay {
     private float leftStickDeadzone = 0.18f;
     private float rightStickDeadzone = 0.25f;
     private float volume = 0.8f;
+    private float sfxVolume = 0.6f;
     private final int[] upgradeLevels = new int[12];
     private final float[] trafficMapCoordinates;
     private final float[] remoteMapCoordinates = new float[RemotePlayer.MAX_REMOTE_PLAYERS * 3];
@@ -351,6 +354,11 @@ public final class HudOverlay {
     public boolean isOnMap() { return screen == Screen.MAP; }
     public boolean isOnChallenges() { return screen == Screen.CHALLENGES; }
     public float getSoundVolume() { return volume; }
+    public float getSfxVolume() { return sfxVolume; }
+    public void setSfxVolume(float value) {
+        this.sfxVolume = clamp(value, 0f, 1f);
+        invalidate();
+    }
 
     /** Keep every visible control and its touch target outside camera cutouts. */
     public void setSafeInsets(int left, int top, int right, int bottom) {
@@ -736,7 +744,7 @@ public final class HudOverlay {
                         + upgradeLevels[9])));
         drawStat(canvas, 145f, 780f, "STRUCTURE", Math.min(1f,
                 stats[2] + 0.055f * upgradeLevels[4]));
-        pill(canvas, 145f, 820f, 505f, 900f, "UPGRADE PARTS", true);
+        pill(canvas, 145f, 820f, 505f, 900f, "UPGRADE PARTS", false);
         pill(canvas, 525f, 820f, 900f, 900f, "TIRE + DRIVER SETUP", false);
 
         float rightX = Math.max(1200f, canvasWidth - 1120f);
@@ -762,7 +770,7 @@ public final class HudOverlay {
         label(canvas, "Save up to three setups per vehicle and compare test times.",
                 rightX + 54f, 758f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
         pill(canvas, rightX + 52f, 816f, canvasWidth - 142f, 900f,
-                "OPEN TUNE PRESETS", true);
+                "OPEN TUNE PRESETS", false);
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
     }
 
@@ -1174,58 +1182,63 @@ public final class HudOverlay {
     }
 
     private void drawSettings(UiCanvas canvas) {
-        label(canvas, "SETTINGS", 92f, 234f, 64f, WHITE, faceNarrow,
+        label(canvas, "SETTINGS", 92f, 210f, 58f, WHITE, faceNarrow,
                 UiCanvas.ALIGN_LEFT);
-        round(canvas, 90f, 254f, canvasWidth - 90f, 922f, 34f, PANEL_SOFT);
-        label(canvas, "GRAPHICS QUALITY", 150f, 303f, 26f, WHITE, faceBold,
+        round(canvas, 90f, 226f, canvasWidth - 90f, 926f, 34f, PANEL_SOFT);
+        label(canvas, "GRAPHICS QUALITY", 150f, 279f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        optionRow(canvas, 900f, 268f, new String[]{"LOW", "MEDIUM", "HIGH"}, quality);
-        label(canvas, "REAR-VIEW MIRROR", 150f, 367f, 26f, WHITE, faceBold,
+        optionRow(canvas, 900f, 244f, new String[]{"LOW", "MEDIUM", "HIGH"}, quality);
+        label(canvas, "REAR-VIEW MIRROR", 150f, 340f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        optionTwo(canvas, 900f, 332f, "OFF", "ON", rearViewMirrorEnabled);
-        label(canvas, "STEERING MODE", 150f, 431f, 26f, WHITE, faceBold,
+        optionTwo(canvas, 900f, 305f, "OFF", "ON", rearViewMirrorEnabled);
+        label(canvas, "STEERING MODE", 150f, 401f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        optionRow(canvas, 900f, 396f,
+        optionRow(canvas, 900f, 366f,
                 new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER", "GAMEPAD"},
                 controlMode);
-        label(canvas, "CONTROL PLACEMENT", 150f, 495f, 26f, WHITE, faceBold,
+        label(canvas, "CONTROL PLACEMENT", 150f, 462f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        optionRow(canvas, 900f, 460f, new String[]{"COMPACT", "STANDARD", "SPREAD"},
+        optionRow(canvas, 900f, 427f, new String[]{"COMPACT", "STANDARD", "SPREAD"},
                 controlLayout);
-        label(canvas, "TRANSMISSION MODE", 150f, 559f, 26f, WHITE, faceBold,
+        label(canvas, "TRANSMISSION MODE", 150f, 523f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        optionTwo(canvas, 900f, 524f, "AUTOMATIC", "SEQUENTIAL", manualGearbox);
-        label(canvas, "AUTO WIPERS", 150f, 623f, 26f, WHITE, faceBold,
+        optionTwo(canvas, 900f, 488f, "AUTOMATIC", "SEQUENTIAL", manualGearbox);
+        label(canvas, "AUTO WIPERS", 150f, 584f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        optionTwo(canvas, 900f, 588f, "OFF", "ON", autoWipersEnabled);
-        label(canvas, "MENU CLICK SOUND", 150f, 687f, 26f, WHITE, faceBold,
+        optionTwo(canvas, 900f, 549f, "OFF", "ON", autoWipersEnabled);
+        label(canvas, "MENU CLICK SOUND", 150f, 645f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        optionTwo(canvas, 900f, 652f, "OFF", "ON", menuClicksEnabled);
-        label(canvas, "STEERING SENSITIVITY", 150f, 751f, 26f, WHITE, faceBold,
+        optionTwo(canvas, 900f, 610f, "OFF", "ON", menuClicksEnabled);
+        label(canvas, "STEERING SENSITIVITY", 150f, 706f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        drawSlider(canvas, 900f, 716f, 1930f, sensitivity, CYAN);
-        label(canvas, Math.round(sensitivity * 100f) + "%", 2020f, 751f, 25f,
+        drawSlider(canvas, 900f, 671f, 1930f, sensitivity, CYAN);
+        label(canvas, Math.round(sensitivity * 100f) + "%", 2020f, 706f, 25f,
                 CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "SOUND VOLUME", 150f, 815f, 26f, WHITE, faceBold,
+        label(canvas, "SOUND VOLUME", 150f, 767f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        drawSlider(canvas, 900f, 780f, 1930f, volume, ORANGE);
-        label(canvas, Math.round(volume * 100f) + "%", 2020f, 815f, 25f,
+        drawSlider(canvas, 900f, 732f, 1930f, volume, ORANGE);
+        label(canvas, Math.round(volume * 100f) + "%", 2020f, 767f, 25f,
                 ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "STICK DEADZONE", 150f, 879f, 26f, WHITE, faceBold,
+        label(canvas, "SOUND EFFECT VOLUME", 150f, 828f, 26f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, "LS", 900f, 879f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        drawSlider(canvas, 955f, 844f, 1345f, leftStickDeadzone / MAX_STICK_DEADZONE, CYAN);
-        label(canvas, Math.round(leftStickDeadzone * 100f) + "%", 1375f, 879f, 23f,
+        drawSlider(canvas, 900f, 793f, 1930f, sfxVolume, ORANGE);
+        label(canvas, Math.round(sfxVolume * 100f) + "%", 2020f, 828f, 25f,
+                ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "STICK DEADZONE", 150f, 889f, 26f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "LS", 900f, 889f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        drawSlider(canvas, 955f, 854f, 1345f, leftStickDeadzone / MAX_STICK_DEADZONE, CYAN);
+        label(canvas, Math.round(leftStickDeadzone * 100f) + "%", 1375f, 889f, 23f,
                 CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "RS", 1475f, 879f, 22f, LIME, faceBold, UiCanvas.ALIGN_LEFT);
-        drawSlider(canvas, 1535f, 844f, 1930f, rightStickDeadzone / MAX_STICK_DEADZONE, LIME);
-        label(canvas, Math.round(rightStickDeadzone * 100f) + "%", 2005f, 879f, 23f,
+        label(canvas, "RS", 1475f, 889f, 22f, LIME, faceBold, UiCanvas.ALIGN_LEFT);
+        drawSlider(canvas, 1535f, 854f, 1930f, rightStickDeadzone / MAX_STICK_DEADZONE, LIME);
+        label(canvas, Math.round(rightStickDeadzone * 100f) + "%", 2005f, 889f, 23f,
                 LIME, faceBold, UiCanvas.ALIGN_LEFT);
-        round(canvas, 2095f, 844f, 2275f, 896f, 15f,
+        round(canvas, 2095f, 854f, 2275f, 906f, 15f,
                 gamepadConnected ? UiCanvas.rgb(20, 103, 111) : PANEL);
-        strokeRound(canvas, 2095f, 844f, 2275f, 896f, 15f,
+        strokeRound(canvas, 2095f, 854f, 2275f, 906f, 15f,
                 gamepadConnected ? CYAN : UiCanvas.argb(90, 98, 143, 153), 2f);
-        label(canvas, "RECENTER", 2185f, 878f, 19f,
+        label(canvas, "RECENTER", 2185f, 888f, 19f,
                 gamepadConnected ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
         drawGamepadSettingsFooter(canvas);
@@ -2498,6 +2511,8 @@ public final class HudOverlay {
             setSensitivity((x - 900f) / 1030f);
         } else if (role == ROLE_VOLUME) {
             setVolume((x - 900f) / 1030f);
+        } else if (role == ROLE_SFX_VOLUME) {
+            updateSfxVolume((x - 900f) / 1030f);
         } else if (role == ROLE_LEFT_DEADZONE) {
             setLeftStickDeadzone(((x - 955f) / 390f) * MAX_STICK_DEADZONE);
         } else if (role == ROLE_RIGHT_DEADZONE) {
@@ -2887,7 +2902,7 @@ public final class HudOverlay {
                 closeSettings();
                 return;
             }
-            if (between(y, 396f, 448f) && x >= 900f && x <= 1928f) {
+            if (between(y, 366f, 418f) && x >= 900f && x <= 1928f) {
                 int column = (int) ((x - 900f) / 208f);
                 if (column >= 0 && column <= CONTROLS_GAMEPAD
                         && x <= 900f + column * 208f + 196f) {
@@ -2900,18 +2915,18 @@ public final class HudOverlay {
             } else if (x >= 900f && x <= 1890f) {
                 int column = (int) ((x - 900f) / 340f);
                 if (column >= 0 && column < 3 && x <= 900f + column * 340f + 310f) {
-                    if (between(y, 268f, 320f)) {
+                    if (between(y, 244f, 296f)) {
                         menuClick();
                         quality = column;
                         actions.onQualityChanged(quality);
-                    } else if (between(y, 460f, 512f)) {
+                    } else if (between(y, 427f, 479f)) {
                         menuClick();
                         controlLayout = column;
                         actions.onControlLayoutChanged(controlLayout);
                     }
                 }
             }
-            if (between(y, 332f, 384f)) {
+            if (between(y, 305f, 357f)) {
                 boolean next = rearViewMirrorEnabled;
                 if (between(x, 900f, 1375f)) { menuClick(); next = false; }
                 else if (between(x, 1410f, 1885f)) { menuClick(); next = true; }
@@ -2920,7 +2935,7 @@ public final class HudOverlay {
                     actions.onRearViewMirrorChanged(next);
                 }
             }
-            if (between(y, 524f, 576f)) {
+            if (between(y, 488f, 540f)) {
                 boolean next = manualGearbox;
                 if (between(x, 900f, 1375f)) { menuClick(); next = false; }
                 else if (between(x, 1410f, 1885f)) { menuClick(); next = true; }
@@ -2929,7 +2944,7 @@ public final class HudOverlay {
                     actions.onTransmissionModeChanged(next);
                 }
             }
-            if (between(y, 588f, 640f)) {
+            if (between(y, 549f, 601f)) {
                 boolean next = autoWipersEnabled;
                 if (between(x, 900f, 1375f)) { menuClick(); next = false; }
                 else if (between(x, 1410f, 1885f)) { menuClick(); next = true; }
@@ -2938,7 +2953,7 @@ public final class HudOverlay {
                     actions.onAutoWipersChanged(next);
                 }
             }
-            if (between(y, 652f, 704f)) {
+            if (between(y, 610f, 662f)) {
                 boolean next = menuClicksEnabled;
                 boolean tapped = false;
                 if (between(x, 900f, 1375f)) { next = false; tapped = true; }
@@ -2950,19 +2965,22 @@ public final class HudOverlay {
                     if (next) menuClick();
                 }
             }
-            if (in(x, y, 860f, 712f, 1975f, 772f)) {
+            if (in(x, y, 860f, 667f, 1975f, 727f)) {
                 pointers.put(id, ROLE_SENSITIVITY);
                 setSensitivity((x - 900f) / 1030f);
-            } else if (in(x, y, 860f, 776f, 1975f, 836f)) {
+            } else if (in(x, y, 860f, 728f, 1975f, 788f)) {
                 pointers.put(id, ROLE_VOLUME);
                 setVolume((x - 900f) / 1030f);
-            } else if (in(x, y, 925f, 840f, 1375f, 900f)) {
+            } else if (in(x, y, 860f, 789f, 1975f, 849f)) {
+                pointers.put(id, ROLE_SFX_VOLUME);
+                updateSfxVolume((x - 900f) / 1030f);
+            } else if (in(x, y, 925f, 850f, 1375f, 910f)) {
                 pointers.put(id, ROLE_LEFT_DEADZONE);
                 setLeftStickDeadzone(((x - 955f) / 390f) * MAX_STICK_DEADZONE);
-            } else if (in(x, y, 1505f, 840f, 1965f, 900f)) {
+            } else if (in(x, y, 1505f, 850f, 1965f, 910f)) {
                 pointers.put(id, ROLE_RIGHT_DEADZONE);
                 setRightStickDeadzone(((x - 1535f) / 395f) * MAX_STICK_DEADZONE);
-            } else if (in(x, y, 2095f, 840f, 2275f, 900f) && gamepadConnected) {
+            } else if (in(x, y, 2095f, 850f, 2275f, 910f) && gamepadConnected) {
                 menuClick();
                 actions.onGamepadRecenterRequested();
             }
@@ -2998,6 +3016,14 @@ public final class HudOverlay {
         if (Math.abs(next - volume) >= 0.003f) {
             volume = next;
             actions.onSoundVolumeChanged(next);
+        }
+    }
+
+    private void updateSfxVolume(float value) {
+        float next = clamp(value, 0f, 1f);
+        if (Math.abs(next - sfxVolume) >= 0.003f) {
+            sfxVolume = next;
+            actions.onSfxVolumeChanged(next);
         }
     }
 

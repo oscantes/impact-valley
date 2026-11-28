@@ -27,6 +27,7 @@ public final class AudioEngine implements AudioOutput {
     private volatile boolean released;
     private volatile boolean uiClicksEnabled = true;
     private volatile float volume = 0.8f;
+    private volatile float sfxVolume = 0.6f;
     private volatile float rpm = 900f;
     private volatile float speedKmh;
     private volatile float throttle;
@@ -97,6 +98,10 @@ public final class AudioEngine implements AudioOutput {
 
     public void setVolume(float value) {
         volume = unit(value);
+    }
+
+    public void setSfxVolume(float value) {
+        sfxVolume = unit(value);
     }
 
     /** Menu sounds are enabled initially and can be toggled independently of game volume. */
@@ -303,6 +308,7 @@ public final class AudioEngine implements AudioOutput {
         audioFrame.rainIntensity = rainIntensity;
         audioFrame.roadWetness = roadWetness;
         audioFrame.volume = volume;
+        audioFrame.sfxVolume = sfxVolume;
         audioFrame.turboLevel = turboLevel;
         audioFrame.vehicleType = vehicleType;
         audioFrame.cockpit = cockpit;

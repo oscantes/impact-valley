@@ -143,6 +143,7 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("auto_wipers", true),
                 preferences.getBoolean("menu_clicks", true));
         overlay.setRearViewMirrorEnabled(preferences.getBoolean("rear_view_mirror", true));
+        overlay.setSfxVolume(preferences.getFloat("sfx_volume", 0.6f));
         gpLeftDeadzone = clamp(preferences.getFloat("gp_deadzone_left", 0.18f),
                 0f, HudOverlay.MAX_STICK_DEADZONE);
         gpRightDeadzone = clamp(preferences.getFloat("gp_deadzone_right", 0.25f),
@@ -178,6 +179,7 @@ public final class GameController implements HudOverlay.Actions {
         renderer.paintIndex = overlay.getPaintIndex();
         if (audio != null) {
             audio.setVolume(overlay.getSoundVolume());
+            audio.setSfxVolume(overlay.getSfxVolume());
             audio.setUiClicksEnabled(overlay.areMenuClicksEnabled());
             audio.setVehicleType(savedVehicleType);
             audio.setCockpit(renderer.cameraMode == 2);
@@ -1055,6 +1057,13 @@ public final class GameController implements HudOverlay.Actions {
     public void onSoundVolumeChanged(float volume) {
         if (audio != null) audio.setVolume(volume);
         preferences.putFloat("sound_volume", volume);
+        preferences.flush();
+    }
+
+    @Override
+    public void onSfxVolumeChanged(float volume) {
+        if (audio != null) audio.setSfxVolume(volume);
+        preferences.putFloat("sfx_volume", volume);
         preferences.flush();
     }
 

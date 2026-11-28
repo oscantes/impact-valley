@@ -25,6 +25,7 @@ public final class WebAudioEngine implements AudioOutput {
     private int clickTailBuffers;
 
     private float volume = 0.8f;
+    private float sfxVolume = 0.6f;
     private float rpm = 900f;
     private float speedKmh;
     private float throttle;
@@ -72,6 +73,7 @@ public final class WebAudioEngine implements AudioOutput {
     }
 
     @Override public void setVolume(float value) { volume = unit(value); }
+    @Override public void setSfxVolume(float value) { sfxVolume = unit(value); }
     @Override public void setUiClicksEnabled(boolean enabled) {
         uiClicksEnabled = enabled;
         if (!enabled) pendingUiClick = false;
@@ -175,6 +177,7 @@ public final class WebAudioEngine implements AudioOutput {
         frame.rainIntensity = rainIntensity;
         frame.roadWetness = roadWetness;
         frame.volume = volume;
+        frame.sfxVolume = sfxVolume;
         frame.turboLevel = turboLevel;
         frame.vehicleType = vehicleType;
         frame.cockpit = cockpit;

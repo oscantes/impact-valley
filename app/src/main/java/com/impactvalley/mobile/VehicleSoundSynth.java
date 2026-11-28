@@ -35,6 +35,8 @@ public final class VehicleSoundSynth {
         public float rainIntensity;
         public float roadWetness;
         public float volume = 0.8f;
+        /** Independent multiplier for ambient/weather sound effects such as rain. */
+        public float sfxVolume = 1f;
         public int turboLevel;
         public int vehicleType;
         public boolean cockpit;
@@ -67,7 +69,7 @@ public final class VehicleSoundSynth {
     private float bankPhase, resonancePhase, intakeThroatPhase;
     private float smoothRpm = 900f, smoothSpeed, smoothThrottle, smoothHandbrake;
     private float smoothBrake, smoothTireSlip, smoothCabin;
-    private float smoothSpool, smoothOffroad, smoothVolume = 0.8f;
+    private float smoothSpool, smoothOffroad, smoothVolume = 0.8f, smoothSfxVolume = 1f;
     private float smoothRain, smoothWetRoad;
     private float exhaustLowPass, intakeFastLowPass, intakeSlowLowPass;
     private float exhaustMidPass, exhaustImpulseLowPass, intakeThroatLowPass;
@@ -189,6 +191,7 @@ public final class VehicleSoundSynth {
         float requestedFootBrake = unit(state.brake);
         float requestedTireSlip = unit(state.tireSlip);
         float requestedVolume = unit(state.volume);
+        float requestedSfxVolume = unit(state.sfxVolume);
         int requestedTurboLevel = Math.max(0, Math.min(5, state.turboLevel));
         float requestedSpool = requestedTurboLevel > 0 ? unit(state.turboSpool) : 0f;
         float requestedOffroad = unit(state.offroad);
@@ -297,6 +300,7 @@ public final class VehicleSoundSynth {
             smoothRain += (requestedRain - smoothRain) * 0.0003f;
             smoothWetRoad += (requestedWetRoad - smoothWetRoad) * 0.00016f;
             smoothVolume += (requestedVolume - smoothVolume) * 0.001f;
+            smoothSfxVolume += (requestedSfxVolume - smoothSfxVolume) * 0.001f;
             smoothCabin += (requestedCabin - smoothCabin) * 0.00055f;
 
             noiseState ^= noiseState << 13;
@@ -685,17 +689,17 @@ public final class VehicleSoundSynth {
                 float outsideRight = bodyCurve * 0.21f * deepBed
                         + bedCurve * 0.275f * stereoWashR
                         + dropCurve * dropsOutR;
-                float insideLeft = bodyCurve * 0.16f * deepBed
-                        + bedCurve * 0.195f * rainCabinLp2L
-                        + dropCurve * dropsCabinL;
-                float insideRight = bodyCurve * 0.16f * deepBed
-                        + bedCurve * 0.195f * rainCabinLp2R
-                        + dropCurve * dropsCabinR;
+                float insideLeft = (bodyCurve * 0.135f * deepBed
+                        + bedCurve * 0.165f * rainCabinLp2L
+                        + dropCurve * 0.86f * dropsCabinL);
+                float insideRight = (bodyCurve * 0.135f * deepBed
+                        + bedCurve * 0.165f * rainCabinLp2R
+                        + dropCurve * 0.86f * dropsCabinR);
 
-                rainfallLeft = (1f - smoothCabin) * outsideLeft
-                        + smoothCabin * insideLeft;
-                rainfallRight = (1f - smoothCabin) * outsideRight
-                        + smoothCabin * insideRight;
+                rainfallLeft = smoothSfxVolume * ((1f - smoothCabin) * outsideLeft
+                        + smoothCabin * insideLeft);
+                rainfallRight = smoothSfxVolume * ((1f - smoothCabin) * outsideRight
+                        + smoothCabin * insideRight);
             }
 
             // A collision begins with a short contact snap. The low panel modes

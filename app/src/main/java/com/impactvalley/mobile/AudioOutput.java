@@ -9,6 +9,7 @@ public interface AudioOutput {
     void pause();
     void release();
     void setVolume(float value);
+    void setSfxVolume(float value);
     void setUiClicksEnabled(boolean enabled);
     void playUiClick();
     void setSurface(float offroadBlend);
