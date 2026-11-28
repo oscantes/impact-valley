@@ -467,6 +467,7 @@
           enterFullscreen();
         };
         window.addEventListener('touchend', onFirstMobileGesture, { capture: true, passive: true });
+        window.addEventListener('pointerup', onFirstMobileGesture, { capture: true, passive: true });
         window.addEventListener('click', onFirstMobileGesture, { capture: true, passive: true });
       }
     })();

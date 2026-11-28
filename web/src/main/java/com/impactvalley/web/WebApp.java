@@ -303,6 +303,8 @@ public final class WebApp implements GameController.Host {
                     + "document.addEventListener('webkitfullscreenchange', scheduleResize);"
                     + "if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleResize);"
                     + "hud.addEventListener('contextmenu', function(ev) { ev.preventDefault(); });"
+                    + "hud.addEventListener('touchstart', function(ev) { ev.preventDefault(); }, { passive: false });"
+                    + "hud.addEventListener('touchmove', function(ev) { ev.preventDefault(); }, { passive: false });"
                     + "hud.addEventListener('pointerdown', function(ev) {"
                     + "  ev.preventDefault();"
                     + "  try { hud.setPointerCapture(ev.pointerId); } catch (err) {}"
