@@ -301,6 +301,10 @@ public final class HudOverlay {
     private float fovToastDegrees;
     private float fovToastSeconds;
     private boolean fovToastDefault;
+    private final MenuTarget[] menuTargets = new MenuTarget[48];
+    private int menuTargetCount;
+    private int menuFocusId = -1;
+    private boolean menuFocusVisible;
     private float unitsPerPixel = 1f;
     private float canvasWidth = 2400f;
     private float canvasHeight = 1080f;
@@ -316,6 +320,7 @@ public final class HudOverlay {
         this.actions = actions;
         this.invalidateCallback = invalidateCallback;
         this.trafficMapCoordinates = new float[simulation.trafficCars.length * 2];
+        for (int i = 0; i < menuTargets.length; i++) menuTargets[i] = new MenuTarget();
     }
 
     public void setPlatformBadge(String badge) {
@@ -535,7 +540,11 @@ public final class HudOverlay {
         if (this.gamepadConnected == connected && this.gamepadName.equals(clean)) return;
         this.gamepadConnected = connected;
         this.gamepadName = clean;
-        if (!connected) {
+        if (connected) {
+            menuFocusVisible = true;
+            if (menuFocusId < 0) menuFocusId = defaultMenuFocusId(screen);
+        } else {
+            menuFocusVisible = false;
             gamepadSteerPreview = 0f;
             gamepadThrottlePreview = 0f;
             gamepadBrakePreview = 0f;
@@ -693,6 +702,7 @@ public final class HudOverlay {
             capturingGamepad = false;
         }
         screen = next;
+        menuFocusId = defaultMenuFocusId(next);
         renderer.virtualMirrorVisible = (next == Screen.GAME);
         pointers.clear();
         wheelSteer = 0f;
@@ -725,6 +735,7 @@ public final class HudOverlay {
             drawHud(canvas);
         } else if (screen == Screen.PAUSED_GAME) {
             drawPausedView(canvas);
+            drawMenuFocusOverlay(canvas);
         } else if (screen == Screen.REPLAY) {
             drawReplay(canvas);
         } else {
@@ -744,6 +755,7 @@ public final class HudOverlay {
                 case DAMAGE: drawDamageMenu(canvas); break;
                 default: break;
             }
+            drawMenuFocusOverlay(canvas);
         }
         canvas.restore();
     }
@@ -3103,9 +3115,14 @@ public final class HudOverlay {
         float x = (px - safeLeftPixels) * unitsPerPixel;
         float y = (py - safeTopPixels) * unitsPerPixel;
         if (screen == Screen.GAME) touchGameDown(id, x, y);
-        else if (screen == Screen.PAUSED_GAME) touchPausedViewDown(id, x, y);
-        else if (screen == Screen.REPLAY) touchReplayDown(id, x, y);
-        else touchMenuDown(id, x, y);
+        else if (screen == Screen.PAUSED_GAME) {
+            if (!gamepadConnected) menuFocusVisible = false;
+            touchPausedViewDown(id, x, y);
+        } else if (screen == Screen.REPLAY) touchReplayDown(id, x, y);
+        else {
+            if (!gamepadConnected) menuFocusVisible = false;
+            touchMenuDown(id, x, y);
+        }
         invalidate();
     }
 
@@ -3926,6 +3943,689 @@ public final class HudOverlay {
     private void label(UiCanvas c, String text, float x, float y, float size,
                        int color, int font, int align) {
         c.drawText(text, x, y, size, color, font, align);
+    }
+
+    private static final class MenuTarget {
+        int id;
+        float left, top, right, bottom, radius;
+        boolean circle;
+        boolean slider;
+    }
+
+    private void addMenuTarget(int id, float l, float t, float r, float b,
+                               float radius, boolean circle, boolean slider) {
+        if (menuTargetCount >= menuTargets.length) return;
+        MenuTarget target = menuTargets[menuTargetCount++];
+        target.id = id;
+        target.left = l;
+        target.top = t;
+        target.right = r;
+        target.bottom = b;
+        target.radius = radius;
+        target.circle = circle;
+        target.slider = slider;
+    }
+
+    private int defaultMenuFocusId(Screen targetScreen) {
+        if (targetScreen == null) return -1;
+        switch (targetScreen) {
+            case PAUSED_GAME: return 2; // RESUME
+            case MAIN: return 0; // PLAY
+            case PAUSE: return 0; // RESUME DRIVE
+            case GARAGE: return vehicleType;
+            case PRESETS: return 0;
+            case SETUP: return 4; // ABS
+            case UPGRADES: return 1; // first part '+'
+            case MAP: return selectedMapSpawn;
+            case HANDLING: return selectedHandlingMode;
+            case CHALLENGES: return selectedChallenge;
+            case ROUTES: return 0;
+            case DAMAGE: return 50; // REPAIR
+            case SETTINGS: return 100 + settingsCategory;
+            default: return -1;
+        }
+    }
+
+    private void rebuildMenuTargets() {
+        menuTargetCount = 0;
+        float w = canvasWidth;
+        float h = canvasHeight;
+        if (screen == Screen.PAUSED_GAME) {
+            addMenuTarget(1, w - 544f, 37f, w - 388f, 96f, 18f, false, false);
+            addMenuTarget(2, w - 375f, 37f, w - 219f, 96f, 18f, false, false);
+            addMenuTarget(3, w - 206f, 37f, w - 50f, 96f, 18f, false, false);
+        } else if (screen == Screen.MAIN) {
+            addMenuTarget(0, 95f, 352f, 940f, 440f, 25f, false, false);
+            addMenuTarget(1, 95f, 451f, 940f, 539f, 25f, false, false);
+            addMenuTarget(2, 95f, 550f, 940f, 638f, 25f, false, false);
+            addMenuTarget(3, 95f, 649f, 940f, 737f, 25f, false, false);
+            addMenuTarget(4, 95f, 748f, 940f, 836f, 25f, false, false);
+            addMenuTarget(5, 95f, 847f, 940f, 935f, 25f, false, false);
+            float rightPanelX = Math.max(1090f, w - 1090f);
+            addMenuTarget(6, rightPanelX + 50f, 792f, w - 145f, 884f, 21f, false, false);
+        } else if (screen == Screen.PAUSE) {
+            float leftL = 90f;
+            float contentW = w - 180f;
+            float leftW = Math.min(1180f, contentW * 0.54f);
+            float leftR = leftL + leftW;
+            float rightL = leftR + 40f;
+            float rightR = w - 90f;
+            float btnL = leftL + 32f;
+            float btnR = leftR - 32f;
+            float rBtnL = rightL + 32f;
+            float rBtnR = rightR - 32f;
+            float midX = (rBtnL + rBtnR) * 0.5f;
+            addMenuTarget(0, leftL, 310f, leftR, 414f, 25f, false, false);
+            addMenuTarget(1, btnL, 522f, btnR, 612f, 25f, false, false);
+            addMenuTarget(2, btnL, 628f, btnR, 718f, 25f, false, false);
+            addMenuTarget(3, btnL, 734f, btnR, 824f, 25f, false, false);
+            addMenuTarget(4, btnL, 840f, btnR, 930f, 25f, false, false);
+            addMenuTarget(5, rBtnL, 702f, midX - 12f, 804f, 22f, false, false);
+            addMenuTarget(6, midX + 12f, 702f, rBtnR, 804f, 22f, false, false);
+            addMenuTarget(7, rBtnL, 828f, rBtnR, 930f, 22f, false, false);
+        } else if (screen == Screen.GARAGE) {
+            for (int type = 0; type < VEHICLE_NAMES.length; type++) {
+                float left = 135f + type * 312f;
+                addMenuTarget(type, left, 340f, left + 292f, 456f, 17f, false, false);
+            }
+            addMenuTarget(20, 145f, 820f, 505f, 900f, 21f, false, false);
+            addMenuTarget(21, 525f, 820f, 900f, 900f, 21f, false, false);
+            float rightX = Math.max(1200f, w - 1120f);
+            float paintRadius = paintCircleRadius(rightX);
+            for (int i = 0; i < 5; i++) {
+                float cx = paintCircleX(rightX, i);
+                addMenuTarget(10 + i, cx - paintRadius, 520f - paintRadius,
+                        cx + paintRadius, 520f + paintRadius, paintRadius, true, false);
+            }
+            addMenuTarget(22, rightX + 52f, 816f, w - 142f, 900f, 21f, false, false);
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+        } else if (screen == Screen.PRESETS) {
+            float right = w - 120f;
+            for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
+                float top = 300f + slot * 207f;
+                addMenuTarget(slot * 2, right - 540f, top + 53f,
+                        right - 295f, top + 128f, 21f, false, false);
+                if (garagePresets != null && garagePresets.get(vehicleType, slot) != null) {
+                    addMenuTarget(slot * 2 + 1, right - 270f, top + 53f,
+                            right, top + 128f, 21f, false, false);
+                }
+            }
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+        } else if (screen == Screen.SETUP) {
+            addMenuTarget(0, 775f, 478f, 915f, 555f, 21f, false, false);
+            addMenuTarget(1, 950f, 478f, 1090f, 555f, 21f, false, false);
+            addMenuTarget(2, 775f, 703f, 915f, 780f, 21f, false, false);
+            addMenuTarget(3, 950f, 703f, 1090f, 780f, 21f, false, false);
+            addMenuTarget(4, w - 380f, 441f, w - 170f, 519f, 21f, false, false);
+            addMenuTarget(5, w - 380f, 581f, w - 170f, 659f, 21f, false, false);
+            addMenuTarget(6, w - 380f, 721f, w - 170f, 799f, 21f, false, false);
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+        } else if (screen == Screen.UPGRADES) {
+            for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
+                float top = 315f + row * 100f;
+                addMenuTarget(row * 2, w - 480f, top + 10f, w - 335f, top + 79f, 21f, false, false);
+                addMenuTarget(row * 2 + 1, w - 285f, top + 10f, w - 140f, top + 79f, 21f, false, false);
+            }
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+            if (upgradePage > 0) {
+                addMenuTarget(97, w - 650f, h - 130f, w - 400f, h - 49f, 21f, false, false);
+            }
+            if (upgradePage < 1) {
+                addMenuTarget(98, w - 365f, h - 130f, w - 90f, h - 49f, 21f, false, false);
+            }
+        } else if (screen == Screen.MAP) {
+            float mapX = 150f;
+            float mapW = Math.min(1100f, w * .47f);
+            float tx = mapX + mapW + 90f;
+            float right = w - 150f;
+            for (int i = 0; i < MAP_SPAWNS.length; i++) {
+                float top = 444f + i * 44f;
+                addMenuTarget(i, tx, top, right, top + 41f, 11f, false, false);
+            }
+            addMenuTarget(50, tx, 807f, right, 887f, 21f, false, false);
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+        } else if (screen == Screen.HANDLING) {
+            for (int mode = 0; mode < 3; mode++) {
+                float top = 315f + mode * 188f;
+                addMenuTarget(mode, 95f, top, 1130f, top + 165f, 25f, false, false);
+            }
+            float panelLeft = Math.max(1210f, w - 1160f);
+            addMenuTarget(50, panelLeft + 55f, 715f, w - 150f, 815f, 21f, false, false);
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+        } else if (screen == Screen.CHALLENGES) {
+            float listRight = Math.min(w * .53f, 1260f);
+            float rightX = listRight + 32f;
+            for (int i = 0; i < CrashChallenges.count(); i++) {
+                float top = 310f + i * 81f;
+                addMenuTarget(i, 90f, top, listRight, top + 72f, 17f, false, false);
+            }
+            addMenuTarget(50, rightX + 40f, 784f, w - 130f, 858f, 21f, false, false);
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+        } else if (screen == Screen.ROUTES) {
+            float listX = 1025f;
+            float cardW = (w - listX - 150f) * .5f;
+            for (int i = 0; i < RouteNavigator.destinationCount(); i++) {
+                int column = i / 5, row = i % 5;
+                float l = listX + column * (cardW + 22f);
+                float t = 320f + row * 111f;
+                addMenuTarget(i, l, t, l + cardW, t + 88f, 18f, false, false);
+            }
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+            addMenuTarget(98, w - 505f, h - 130f, w - 90f, h - 49f, 21f, false, false);
+        } else if (screen == Screen.DAMAGE) {
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+            addMenuTarget(50, w - 505f, h - 130f, w - 90f, h - 49f, 21f, false, false);
+        } else if (screen == Screen.SETTINGS) {
+            for (int i = 0; i < 5; i++) {
+                float t = 356f + i * 108f;
+                addMenuTarget(100 + i, 114f, t, 516f, t + 96f, 18f, false, false);
+            }
+            float cx = SETTINGS_CTRL_X;
+            float cardL = 620f;
+            float cardR = w - 130f;
+            if (settingsCategory == SETTINGS_TAB_GRAPHICS) {
+                for (int i = 0; i < 3; i++) {
+                    addMenuTarget(200 + i, cx + i * 340f, 442f, cx + i * 340f + 310f, 494f, 15f, false, false);
+                }
+                addMenuTarget(210, cx, 588f, cx + 475f, 640f, 15f, false, false);
+                addMenuTarget(211, cx + 510f, 588f, cx + 985f, 640f, 15f, false, false);
+                addMenuTarget(220, cx, 734f, cx + 475f, 786f, 15f, false, false);
+                addMenuTarget(221, cx + 510f, 734f, cx + 985f, 786f, 15f, false, false);
+            } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
+                for (int i = 0; i < 5; i++) {
+                    addMenuTarget(200 + i, cx + i * 208f, 412f, cx + i * 208f + 196f, 464f, 15f, false, false);
+                }
+                for (int i = 0; i < 3; i++) {
+                    addMenuTarget(210 + i, cx + i * 340f, 515f, cx + i * 340f + 310f, 567f, 15f, false, false);
+                }
+                addMenuTarget(220, cx, 618f, cx + 475f, 670f, 15f, false, false);
+                addMenuTarget(221, cx + 510f, 618f, cx + 985f, 670f, 15f, false, false);
+                addMenuTarget(230, cx - 22f, 720f, SETTINGS_SLIDER_RIGHT + 22f, 774f, 14f, false, true);
+                addMenuTarget(231, cx - 22f, 823f, SETTINGS_SLIDER_RIGHT + 22f, 877f, 14f, false, true);
+            } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
+                float colGap = 28f;
+                float colW = (cardR - cardL - colGap) * 0.5f;
+                for (int col = 0; col < 2; col++) {
+                    float colL = cardL + col * (colW + colGap);
+                    float kbL = colL + colW - 404f;
+                    float kbR = colL + colW - 210f;
+                    float gpL = colL + colW - 198f;
+                    float gpR = colL + colW - 12f;
+                    for (int row = 0; row < 7; row++) {
+                        int action = col * 7 + row;
+                        if (action >= ControlBindings.ACTION_COUNT) continue;
+                        float top = 422f + row * 68f;
+                        float bot = top + 60f;
+                        addMenuTarget(300 + action * 2, kbL, top + 8f, kbR, bot - 8f, 11f, false, false);
+                        if (!ControlBindings.isGamepadAnalogAction(action)) {
+                            addMenuTarget(300 + action * 2 + 1, gpL, top + 8f, gpR, bot - 8f, 11f, false, false);
+                        }
+                    }
+                }
+                addMenuTarget(98, w - 455f, h - 130f, w - 90f, h - 49f, 21f, false, false);
+            } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
+                addMenuTarget(232, cx - 22f, 511f, SETTINGS_SLIDER_RIGHT + 22f, 565f, 14f, false, true);
+                addMenuTarget(233, cx - 22f, 633f, SETTINGS_SLIDER_RIGHT + 22f, 687f, 14f, false, true);
+                if (gamepadConnected) {
+                    addMenuTarget(240, cardR - 360f, 748f, cardR - 26f, 806f, 16f, false, false);
+                }
+            } else {
+                addMenuTarget(234, cx - 22f, 441f, SETTINGS_SLIDER_RIGHT + 22f, 495f, 14f, false, true);
+                addMenuTarget(235, cx - 22f, 587f, SETTINGS_SLIDER_RIGHT + 22f, 641f, 14f, false, true);
+                addMenuTarget(222, cx, 734f, cx + 475f, 786f, 15f, false, false);
+                addMenuTarget(223, cx + 510f, 734f, cx + 985f, 786f, 15f, false, false);
+            }
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+        }
+    }
+
+    private MenuTarget findMenuTarget(int id) {
+        for (int i = 0; i < menuTargetCount; i++) {
+            if (menuTargets[i].id == id) return menuTargets[i];
+        }
+        return null;
+    }
+
+    private MenuTarget ensureValidMenuFocus() {
+        rebuildMenuTargets();
+        if (menuTargetCount == 0) return null;
+        MenuTarget cur = findMenuTarget(menuFocusId);
+        if (cur != null) return cur;
+        int defId = defaultMenuFocusId(screen);
+        cur = findMenuTarget(defId);
+        if (cur == null) cur = menuTargets[0];
+        menuFocusId = cur.id;
+        return cur;
+    }
+
+    private void syncFocusSideEffects(int focusId) {
+        if (screen == Screen.MAP && focusId >= 0 && focusId < MAP_SPAWNS.length) {
+            selectedMapSpawn = focusId;
+        } else if (screen == Screen.HANDLING && focusId >= 0 && focusId < 3) {
+            selectedHandlingMode = focusId;
+        } else if (screen == Screen.CHALLENGES && focusId >= 0 && focusId < CrashChallenges.count()) {
+            selectedChallenge = focusId;
+        } else if (screen == Screen.SETTINGS && focusId >= 100 && focusId <= 104) {
+            int nextTab = focusId - 100;
+            if (settingsCategory != nextTab) {
+                cancelBindingCapture();
+                settingsCategory = nextTab;
+            }
+        }
+    }
+
+    private boolean adjustFocusedSlider(int focusId, int dir) {
+        float step = dir > 0 ? 0.05f : -0.05f;
+        float dzStep = dir > 0 ? 0.02f : -0.02f;
+        switch (focusId) {
+            case 230:
+                setSensitivity(Math.round((sensitivity + step) * 20f) / 20f);
+                menuClick();
+                invalidate();
+                return true;
+            case 231:
+                setSpeedSteering(Math.round((speedSensitiveSteering + step) * 20f) / 20f);
+                menuClick();
+                invalidate();
+                return true;
+            case 232:
+                setLeftStickDeadzone(leftStickDeadzone + dzStep);
+                menuClick();
+                invalidate();
+                return true;
+            case 233:
+                setRightStickDeadzone(rightStickDeadzone + dzStep);
+                menuClick();
+                invalidate();
+                return true;
+            case 234:
+                setVolume(Math.round((volume + step) * 20f) / 20f);
+                menuClick();
+                invalidate();
+                return true;
+            case 235:
+                updateSfxVolume(Math.round((sfxVolume + step) * 20f) / 20f);
+                menuClick();
+                invalidate();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** Moves gamepad menu focus in direction (dx, dy), or adjusts a focused slider horizontally. */
+    public boolean onMenuGamepadDirection(int dx, int dy) {
+        if (screen == Screen.GAME || screen == Screen.REPLAY) return false;
+        menuFocusVisible = true;
+        MenuTarget cur = ensureValidMenuFocus();
+        if (cur == null) return false;
+        if (cur.slider && dx != 0) {
+            return adjustFocusedSlider(cur.id, dx);
+        }
+        // Pressing Right from a Settings sidebar tab enters that tab's first control directly.
+        if (screen == Screen.SETTINGS && cur.id >= 100 && cur.id <= 104 && dx > 0) {
+            for (int i = 0; i < menuTargetCount; i++) {
+                if (menuTargets[i].id >= 200) {
+                    menuFocusId = menuTargets[i].id;
+                    menuClick();
+                    invalidate();
+                    return true;
+                }
+            }
+        }
+        float cx = (cur.left + cur.right) * 0.5f;
+        float cy = (cur.top + cur.bottom) * 0.5f;
+        MenuTarget best = null;
+        float bestScore = Float.POSITIVE_INFINITY;
+        for (int i = 0; i < menuTargetCount; i++) {
+            MenuTarget cand = menuTargets[i];
+            if (cand == cur) continue;
+            float tx = (cand.left + cand.right) * 0.5f;
+            float ty = (cand.top + cand.bottom) * 0.5f;
+            float along = (tx - cx) * dx + (ty - cy) * dy;
+            if (along <= 4f) continue;
+            float perp = Math.abs((tx - cx) * dy + (ty - cy) * dx);
+            boolean overlap = dx != 0
+                    ? Math.min(cur.bottom, cand.bottom) > Math.max(cur.top, cand.top) + 2f
+                    : Math.min(cur.right, cand.right) > Math.max(cur.left, cand.left) + 2f;
+            float score = along + perp * (overlap ? 1.15f : 2.6f);
+            if (score < bestScore) {
+                bestScore = score;
+                best = cand;
+            }
+        }
+        if (best != null) {
+            menuFocusId = best.id;
+            syncFocusSideEffects(best.id);
+            menuClick();
+            invalidate();
+            return true;
+        }
+        return false;
+    }
+
+    /** Switches category tabs (Settings) or pages (Upgrades) with LB / RB. */
+    public boolean onMenuGamepadShoulder(int dir) {
+        if (screen == Screen.SETTINGS) {
+            menuFocusVisible = true;
+            int next = (settingsCategory + (dir > 0 ? 1 : 4)) % 5;
+            if (next != settingsCategory) {
+                cancelBindingCapture();
+                settingsCategory = next;
+                menuFocusId = 100 + settingsCategory;
+                menuClick();
+                invalidate();
+            }
+            return true;
+        }
+        if (screen == Screen.UPGRADES) {
+            menuFocusVisible = true;
+            int next = Math.max(0, Math.min(1, upgradePage + (dir > 0 ? 1 : -1)));
+            if (next != upgradePage) {
+                upgradePage = next;
+                menuClick();
+                invalidate();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Activates the currently focused menu control (gamepad A button). */
+    public boolean onMenuGamepadSelect() {
+        if (screen == Screen.GAME || screen == Screen.REPLAY) return false;
+        menuFocusVisible = true;
+        MenuTarget cur = ensureValidMenuFocus();
+        if (cur == null) return false;
+        int id = cur.id;
+        if (screen == Screen.PAUSED_GAME) {
+            menuClick();
+            if (id == 1) actions.onCameraViewReset();
+            else if (id == 2) actions.onResumeRequested();
+            else if (id == 3) actions.onMenuRequested();
+            return true;
+        }
+        if (screen == Screen.MAIN) {
+            menuClick();
+            if (id == 0) actions.onPlay();
+            else if (id == 1) showGarage();
+            else if (id == 2) showMap();
+            else if (id == 3) showChallenges();
+            else if (id == 4) showSettings();
+            else if (id == 5) actions.onExitRequested();
+            else if (id == 6) changeScreen(Screen.HANDLING);
+            return true;
+        }
+        if (screen == Screen.PAUSE) {
+            menuClick();
+            if (id == 0) actions.onResumeRequested();
+            else if (id == 1) showSettings();
+            else if (id == 2) showGarage();
+            else if (id == 3) showSetup();
+            else if (id == 4) actions.onDamageRequested();
+            else if (id == 5) showMap();
+            else if (id == 6) showChallenges();
+            else if (id == 7) actions.onMainMenuRequested();
+            return true;
+        }
+        if (screen == Screen.GARAGE) {
+            if (id >= 0 && id < VEHICLE_NAMES.length) {
+                if (id != vehicleType) {
+                    menuClick();
+                    vehicleType = id;
+                    actions.onVehicleChanged(id);
+                }
+            } else if (id >= 10 && id < 15) {
+                menuClick();
+                paintIndex = id - 10;
+                actions.onPaintChanged(paintIndex);
+            } else if (id == 20) { menuClick(); changeScreen(Screen.UPGRADES); }
+            else if (id == 21) { menuClick(); showSetup(); }
+            else if (id == 22) { menuClick(); changeScreen(Screen.PRESETS); }
+            else if (id == 99) { menuClick(); closeGarage(); }
+            invalidate();
+            return true;
+        }
+        if (screen == Screen.PRESETS) {
+            if (id == 99) {
+                menuClick();
+                changeScreen(Screen.GARAGE);
+            } else {
+                int slot = id / 2;
+                boolean isLoad = (id & 1) == 1;
+                if (isLoad) {
+                    if (garagePresets != null && garagePresets.get(vehicleType, slot) != null) {
+                        menuClick();
+                        actions.onPresetLoad(slot);
+                    }
+                } else {
+                    menuClick();
+                    actions.onPresetSave(slot);
+                }
+            }
+            invalidate();
+            return true;
+        }
+        if (screen == Screen.SETUP) {
+            if (id == 0) changePressure(0, -1);
+            else if (id == 1) changePressure(0, 1);
+            else if (id == 2) changePressure(1, -1);
+            else if (id == 3) changePressure(1, 1);
+            else if (id == 4) {
+                menuClick();
+                absEnabled = !absEnabled;
+                actions.onAbsChanged(absEnabled);
+            } else if (id == 5) {
+                menuClick();
+                tractionControlEnabled = !tractionControlEnabled;
+                actions.onTractionControlChanged(tractionControlEnabled);
+            } else if (id == 6) {
+                menuClick();
+                stabilityControlEnabled = !stabilityControlEnabled;
+                actions.onStabilityControlChanged(stabilityControlEnabled);
+            } else if (id == 99) {
+                menuClick();
+                closeSetup();
+            }
+            invalidate();
+            return true;
+        }
+        if (screen == Screen.UPGRADES) {
+            if (id == 99) { menuClick(); changeScreen(Screen.GARAGE); }
+            else if (id == 97 && upgradePage > 0) { menuClick(); upgradePage--; }
+            else if (id == 98 && upgradePage < 1) { menuClick(); upgradePage++; }
+            else if (id >= 0 && id < UPGRADES_PER_PAGE * 2) {
+                int row = id / 2;
+                int delta = (id & 1) == 0 ? -1 : 1;
+                int part = UPGRADE_DISPLAY_ORDER[upgradePage * UPGRADES_PER_PAGE + row];
+                int next = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, upgradeLevels[part] + delta));
+                if (next != upgradeLevels[part]) {
+                    menuClick();
+                    upgradeLevels[part] = next;
+                    actions.onUpgradeChanged(part, next);
+                }
+            }
+            invalidate();
+            return true;
+        }
+        if (screen == Screen.MAP) {
+            menuClick();
+            if (id == 99) closeMap();
+            else {
+                if (id >= 0 && id < MAP_SPAWNS.length) selectedMapSpawn = id;
+                actions.onPlayAt(selectedMapSpawn);
+            }
+            return true;
+        }
+        if (screen == Screen.HANDLING) {
+            menuClick();
+            if (id == 99) changeScreen(Screen.MAIN);
+            else {
+                if (id >= 0 && id < 3) selectedHandlingMode = id;
+                actions.onHandlingSelected(selectedHandlingMode);
+            }
+            return true;
+        }
+        if (screen == Screen.CHALLENGES) {
+            menuClick();
+            if (id == 99) closeChallenges();
+            else {
+                if (id >= 0 && id < CrashChallenges.count()) selectedChallenge = id;
+                actions.onChallengeSelected(selectedChallenge);
+            }
+            return true;
+        }
+        if (screen == Screen.ROUTES) {
+            menuClick();
+            if (id == 99) actions.onRouteMenuClosed();
+            else if (id == 98) actions.onRouteCleared();
+            else if (id >= 0 && id < RouteNavigator.destinationCount()) {
+                actions.onDestinationSelected(id);
+            }
+            return true;
+        }
+        if (screen == Screen.DAMAGE) {
+            menuClick();
+            if (id == 99) actions.onDamageClosed();
+            else if (id == 50) {
+                actions.onRepair();
+                actions.onDamageRequested();
+            }
+            return true;
+        }
+        if (screen == Screen.SETTINGS) {
+            if (id == 99) {
+                menuClick();
+                cancelBindingCapture();
+                closeSettings();
+                return true;
+            }
+            if (id == 98 && settingsCategory == SETTINGS_TAB_KEYBINDS) {
+                menuClick();
+                actions.onResetBindingsRequested();
+                invalidate();
+                return true;
+            }
+            if (id >= 100 && id <= 104) {
+                int tab = id - 100;
+                if (settingsCategory != tab) {
+                    cancelBindingCapture();
+                    settingsCategory = tab;
+                }
+                rebuildMenuTargets();
+                for (int i = 0; i < menuTargetCount; i++) {
+                    if (menuTargets[i].id >= 200) {
+                        menuFocusId = menuTargets[i].id;
+                        break;
+                    }
+                }
+                menuClick();
+                invalidate();
+                return true;
+            }
+            if (settingsCategory == SETTINGS_TAB_GRAPHICS) {
+                if (id >= 200 && id <= 202) {
+                    menuClick();
+                    quality = id - 200;
+                    actions.onQualityChanged(quality);
+                } else if (id == 210 || id == 211) {
+                    boolean next = id == 211;
+                    menuClick();
+                    if (next != rearViewMirrorEnabled) {
+                        rearViewMirrorEnabled = next;
+                        actions.onRearViewMirrorChanged(next);
+                    }
+                } else if (id == 220 || id == 221) {
+                    boolean next = id == 221;
+                    menuClick();
+                    if (next != autoWipersEnabled) {
+                        autoWipersEnabled = next;
+                        actions.onAutoWipersChanged(next);
+                    }
+                }
+            } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
+                if (id >= 200 && id <= 204) {
+                    menuClick();
+                    controlMode = id - 200;
+                    wheelSteer = 0f;
+                    sliderSteer = 0f;
+                    actions.onControlModeChanged(controlMode);
+                } else if (id >= 210 && id <= 212) {
+                    menuClick();
+                    controlLayout = id - 210;
+                    actions.onControlLayoutChanged(controlLayout);
+                } else if (id == 220 || id == 221) {
+                    boolean next = id == 221;
+                    menuClick();
+                    if (next != manualGearbox) {
+                        manualGearbox = next;
+                        actions.onTransmissionModeChanged(next);
+                    }
+                }
+            } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
+                if (id >= 300 && id < 300 + ControlBindings.ACTION_COUNT * 2) {
+                    int action = (id - 300) / 2;
+                    boolean forGamepad = ((id - 300) & 1) == 1;
+                    menuClick();
+                    if (capturingAction == action && capturingGamepad == forGamepad) {
+                        cancelBindingCapture();
+                    } else {
+                        capturingAction = action;
+                        capturingGamepad = forGamepad;
+                    }
+                }
+            } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
+                if (id == 240 && gamepadConnected) {
+                    menuClick();
+                    actions.onGamepadRecenterRequested();
+                }
+            } else {
+                if (id == 222 || id == 223) {
+                    boolean next = id == 223;
+                    if (menuClicksEnabled) menuClick();
+                    if (next != menuClicksEnabled) {
+                        menuClicksEnabled = next;
+                        actions.onMenuClicksChanged(next);
+                        if (next) menuClick();
+                    }
+                }
+            }
+            invalidate();
+            return true;
+        }
+        return false;
+    }
+
+    private void drawMenuFocusOverlay(UiCanvas canvas) {
+        if (!menuFocusVisible && !gamepadConnected) return;
+        MenuTarget cur = ensureValidMenuFocus();
+        if (cur == null) return;
+        if (cur.circle) {
+            float cx = (cur.left + cur.right) * 0.5f;
+            float cy = (cur.top + cur.bottom) * 0.5f;
+            circleStroke(canvas, cx, cy, cur.radius + 13f, UiCanvas.argb(125, 255, 172, 68), 8f);
+            circleStroke(canvas, cx, cy, cur.radius + 13f, ORANGE, 3.8f);
+        } else {
+            float pad = 4f;
+            float r = cur.radius + 3f;
+            strokeRound(canvas, cur.left - pad, cur.top - pad,
+                    cur.right + pad, cur.bottom + pad, r,
+                    UiCanvas.argb(125, 255, 172, 68), 9f);
+            strokeRound(canvas, cur.left - pad, cur.top - pad,
+                    cur.right + pad, cur.bottom + pad, r,
+                    ORANGE, 3.6f);
+        }
+        if (screen != Screen.PAUSED_GAME) {
+            String hint = cur.slider
+                    ? "D-PAD L/R: ADJUST  \u2022  D-PAD U/D: MOVE  \u2022  B: BACK"
+                    : screen == Screen.SETTINGS
+                    ? "D-PAD: NAVIGATE  \u2022  LB/RB: TAB  \u2022  A: SELECT  \u2022  B: BACK"
+                    : screen == Screen.MAIN
+                    ? "D-PAD: NAVIGATE  \u2022  A: SELECT"
+                    : "D-PAD: NAVIGATE  \u2022  A: SELECT  \u2022  B: BACK";
+            label(canvas, hint, canvasWidth * 0.5f, canvasHeight - 16f, 16.5f,
+                    ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
+        }
     }
 
     private static final class PointerMap {

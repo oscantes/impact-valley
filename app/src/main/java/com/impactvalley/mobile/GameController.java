@@ -126,6 +126,11 @@ public final class GameController implements HudOverlay.Actions {
     private boolean gpFovUpHeld;
     private float gpFovHoldSeconds;
     private boolean gpFovDirty;
+    private int gpMenuDpadButton = -1;
+    private int gpMenuDpadDx;
+    private int gpMenuDpadDy;
+    private float gpMenuDpadHoldSeconds;
+    private float gpMenuDpadRepeatSeconds;
     private long previousFrameNanos;
     private float accumulator;
     private Simulation.DamageEvent lastSoundImpact;
@@ -338,6 +343,7 @@ public final class GameController implements HudOverlay.Actions {
         gpHandbrakeHeld = false;
         gpFovDownHeld = gpFovUpHeld = false;
         gpFovHoldSeconds = 0f;
+        clearMenuDpadHold();
         flushFovPreference();
         overlay.setGamepadInputPreview(0f, 0f, 0f, 0f);
         overlay.releaseTransientControls();
@@ -356,6 +362,7 @@ public final class GameController implements HudOverlay.Actions {
             gpHandbrakeHeld = false;
             gpFovDownHeld = gpFovUpHeld = false;
             gpFovHoldSeconds = 0f;
+            clearMenuDpadHold();
             flushFovPreference();
             if (ignitionGamepadHeld) {
                 ignitionGamepadHeld = false;
@@ -429,6 +436,13 @@ public final class GameController implements HudOverlay.Actions {
             host.requestOverlayRedraw();
             return true;
         }
+        if (overlay.isCapturingKeybind()) {
+            if (button == GP_B || button == GP_START) {
+                overlay.cancelBindingCapture();
+                host.requestOverlayRedraw();
+            }
+            return true;
+        }
         if (overlay.isReplaying()) {
             switch (button) {
                 case GP_A: onReplayToggleRequested(); return true;
@@ -446,21 +460,32 @@ public final class GameController implements HudOverlay.Actions {
         if (!overlay.isDriving()) {
             switch (button) {
                 case GP_START:
+                    clearMenuDpadHold();
                     if (overlay.isOnMainMenu()) onPlay();
                     else handleBackNavigation();
                     return true;
                 case GP_A:
-                    if (overlay.isPaused()) {
-                        onResumeRequested();
-                        return true;
-                    }
-                    return false;
+                    clearMenuDpadHold();
+                    return overlay.onMenuGamepadSelect();
                 case GP_B:
+                    clearMenuDpadHold();
                     if (!overlay.isOnMainMenu()) {
                         handleBackNavigation();
                         return true;
                     }
                     return false;
+                case GP_DPAD_UP:
+                    beginMenuDpadHold(button, 0, -1);
+                    return true;
+                case GP_DPAD_DOWN:
+                    beginMenuDpadHold(button, 0, 1);
+                    return true;
+                case GP_DPAD_LEFT:
+                    beginMenuDpadHold(button, -1, 0);
+                    return true;
+                case GP_DPAD_RIGHT:
+                    beginMenuDpadHold(button, 1, 0);
+                    return true;
                 case GP_R3:
                     if (overlay.isPausedView()) {
                         onCameraViewReset();
@@ -478,13 +503,13 @@ public final class GameController implements HudOverlay.Actions {
                         beginFovAdjust(-1);
                         return true;
                     }
-                    return false;
+                    return overlay.onMenuGamepadShoulder(-1);
                 case GP_RB:
                     if (overlay.isPausedView()) {
                         beginFovAdjust(1);
                         return true;
                     }
-                    return false;
+                    return overlay.onMenuGamepadShoulder(1);
                 default:
                     return false;
             }
@@ -517,6 +542,10 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     public boolean onGamepadButtonUp(int button) {
+        if (button == gpMenuDpadButton) {
+            clearMenuDpadHold();
+            if (!overlay.isDriving()) return true;
+        }
         int action = bindings.actionForGamepad(button);
         if (action < 0 && button == GP_BACK) {
             action = ControlBindings.ACT_RESET_CAR;
@@ -544,6 +573,23 @@ public final class GameController implements HudOverlay.Actions {
             return true;
         }
         return false;
+    }
+
+    private void beginMenuDpadHold(int button, int dx, int dy) {
+        gpMenuDpadButton = button;
+        gpMenuDpadDx = dx;
+        gpMenuDpadDy = dy;
+        gpMenuDpadHoldSeconds = 0f;
+        gpMenuDpadRepeatSeconds = 0f;
+        overlay.onMenuGamepadDirection(dx, dy);
+    }
+
+    private void clearMenuDpadHold() {
+        gpMenuDpadButton = -1;
+        gpMenuDpadDx = 0;
+        gpMenuDpadDy = 0;
+        gpMenuDpadHoldSeconds = 0f;
+        gpMenuDpadRepeatSeconds = 0f;
     }
 
     private void beginFovAdjust(int direction) {
@@ -624,6 +670,19 @@ public final class GameController implements HudOverlay.Actions {
                 : 0f;
         if (frameDt > 0f && overlay.tickTransientFeedback(frameDt)) {
             host.requestOverlayRedraw();
+        }
+        if (frameDt > 0f && !overlay.isDriving() && !overlay.isReplaying()
+                && gpMenuDpadButton >= 0) {
+            gpMenuDpadHoldSeconds += frameDt;
+            if (gpMenuDpadHoldSeconds >= 0.34f) {
+                gpMenuDpadRepeatSeconds += frameDt;
+                while (gpMenuDpadRepeatSeconds >= 0.11f) {
+                    gpMenuDpadRepeatSeconds -= 0.11f;
+                    overlay.onMenuGamepadDirection(gpMenuDpadDx, gpMenuDpadDy);
+                }
+            }
+        } else if (overlay.isDriving() && gpMenuDpadButton >= 0) {
+            clearMenuDpadHold();
         }
         if (frameDt > 0f
                 && (overlay.isDriving() || overlay.isReplaying() || overlay.isPausedView())
