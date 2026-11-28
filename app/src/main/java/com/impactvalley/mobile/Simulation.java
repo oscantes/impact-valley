@@ -765,27 +765,31 @@ public final class Simulation {
         }
     }
 
-    /** Toggles the vehicle ignition switch and returns the new ignition state. */
+    /** Toggles vehicle ignition power on or off without cranking the starter. */
     public boolean toggleIgnition() {
         setIgnition(!car.ignitionOn);
         return car.ignitionOn;
     }
 
-    /** Turns vehicle ignition on (engaging the starter) or off (cutting combustion). */
+    /** Turns vehicle ignition power on (without starting the engine) or off (cutting combustion). */
     public void setIgnition(boolean on) {
         if (on) {
-            if (!car.ignitionOn) {
-                car.ignitionOn = true;
-                car.engineRunning = false;
-                car.starterSeconds = 0.42f;
-            } else if (!car.engineRunning && car.engineHealth >= 0.07f && car.starterSeconds <= 0f) {
-                car.starterSeconds = 0.42f;
-            }
+            car.ignitionOn = true;
         } else {
             car.ignitionOn = false;
             car.engineRunning = false;
             car.starterSeconds = 0f;
         }
+    }
+
+    /** Turns ignition on if needed and engages the starter motor to start the engine. */
+    public boolean startEngine() {
+        car.ignitionOn = true;
+        if (car.engineRunning) return false;
+        if (car.starterSeconds <= 0f) {
+            car.starterSeconds = 0.42f;
+        }
+        return true;
     }
 
     /** Starts a fresh drive with clear roads, the initial clock, and repaired parts. */
@@ -884,8 +888,13 @@ public final class Simulation {
         car.struts.repair();
         car.stabilityState.reset();
         car.stabilityControlActive = false;
+        boolean engineWasDead = car.engineHealth < 0.07f;
         car.engineHealth = 1f;
-        car.engineRunning = car.ignitionOn;
+        if (!car.ignitionOn) {
+            car.engineRunning = false;
+        } else if (engineWasDead) {
+            car.engineRunning = true;
+        }
         car.starterSeconds = 0f;
         car.engineTemperature = Math.min(car.engineTemperature, 90f);
         car.structuralHealth = 1f;

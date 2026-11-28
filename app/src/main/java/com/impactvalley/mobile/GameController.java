@@ -43,6 +43,10 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     private static final float FIXED_STEP = 1f / 60f;
+    public static final float IGNITION_LONG_PRESS_SECONDS = 0.35f;
+    private static final int IGNITION_SRC_TOUCH = 0;
+    private static final int IGNITION_SRC_KEY = 1;
+    private static final int IGNITION_SRC_GAMEPAD = 2;
 
     public final Simulation simulation;
     public final GameRenderer renderer;
@@ -76,6 +80,11 @@ public final class GameController implements HudOverlay.Actions {
     private boolean keyAccelerate;
     private boolean keyBrake;
     private boolean keyHandbrake;
+    private boolean ignitionTouchHeld;
+    private boolean ignitionKeyHeld;
+    private boolean ignitionGamepadHeld;
+    private float ignitionHoldSeconds;
+    private boolean ignitionLongPressTriggered;
     private boolean gamepadConnected;
     private float gpSteer;
     private float gpThrottle;
@@ -287,6 +296,7 @@ public final class GameController implements HudOverlay.Actions {
 
     public void releaseTransientControls() {
         keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
+        cancelIgnitionPress();
         gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
         overlay.setGamepadInputPreview(0f, 0f, 0f, 0f);
         overlay.releaseTransientControls();
@@ -302,6 +312,14 @@ public final class GameController implements HudOverlay.Actions {
         gamepadConnected = connected;
         if (!connected) {
             gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+            if (ignitionGamepadHeld) {
+                ignitionGamepadHeld = false;
+                if (!isIgnitionHeld()) {
+                    ignitionHoldSeconds = 0f;
+                    ignitionLongPressTriggered = false;
+                    overlay.setIgnitionButtonState(false, 0f);
+                }
+            }
         }
         overlay.setGamepadStatus(connected, name);
     }
@@ -389,7 +407,7 @@ public final class GameController implements HudOverlay.Actions {
             case GP_X: onShiftRequested(-1); return true;
             case GP_Y: onCamera(); return true;
             case GP_R3: onCameraViewReset(); return true;
-            case GP_L3: onIgnitionToggle(); return true;
+            case GP_L3: beginIgnitionPress(IGNITION_SRC_GAMEPAD); return true;
             case GP_LB: onRepair(); return true;
             case GP_RB: onReplayRequested(); return true;
             case GP_BACK:
@@ -397,6 +415,14 @@ public final class GameController implements HudOverlay.Actions {
             case GP_START: handleBackNavigation(); return true;
             default: return false;
         }
+    }
+
+    public boolean onGamepadButtonUp(int button) {
+        if (button == GP_L3) {
+            endIgnitionPress(IGNITION_SRC_GAMEPAD);
+            return true;
+        }
+        return false;
     }
 
     private float shapedGamepadSteer() {
@@ -452,6 +478,7 @@ public final class GameController implements HudOverlay.Actions {
         }
         if (previousFrameNanos != 0L && overlay.isDriving()) {
             float elapsed = Math.min(0.10f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f);
+            updateIgnitionHold(Math.max(0f, elapsed));
             accumulator += Math.max(0f, elapsed);
             int steps = 0;
             while (accumulator >= FIXED_STEP && steps < 6) {
@@ -538,6 +565,7 @@ public final class GameController implements HudOverlay.Actions {
                 overlay.setReplayRunning(replayRunning);
             }
         } else if (!overlay.isDriving()) {
+            if (isIgnitionHeld()) cancelIgnitionPress();
             accumulator = 0f;
         }
         synchronized (simulation) {
@@ -597,7 +625,7 @@ public final class GameController implements HudOverlay.Actions {
                 if (!isRepeat) onRepair();
                 return true;
             case KEY_I:
-                if (!isRepeat) onIgnitionToggle();
+                if (!isRepeat) beginIgnitionPress(IGNITION_SRC_KEY);
                 return true;
             case KEY_P:
             case KEY_ESCAPE:
@@ -614,6 +642,7 @@ public final class GameController implements HudOverlay.Actions {
             case KEY_UP: keyAccelerate = false; return true;
             case KEY_DOWN: keyBrake = false; return true;
             case KEY_SPACE: keyHandbrake = false; return true;
+            case KEY_I: endIgnitionPress(IGNITION_SRC_KEY); return true;
             default: return false;
         }
     }
@@ -1030,6 +1059,89 @@ public final class GameController implements HudOverlay.Actions {
         }
     }
 
+    private boolean isIgnitionHeld() {
+        return ignitionTouchHeld || ignitionKeyHeld || ignitionGamepadHeld;
+    }
+
+    private void beginIgnitionPress(int source) {
+        if (!overlay.isDriving()) return;
+        boolean wasHeld = isIgnitionHeld();
+        if (source == IGNITION_SRC_TOUCH) ignitionTouchHeld = true;
+        else if (source == IGNITION_SRC_KEY) ignitionKeyHeld = true;
+        else if (source == IGNITION_SRC_GAMEPAD) ignitionGamepadHeld = true;
+        if (!wasHeld) {
+            ignitionHoldSeconds = 0f;
+            ignitionLongPressTriggered = false;
+        }
+        overlay.setIgnitionButtonState(true,
+                clamp(ignitionHoldSeconds / IGNITION_LONG_PRESS_SECONDS, 0f, 1f));
+        host.requestOverlayRedraw();
+    }
+
+    private void endIgnitionPress(int source) {
+        boolean wasSourceHeld = source == IGNITION_SRC_TOUCH ? ignitionTouchHeld
+                : source == IGNITION_SRC_KEY ? ignitionKeyHeld
+                : source == IGNITION_SRC_GAMEPAD && ignitionGamepadHeld;
+        if (!wasSourceHeld) return;
+        if (source == IGNITION_SRC_TOUCH) ignitionTouchHeld = false;
+        else if (source == IGNITION_SRC_KEY) ignitionKeyHeld = false;
+        else if (source == IGNITION_SRC_GAMEPAD) ignitionGamepadHeld = false;
+        if (!isIgnitionHeld()) {
+            boolean shouldToggle = !ignitionLongPressTriggered && overlay.isDriving();
+            ignitionHoldSeconds = 0f;
+            ignitionLongPressTriggered = false;
+            overlay.setIgnitionButtonState(false, 0f);
+            if (shouldToggle) {
+                onIgnitionToggle();
+            } else {
+                host.requestOverlayRedraw();
+            }
+        }
+    }
+
+    private void cancelIgnitionPress() {
+        ignitionTouchHeld = false;
+        ignitionKeyHeld = false;
+        ignitionGamepadHeld = false;
+        ignitionHoldSeconds = 0f;
+        ignitionLongPressTriggered = false;
+        overlay.setIgnitionButtonState(false, 0f);
+    }
+
+    private void updateIgnitionHold(float dt) {
+        if (!isIgnitionHeld()) return;
+        ignitionHoldSeconds += dt;
+        if (!ignitionLongPressTriggered
+                && ignitionHoldSeconds >= IGNITION_LONG_PRESS_SECONDS) {
+            ignitionLongPressTriggered = true;
+            onEngineStartRequested();
+        }
+        overlay.setIgnitionButtonState(true,
+                clamp(ignitionHoldSeconds / IGNITION_LONG_PRESS_SECONDS, 0f, 1f));
+    }
+
+    @Override
+    public void onIgnitionButtonDown() {
+        beginIgnitionPress(IGNITION_SRC_TOUCH);
+    }
+
+    @Override
+    public void onIgnitionButtonUp() {
+        endIgnitionPress(IGNITION_SRC_TOUCH);
+    }
+
+    @Override
+    public void onIgnitionButtonCancel() {
+        if (!ignitionTouchHeld) return;
+        ignitionTouchHeld = false;
+        if (!isIgnitionHeld()) {
+            ignitionHoldSeconds = 0f;
+            ignitionLongPressTriggered = false;
+            overlay.setIgnitionButtonState(false, 0f);
+            host.requestOverlayRedraw();
+        }
+    }
+
     @Override
     public void onIgnitionToggle() {
         synchronized (simulation) {
@@ -1037,6 +1149,18 @@ public final class GameController implements HudOverlay.Actions {
         }
         if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
         host.onHapticGearShift(0);
+        host.requestOverlayRedraw();
+    }
+
+    public void onEngineStartRequested() {
+        boolean started;
+        synchronized (simulation) {
+            started = simulation.startEngine();
+        }
+        if (started) {
+            if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+            host.onHapticGearShift(0);
+        }
         host.requestOverlayRedraw();
     }
 

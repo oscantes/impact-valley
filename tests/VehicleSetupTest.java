@@ -47,10 +47,50 @@ public final class VehicleSetupTest {
         double rms = Math.sqrt(energy / pcm.length);
         check(rms < 2.0, "engine synth should be silent when ignition is off: rms=" + rms);
 
-        // Toggle ignition back ON: cranks then catches idle and drives normally.
-        boolean restarted = simulation.toggleIgnition();
-        check(restarted && simulation.car.ignitionOn && simulation.car.starterSeconds > 0f,
-                "toggling ignition on should engage the starter");
+        // Short press (toggleIgnition) turns ignition ON without starting the engine.
+        boolean ignOnOnly = simulation.toggleIgnition();
+        check(ignOnOnly && simulation.car.ignitionOn && !simulation.car.engineRunning
+                        && simulation.car.starterSeconds == 0f,
+                "toggling ignition on should power ignition without cranking starter");
+        controls.throttle = 1f;
+        for (int i = 0; i < 60; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        check(simulation.car.ignitionOn && !simulation.car.engineRunning && simulation.car.rpm < 1f,
+                "engine must remain off at 0 RPM when only ignition is on: rpm=" + simulation.car.rpm);
+        check(Math.abs(simulation.car.speedKmh) < 0.5f,
+                "throttle must not propel car when only ignition is on: " + simulation.car.speedKmh);
+
+        // Another short press toggles ignition back OFF cleanly.
+        boolean ignBackOff = simulation.toggleIgnition();
+        check(!ignBackOff && !simulation.car.ignitionOn && !simulation.car.engineRunning,
+                "toggling ignition from ignition-only state should turn ignition off");
+
+        // Long press (startEngine) from OFF powers ignition and cranks until engine catches.
+        boolean crankedFromOff = simulation.startEngine();
+        check(crankedFromOff && simulation.car.ignitionOn && simulation.car.starterSeconds > 0f,
+                "long press startEngine from off should power ignition and engage starter");
+        controls.throttle = 0f;
+        for (int i = 0; i < 60; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        check(simulation.car.engineRunning && simulation.car.rpm > 650f,
+                "engine should catch and idle after cranking from off: rpm=" + simulation.car.rpm);
+
+        // Long press while already running must be a no-op and leave engine running.
+        boolean crankedWhileRunning = simulation.startEngine();
+        check(!crankedWhileRunning && simulation.car.engineRunning
+                        && simulation.car.starterSeconds == 0f,
+                "startEngine while already running should not re-engage starter");
+
+        // Shut off -> turn ignition ON -> long press starts engine -> car drives normally.
+        simulation.toggleIgnition();
+        simulation.toggleIgnition();
+        check(simulation.car.ignitionOn && !simulation.car.engineRunning,
+                "ignition should be on with engine off before starting");
+        boolean crankedFromIgnOn = simulation.startEngine();
+        check(crankedFromIgnOn && simulation.car.ignitionOn && simulation.car.starterSeconds > 0f,
+                "long press startEngine with ignition on should engage the starter");
         controls.throttle = 0f;
         for (int i = 0; i < 60; i++) {
             simulation.step(1f / 60f, controls);

@@ -95,6 +95,7 @@ public final class WebApp implements GameController.Host {
                 this::onGamepadStatus,
                 this::onGamepadAnalog,
                 this::onGamepadButton,
+                this::onGamepadButtonUp,
                 this::onContextLost,
                 this::onContextRestored,
                 this::onAnimationFrame);
@@ -217,6 +218,12 @@ public final class WebApp implements GameController.Host {
     private void onGamepadButton(int button) {
         audio.unlockFromUserGesture();
         if (controller.onGamepadButtonDown(button)) {
+            hudDirty = true;
+        }
+    }
+
+    private void onGamepadButtonUp(int button) {
+        if (controller.onGamepadButtonUp(button)) {
             hudDirty = true;
         }
     }
@@ -416,8 +423,8 @@ public final class WebApp implements GameController.Host {
             script = "var el = document.getElementById('kb-hint');"
                     + "if (!el) return;"
                     + "el.textContent = connected"
-                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ignition \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB Repair \u2022 RB Replay \u2022 Back Reset \u2022 RS Orbit \u2022 Start Pause'"
-                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ignition \u2022 C: Camera \u2022 R: Reset \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
+                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ign/Hold Start \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB Repair \u2022 RB Replay \u2022 Back Reset \u2022 RS Orbit \u2022 Start Pause'"
+                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ign/Hold Start \u2022 C: Camera \u2022 R: Reset \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
     private static native void jsUpdateGamepadHint(boolean connected);
 
     @JSBody(script = "if (window.__ivmPollGamepad) window.__ivmPollGamepad();")
@@ -450,7 +457,7 @@ public final class WebApp implements GameController.Host {
 
     @JSBody(params = {"glCanvas", "hud", "onResize", "onDown", "onMove", "onUp", "onCancel",
                       "onKeyDown", "onKeyUp", "onHidden", "onVisible", "onTilt",
-                      "onGpStatus", "onGpAnalog", "onGpButton",
+                      "onGpStatus", "onGpAnalog", "onGpButton", "onGpButtonUp",
                       "onCtxLost", "onCtxRestored", "onFrame"},
             script = "var scheduleResize = function() {"
                     + "  onResize();"
@@ -578,10 +585,16 @@ public final class WebApp implements GameController.Host {
                     + "  if (btnDown(btns, 13)) mask |= 1 << 11;"
                     + "  if (btnDown(btns, 10)) mask |= 1 << 12;"
                     + "  var rising = mask & ~gpPrevMask;"
+                    + "  var falling = gpPrevMask & ~mask;"
                     + "  gpPrevMask = mask;"
                     + "  if (rising) {"
                     + "    for (var bit = 0; bit < 13; bit++) {"
                     + "      if (rising & (1 << bit)) onGpButton(bit);"
+                    + "    }"
+                    + "  }"
+                    + "  if (falling) {"
+                    + "    for (var bit = 0; bit < 13; bit++) {"
+                    + "      if (falling & (1 << bit)) onGpButtonUp(bit);"
                     + "    }"
                     + "  }"
                     + "};"
@@ -604,6 +617,7 @@ public final class WebApp implements GameController.Host {
                                                   GamepadStatusCallback onGpStatus,
                                                   GamepadAnalogCallback onGpAnalog,
                                                   IntCallback onGpButton,
+                                                  IntCallback onGpButtonUp,
                                                   VoidCallback onCtxLost,
                                                   VoidCallback onCtxRestored,
                                                   FrameCallback onFrame);
