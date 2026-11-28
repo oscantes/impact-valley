@@ -415,7 +415,7 @@ public final class WebApp implements GameController.Host {
             script = "var el = document.getElementById('kb-hint');"
                     + "if (!el) return;"
                     + "el.textContent = connected"
-                    + "  ? 'Gamepad: LS Steer \u2022 RT/LT Gas/Brake \u2022 A Handbrake \u2022 LB/RB Shift \u2022 Y Camera \u2022 X Repair \u2022 RS Orbit \u2022 Start Pause'"
+                    + "  ? 'Gamepad: LS Steer \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB Repair \u2022 RB Replay \u2022 Back Reset \u2022 RS Orbit \u2022 Start Pause'"
                     + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 C: Camera \u2022 R: Reset \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
     private static native void jsUpdateGamepadHint(boolean connected);
 
@@ -556,7 +556,7 @@ public final class WebApp implements GameController.Host {
                     + "  else if (btnDown(btns, 15)) steer = 1;"
                     + "  var throttle = dz(btnVal(btns, 7), 0.04);"
                     + "  var brake = dz(btnVal(btns, 6), 0.04);"
-                    + "  var handbrake = (btnDown(btns, 0) || btnDown(btns, 1)) ? 1 : 0;"
+                    + "  var handbrake = btnDown(btns, 1) ? 1 : 0;"
                     + "  var rsXIdx = 2, rsYIdx = 3;"
                     + "  if (pad.mapping !== 'standard' && axes.length >= 5) { rsXIdx = 3; rsYIdx = 4; }"
                     + "  var orbitX = axes.length > rsXIdx && isFinite(axes[rsXIdx]) ? axes[rsXIdx] : 0;"

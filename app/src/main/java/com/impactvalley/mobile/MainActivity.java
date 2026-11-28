@@ -272,8 +272,6 @@ public final class MainActivity extends Activity
     private boolean handleGamepadKeyDown(int keyCode, boolean repeat) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_BUTTON_A:
-                gpHandbrakeA = true;
-                pushAndroidGamepadAnalog();
                 if (!repeat) controller.onGamepadButtonDown(GameController.GP_A);
                 return true;
             case KeyEvent.KEYCODE_BUTTON_B:
@@ -317,10 +315,6 @@ public final class MainActivity extends Activity
 
     private boolean handleGamepadKeyUp(int keyCode) {
         switch (keyCode) {
-            case KeyEvent.KEYCODE_BUTTON_A:
-                gpHandbrakeA = false;
-                pushAndroidGamepadAnalog();
-                return true;
             case KeyEvent.KEYCODE_BUTTON_B:
                 gpHandbrakeB = false;
                 pushAndroidGamepadAnalog();
