@@ -16,6 +16,7 @@ public final class GameController implements HudOverlay.Actions {
     public static final int KEY_T = 11;
     public static final int KEY_P = 12;
     public static final int KEY_ESCAPE = 13;
+    public static final int KEY_I = 14;
 
     public static final int GP_A = 0;
     public static final int GP_B = 1;
@@ -29,6 +30,7 @@ public final class GameController implements HudOverlay.Actions {
     public static final int GP_DPAD_LEFT = 9;
     public static final int GP_DPAD_RIGHT = 10;
     public static final int GP_DPAD_DOWN = 11;
+    public static final int GP_L3 = 12;
 
     public interface Host {
         void onSceneRenderingChanged(boolean continuous);
@@ -387,6 +389,7 @@ public final class GameController implements HudOverlay.Actions {
             case GP_X: onShiftRequested(-1); return true;
             case GP_Y: onCamera(); return true;
             case GP_R3: onCameraViewReset(); return true;
+            case GP_L3: onIgnitionToggle(); return true;
             case GP_LB: onRepair(); return true;
             case GP_RB: onReplayRequested(); return true;
             case GP_BACK:
@@ -592,6 +595,9 @@ public final class GameController implements HudOverlay.Actions {
                 return true;
             case KEY_T:
                 if (!isRepeat) onRepair();
+                return true;
+            case KEY_I:
+                if (!isRepeat) onIgnitionToggle();
                 return true;
             case KEY_P:
             case KEY_ESCAPE:
@@ -1022,6 +1028,16 @@ public final class GameController implements HudOverlay.Actions {
         synchronized (simulation) {
             simulation.requestShift(direction);
         }
+    }
+
+    @Override
+    public void onIgnitionToggle() {
+        synchronized (simulation) {
+            simulation.toggleIgnition();
+        }
+        if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+        host.onHapticGearShift(0);
+        host.requestOverlayRedraw();
     }
 
     @Override

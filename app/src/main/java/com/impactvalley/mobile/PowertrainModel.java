@@ -6,6 +6,7 @@ final class PowertrainModel {
     private static final float RPM_TO_RADIANS = (float) (2.0 * Math.PI / 60.0);
     private static final float RADIANS_TO_RPM = 1f / RPM_TO_RADIANS;
     private static final float IDLE_RADIANS = 900f * RPM_TO_RADIANS;
+    private static final float CRANK_RADIANS = 340f * RPM_TO_RADIANS;
     private static final float WHEEL_INERTIA = 1.8f;
 
     /** Persistent state is owned by one vehicle and reused on every physics slice. */
@@ -44,6 +45,17 @@ final class PowertrainModel {
                             float engineHealth, float redlineRpm, float ratio,
                             float finalDrive, float efficiency, float roadSpeed,
                             float engineInertia, boolean shifting) {
+        return stepEngine(state, dt, throttle, availableTorque, engineHealth,
+                redlineRpm, ratio, finalDrive, efficiency, roadSpeed,
+                engineInertia, shifting, true, false);
+    }
+
+    /** Returns signed torque for the rear axle with explicit ignition and starter state. */
+    static float stepEngine(State state, float dt, float throttle, float availableTorque,
+                            float engineHealth, float redlineRpm, float ratio,
+                            float finalDrive, float efficiency, float roadSpeed,
+                            float engineInertia, boolean shifting,
+                            boolean ignitionOn, boolean cranking) {
         float signedRatio = ratio * finalDrive;
         float turbineRadians = .5f * (state.wheelRadians[2] + state.wheelRadians[3])
                 * signedRatio;
@@ -75,7 +87,16 @@ final class PowertrainModel {
                 0f, 118f);
         float friction = 22f + .055f * state.engineRadians
                 + (1f - throttle) * .026f * state.engineRadians;
-        if (engineHealth < .07f) {
+        if (!ignitionOn) {
+            combustion = 0f;
+            idleTorque = 0f;
+            converterTorque = 0f;
+        } else if (cranking) {
+            combustion = 0f;
+            idleTorque = clamp((CRANK_RADIANS - state.engineRadians) * 1.45f + 46f,
+                    0f, 118f);
+            converterTorque = 0f;
+        } else if (engineHealth < .07f) {
             combustion = 0f;
             idleTorque = 0f;
             converterTorque = 0f;
@@ -84,6 +105,9 @@ final class PowertrainModel {
                 / Math.max(.25f, engineInertia) * dt;
         state.engineRadians = clamp(state.engineRadians, 0f,
                 (redlineRpm + 260f) * RPM_TO_RADIANS);
+        if (!ignitionOn && state.engineRadians < 0.25f) {
+            state.engineRadians = 0f;
+        }
 
         float torqueMultiplication = 1f + .45f * clamp(
                 (state.engineRadians - Math.max(0f, turbineRadians))

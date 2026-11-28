@@ -8,7 +8,61 @@ public final class VehicleSetupTest {
         changingOneAxleDoesNotInflateTheOther();
         settingsRespectGarageLimits();
         assistActiveFlagsReflectInterventionAndToggles();
+        ignitionToggleStopsAndRestartsEngine();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void ignitionToggleStopsAndRestartsEngine() {
+        Simulation simulation = new Simulation();
+        for (Simulation.TrafficCar traffic : simulation.trafficCars) traffic.active = false;
+        check(simulation.car.ignitionOn && simulation.car.engineRunning,
+                "fresh vehicle should spawn with ignition on and engine running");
+
+        boolean next = simulation.toggleIgnition();
+        check(!next && !simulation.car.ignitionOn && !simulation.car.engineRunning,
+                "toggling ignition off should shut down ignition and combustion");
+
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        for (int i = 0; i < 120; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        check(simulation.car.rpm < 1f,
+                "engine RPM should drop to 0 when ignition is off: " + simulation.car.rpm);
+        check(Math.abs(simulation.car.speedKmh) < 0.5f,
+                "throttle must not propel car with ignition off: " + simulation.car.speedKmh);
+
+        // Verify engine audio stays completely quiet at 0 RPM.
+        VehicleSoundSynth synth = new VehicleSoundSynth();
+        VehicleSoundSynth.Frame frame = new VehicleSoundSynth.Frame();
+        frame.rpm = 0f;
+        frame.speedKmh = 0f;
+        frame.throttle = 1f;
+        frame.volume = 1f;
+        frame.sfxVolume = 0f;
+        short[] pcm = new short[2048];
+        for (int i = 0; i < 30; i++) synth.renderStereo(pcm, frame);
+        double energy = 0.0;
+        for (short s : pcm) energy += (double) s * s;
+        double rms = Math.sqrt(energy / pcm.length);
+        check(rms < 2.0, "engine synth should be silent when ignition is off: rms=" + rms);
+
+        // Toggle ignition back ON: cranks then catches idle and drives normally.
+        boolean restarted = simulation.toggleIgnition();
+        check(restarted && simulation.car.ignitionOn && simulation.car.starterSeconds > 0f,
+                "toggling ignition on should engage the starter");
+        controls.throttle = 0f;
+        for (int i = 0; i < 60; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        check(simulation.car.engineRunning && simulation.car.rpm > 650f,
+                "engine should catch and idle after cranking: rpm=" + simulation.car.rpm);
+        controls.throttle = 1f;
+        for (int i = 0; i < 120; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        check(simulation.car.speedKmh > 25f,
+                "car should accelerate normally after restarting engine: " + simulation.car.speedKmh);
     }
 
     private static void assistActiveFlagsReflectInterventionAndToggles() {

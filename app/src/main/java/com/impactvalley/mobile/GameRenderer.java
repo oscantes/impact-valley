@@ -130,6 +130,7 @@ public final class GameRenderer {
     private Mesh cockpitFrame, cockpitGlass, steeringWheel, gaugeNeedle;
     private final Mesh[] gaugeDigits = new Mesh[10];
     private Mesh gaugeReverse, gaugeNeutral;
+    private Mesh ignitionLampOn, ignitionLampWarn;
     private final ArrayList<Impact> impacts = new ArrayList<>();
     private Simulation.DamageEvent lastDamageEvent;
     private Simulation.DamageEvent lastEffectDamageEvent;
@@ -141,6 +142,7 @@ public final class GameRenderer {
     private final float[] wheelDamage = new float[4];
     private final float[] tireSlip = new float[4];
     private boolean brakeLight;
+    private boolean ignitionOn = true, engineRunning = true;
     private final float[] obstacleX = new float[Simulation.OBSTACLES.length];
     private final float[] obstacleZ = new float[Simulation.OBSTACLES.length];
     private final float[] obstacleIntegrity = new float[Simulation.OBSTACLES.length];
@@ -332,6 +334,8 @@ public final class GameRenderer {
             gaugeDigits[digit] = buildGaugeDigit(digit).upload(gl, false);
         gaugeReverse = buildGaugeLetter('R', 0xFFF0A56D).upload(gl, false);
         gaugeNeutral = buildGaugeLetter('N', 0xFF8AE1D9).upload(gl, false);
+        ignitionLampOn = buildIndicatorLamp(0xFF52F29B).upload(gl, false);
+        ignitionLampWarn = buildIndicatorLamp(0xFFFFAC44).upload(gl, false);
         wheel = buildWheel().upload(gl, false);
         playerWheels[0] = wheel;
         playerWheels[1] = buildVariantWheel(1).upload(gl, false);
@@ -500,7 +504,7 @@ public final class GameRenderer {
         float horizonR = mix(.018f, .69f - .29f * storm, daylight);
         float horizonG = mix(.031f, .81f - .31f * storm, daylight);
         float horizonB = mix(.067f, .91f - .32f * storm, daylight);
-        float headlightLevel = clamp((.50f - weatherLight) / .17f, 0f, 1f);
+        float headlightLevel = ignitionOn ? clamp((.50f - weatherLight) / .17f, 0f, 1f) : 0f;
         headlightVisualLevel = headlightLevel;
         if (rearViewMirrorEnabled && mirrorFbo != 0
                 && (cameraMode == 2 || virtualMirrorVisible)) {
@@ -651,9 +655,9 @@ public final class GameRenderer {
             if (turboLevel > 0) draw(turboRear[vehicleType][turboLevel], model, 1f, 1f, 1f);
         }
         draw(playerInterior[vehicleType], carModel, 1f, 1f, 1f);
-        if (cameraMode == 2 && headlightLevel > .01f) {
+        if (cameraMode == 2 && ignitionOn) {
             gl.glUniform1f(uLight,
-                    mix(weatherLight, 1.15f, headlightLevel));
+                    mix(Math.max(weatherLight, 0.96f), 1.22f, headlightLevel));
             draw(playerInstrumentBacklight[vehicleType], carModel, 1f, 1f, 1f);
             gl.glUniform1f(uLight, weatherLight);
         }
@@ -748,6 +752,8 @@ public final class GameRenderer {
             visualSteer = car.visualSteerAngle;
             glassDamage = car.glassDamage;
             brakeLight = car.brakeLight;
+            ignitionOn = car.ignitionOn;
+            engineRunning = car.engineRunning;
             frontBumperDamage = car.frontBumperDamage;
             rearBumperDamage = car.rearBumperDamage;
             for (int i = 0, j = 0; i < car.detachedParts.length;
@@ -901,6 +907,8 @@ public final class GameRenderer {
         visualSteer = frame.visualSteerAngle;
         glassDamage = frame.glassDamage;
         brakeLight = frame.brakeLight;
+        ignitionOn = true;
+        engineRunning = frame.rpm > 120f;
         frontBumperDamage = frame.frontBumperDamage;
         rearBumperDamage = frame.rearBumperDamage;
         System.arraycopy(frame.detachedPartPose, 0, detachedPartPose, 0,
@@ -1303,8 +1311,10 @@ public final class GameRenderer {
         Mat4.scaleM(instrumentModel, 0, .90f, .90f, .90f);
         draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
         if (cameraMode != 2) return;
-        float gaugeLight = Math.max(weatherLight,
-                .98f * clamp((.50f - weatherLight) / .17f, 0f, 1f));
+        float gaugeLight = ignitionOn
+                ? Math.max(weatherLight,
+                mix(0.96f, 1.12f, clamp((.50f - weatherLight) / .17f, 0f, 1f)))
+                : weatherLight * 0.62f;
         gl.glUniform1f(uLight, gaugeLight);
         float gaugeY = 1.265f - dashboardDrop(vehicleType);
         System.arraycopy(carModel, 0, instrumentModel, 0, 16);
@@ -1318,24 +1328,32 @@ public final class GameRenderer {
                 gaugeNeedleAngle(rpm, tachometerLimit(vehicleType)),
                 0, 0, 1);
         draw(gaugeNeedle, instrumentModel, 1f, 1f, 1f);
-        int shownSpeed = Math.min(999, Math.round(Math.abs(speed)));
-        int digits = shownSpeed >= 100 ? 3 : shownSpeed >= 10 ? 2 : 1;
-        for (int place = 0; place < digits; place++) {
-            int divisor = place == 0 && digits == 3 ? 100
-                    : place == digits - 1 ? 1 : 10;
-            int digit = shownSpeed / divisor % 10;
+        if (ignitionOn) {
+            int shownSpeed = Math.min(999, Math.round(Math.abs(speed)));
+            int digits = shownSpeed >= 100 ? 3 : shownSpeed >= 10 ? 2 : 1;
+            for (int place = 0; place < digits; place++) {
+                int divisor = place == 0 && digits == 3 ? 100
+                        : place == digits - 1 ? 1 : 10;
+                int digit = shownSpeed / divisor % 10;
+                System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+                Mat4.translateM(instrumentModel, 0,
+                        -.49f + (place - (digits - 1) * .5f) * .0165f,
+                        gaugeY - .035f, -.443f);
+                draw(gaugeDigits[digit], instrumentModel, 1f, 1f, 1f);
+            }
             System.arraycopy(carModel, 0, instrumentModel, 0, 16);
-            Mat4.translateM(instrumentModel, 0,
-                    -.49f + (place - (digits - 1) * .5f) * .0165f,
-                    gaugeY - .035f, -.443f);
-            draw(gaugeDigits[digit], instrumentModel, 1f, 1f, 1f);
+            Mat4.translateM(instrumentModel, 0, -.3725f, gaugeY + .056f, -.440f);
+            Mat4.scaleM(instrumentModel, 0, 1.30f, 1.30f, 1f);
+            gl.glUniform1f(uLight, Math.max(weatherLight, 1.05f));
+            draw(gear < 0 ? gaugeReverse : gear == 0 ? gaugeNeutral
+                    : gaugeDigits[Math.min(gear, 9)], instrumentModel, 1f, 1f, 1f);
+            // Illuminated cockpit ignition/engine status lamp right below the GEAR LCD.
+            System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+            Mat4.translateM(instrumentModel, 0, -.3725f, gaugeY + .026f, -.442f);
+            gl.glUniform1f(uLight, Math.max(weatherLight, 1.35f));
+            draw(engineRunning ? ignitionLampOn : ignitionLampWarn,
+                    instrumentModel, 1f, 1f, 1f);
         }
-        System.arraycopy(carModel, 0, instrumentModel, 0, 16);
-        Mat4.translateM(instrumentModel, 0, -.3725f, gaugeY + .056f, -.440f);
-        Mat4.scaleM(instrumentModel, 0, 1.30f, 1.30f, 1f);
-        gl.glUniform1f(uLight, Math.max(weatherLight, 1.05f));
-        draw(gear < 0 ? gaugeReverse : gear == 0 ? gaugeNeutral
-                : gaugeDigits[Math.min(gear, 9)], instrumentModel, 1f, 1f, 1f);
         gl.glUniform1f(uLight, weatherLight);
     }
 
@@ -4760,6 +4778,8 @@ public final class GameRenderer {
         b.box(-.3725f,gaugeY+.062f,-.449f,.044f,.046f,.005f,0xFF07161B,.14f);
         b.box(-.3725f,gaugeY+.084f,-.446f,.040f,.0025f,.002f,accent,.65f);
         gaugeText(b,"GEAR",-.3725f,gaugeY+.077f,-.446f,.0012f,0xFFA9D2D0);
+        // Dark bezel housing for the cockpit ignition status lamp right below GEAR.
+        b.box(-.3725f,gaugeY+.026f,-.447f,.030f,.014f,.004f,0xFF07161B,.14f);
         gaugeText(b,"RPM",-.255f,gaugeY-.008f,-.452f,.00155f,0xFFA9D2D0);
         gaugeText(b,"X1000",-.255f,gaugeY-.021f,-.452f,.00112f,0xFF91AFB4);
         // The column reaches the wheel hub without swallowing its lower rim.
@@ -5302,6 +5322,12 @@ public final class GameRenderer {
     private Builder buildGaugeLetter(char letter,int color) {
         Builder b=new Builder();
         gaugeText(b,String.valueOf(letter),0f,0f,0f,.0031f,color);
+        return b;
+    }
+
+    private Builder buildIndicatorLamp(int color) {
+        Builder b=new Builder();
+        b.box(0f,0f,0f,.022f,.0085f,.003f,color,.92f);
         return b;
     }
 

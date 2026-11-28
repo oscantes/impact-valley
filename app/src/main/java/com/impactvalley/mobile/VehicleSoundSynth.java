@@ -320,13 +320,14 @@ public final class VehicleSoundSynth {
                     / SAMPLE_RATE);
             float motor = 0f;
             float pipeInput = 0f;
+            float rpmEnvelope = finite((smoothRpm - 60f) / 200f, 0f, 1f);
             float highRev = finite((smoothRpm - 3000f) / 3800f, 0f, 1f);
             float highRevCurve = highRev * highRev;
             intakeFastLowPass += (noise - intakeFastLowPass) * 0.31f;
             intakeSlowLowPass += (noise - intakeSlowLowPass) * 0.045f;
             float intakeBand = intakeFastLowPass - intakeSlowLowPass;
             engineRoarLowPass += (intakeBand - engineRoarLowPass) * 0.14f;
-            if (smoothRpm > 80f) {
+            if (rpmEnvelope > 0f) {
                 float first = (float) Math.sin(enginePhase);
                 float second = (float) Math.sin(enginePhase * 2f - 0.43f);
                 float third = (float) Math.sin(enginePhase * 3f + 0.37f);
@@ -382,8 +383,9 @@ public final class VehicleSoundSynth {
                         * (requestedVehicle == SPORT_COUPE ? 1.12f
                         : requestedVehicle == PICKUP ? 0.90f : 1.0f);
                 motor += inductionRoar;
-                pipeInput = 0.82f * exhaust + 0.18f * firingImpulse
-                        + 0.35f * inductionRoar;
+                motor *= rpmEnvelope;
+                pipeInput = (0.82f * exhaust + 0.18f * firingImpulse
+                        + 0.35f * inductionRoar) * rpmEnvelope;
             }
             // Two damped reflections give the exhaust a short, hollow pipe
             // resonance. The separate bank lengths shape the V6 growl without
@@ -400,14 +402,15 @@ public final class VehicleSoundSynth {
             motor += pipeBodyLevel * pipeEcho;
 
             motor += intakeSurgeEnvelope * (0.055f * intakeBand
-                    + 0.008f * exhaustImpulseLowPass);
+                    + 0.008f * exhaustImpulseLowPass) * rpmEnvelope;
             intakeSurgeEnvelope *= 0.99955f;
             intakeThroatPhase = wrapPhase(intakeThroatPhase + TWO_PI
                     * (firingHz * 1.96f) / SAMPLE_RATE);
             float intakeThroat = (float) Math.sin(intakeThroatPhase)
                     * (0.018f + 0.027f * smoothThrottle)
                     * (1f - 0.55f * highRevCurve)
-                    * (requestedVehicle == SPORT_COUPE ? 1f : 0.43f);
+                    * (requestedVehicle == SPORT_COUPE ? 1f : 0.43f)
+                    * rpmEnvelope;
             intakeThroatLowPass += (intakeThroat - intakeThroatLowPass) * 0.19f;
             motor += intakeThroatLowPass * (0.14f + 0.86f * smoothThrottle);
             float compressor = requestedTurboLevel > 0

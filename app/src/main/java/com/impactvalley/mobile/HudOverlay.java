@@ -44,6 +44,7 @@ public final class HudOverlay {
         void onTractionControlChanged(boolean enabled);
         void onStabilityControlChanged(boolean enabled);
         void onShiftRequested(int direction);
+        void onIgnitionToggle();
         void onSteeringSensitivityChanged(float sensitivity);
         void onGamepadDeadzoneChanged(float leftDeadzone, float rightDeadzone);
         void onGamepadRecenterRequested();
@@ -1351,8 +1352,8 @@ public final class HudOverlay {
             fill(canvas, cardL + 28f, 826f, cardR - 28f, 828f,
                     UiCanvas.argb(75, 144, 171, 181));
             label(canvas,
-                    "LS: STEER  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB: REPAIR  \u2022  RB: REPLAY  \u2022  START: PAUSE",
-                    (cardL + cardR) * 0.5f, 865f, 16.5f, gamepadConnected ? WHITE : MUTED,
+                    "LS: STEER  \u2022  L3: IGNITION  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB: REPAIR  \u2022  RB: REPLAY  \u2022  START: PAUSE",
+                    (cardL + cardR) * 0.5f, 865f, 16f, gamepadConnected ? WHITE : MUTED,
                     faceBold, UiCanvas.ALIGN_CENTER);
         } else {
             drawSettingCard(canvas, cardL, 406f, cardR, 530f,
@@ -1801,6 +1802,9 @@ public final class HudOverlay {
         boolean tcsIntervening;
         boolean stabilityEnabled;
         boolean stabilityIntervening;
+        boolean ignitionOn;
+        boolean engineRunning;
+        float starterSeconds;
         synchronized (simulation) {
             speed = simulation.car.speedKmh;
             rpm = simulation.car.rpm;
@@ -1828,6 +1832,9 @@ public final class HudOverlay {
             stabilityEnabled = simulation.car.stabilityControlEnabled;
             stabilityIntervening = stabilityEnabled
                     && simulation.car.stabilityControlActive;
+            ignitionOn = simulation.car.ignitionOn;
+            engineRunning = simulation.car.engineRunning;
+            starterSeconds = simulation.car.starterSeconds;
             for (int i = 0; i < simulation.trafficCars.length; i++) {
                 Simulation.TrafficCar traffic = simulation.trafficCars[i];
                 trafficMapCoordinates[i * 2] = traffic.active ? traffic.x : Float.NaN;
@@ -1869,10 +1876,12 @@ public final class HudOverlay {
         drawNavigationHud(canvas, w);
         drawAssistIndicators(canvas, absOn, absIntervening,
                 tcsOn, tcsIntervening, stabilityEnabled, stabilityIntervening);
+        drawIgnitionIndicator(canvas, ignitionOn, engineRunning, starterSeconds);
         drawChallengeHud(canvas, w);
         if (renderer.cameraMode != 2) {
             drawGauge(canvas, w * 0.55f, h - 207f, Math.abs(speed), rpm, gear,
-                    selectedVehicle, ecuStage, manualGearbox);
+                    selectedVehicle, ecuStage, manualGearbox,
+                    ignitionOn, engineRunning, starterSeconds);
         }
         drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds);
     }
@@ -1930,6 +1939,68 @@ public final class HudOverlay {
         float centerY = (top + bottom) * 0.5f;
         circle(canvas, left + 18f, centerY, dotRadius, dotColor);
         label(canvas, name, left + 35f, centerY + 7f, 20f, nameColor,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, stateText, right - 14f, centerY + 6.5f, 18f, stateColor,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+    }
+
+    private void drawIgnitionIndicator(UiCanvas canvas, boolean ignitionOn,
+                                       boolean engineRunning, float starterSeconds) {
+        round(canvas, 578f, 316f, 812f, 374f, 18f, UiCanvas.argb(148, 6, 23, 31));
+        int fillColor;
+        int strokeColor;
+        float strokeWidth;
+        int dotColor;
+        float dotRadius;
+        int nameColor;
+        int stateColor;
+        String stateText;
+        if (!ignitionOn) {
+            fillColor = UiCanvas.argb(140, 14, 22, 28);
+            strokeColor = UiCanvas.argb(115, 248, 103, 91);
+            strokeWidth = 1.8f;
+            dotColor = UiCanvas.argb(120, 144, 171, 181);
+            dotRadius = 4.5f;
+            nameColor = MUTED;
+            stateColor = RED;
+            stateText = "OFF";
+        } else if (starterSeconds > 0f) {
+            fillColor = UiCanvas.argb(220, 105, 62, 12);
+            strokeColor = ORANGE;
+            strokeWidth = 2.8f;
+            dotColor = ORANGE;
+            dotRadius = 6.5f;
+            nameColor = WHITE;
+            stateColor = ORANGE;
+            stateText = "START";
+        } else if (engineRunning) {
+            fillColor = UiCanvas.argb(180, 12, 54, 42);
+            strokeColor = LIME;
+            strokeWidth = 2f;
+            dotColor = LIME;
+            dotRadius = 6f;
+            nameColor = WHITE;
+            stateColor = LIME;
+            stateText = "ON";
+        } else {
+            fillColor = UiCanvas.argb(210, 96, 26, 22);
+            strokeColor = RED;
+            strokeWidth = 2.4f;
+            dotColor = RED;
+            dotRadius = 6f;
+            nameColor = WHITE;
+            stateColor = RED;
+            stateText = "STALL";
+        }
+        float left = 590f;
+        float top = 324f;
+        float right = 800f;
+        float bottom = 366f;
+        round(canvas, left, top, right, bottom, 12f, fillColor);
+        strokeRound(canvas, left, top, right, bottom, 12f, strokeColor, strokeWidth);
+        float centerY = (top + bottom) * 0.5f;
+        circle(canvas, left + 18f, centerY, dotRadius, dotColor);
+        label(canvas, "IGN", left + 35f, centerY + 7f, 20f, nameColor,
                 faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, stateText, right - 14f, centerY + 6.5f, 18f, stateColor,
                 faceBold, UiCanvas.ALIGN_RIGHT);
@@ -2359,7 +2430,8 @@ public final class HudOverlay {
 
     private void drawGauge(UiCanvas canvas, float cx, float cy, float speed,
                            float rpm, int gear, int vehicleType, int ecuStage,
-                           boolean manual) {
+                           boolean manual, boolean ignitionOn,
+                           boolean engineRunning, float starterSeconds) {
         circle(canvas, cx, cy, 157f, UiCanvas.argb(166, 6, 23, 31));
         canvas.strokeArc(cx - 133f, cy - 133f, cx + 133f, cy + 133f,
                 145f, 250f, UiCanvas.argb(110, 180, 213, 219), 10f);
@@ -2370,15 +2442,23 @@ public final class HudOverlay {
                 73f, WHITE, faceNarrow, UiCanvas.ALIGN_CENTER);
         label(canvas, "KM/H", cx, cy + 46f, 19f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
         label(canvas, gear < 0 ? "R" : gear == 0 ? "N" : Integer.toString(gear),
-                cx + 115f, cy - 80f, 34f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
+                cx + 115f, cy - 80f, 34f, ignitionOn ? ORANGE : MUTED,
+                faceBold, UiCanvas.ALIGN_CENTER);
         label(canvas, manual ? "SEQ" : "AUTO", cx + 115f, cy - 52f,
-                17f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, Math.round(rpm) + " RPM", cx, cy + 103f, 21f, MUTED,
+                17f, ignitionOn ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        String rpmLabel = !ignitionOn ? "IGN OFF"
+                : starterSeconds > 0f ? "STARTING"
+                : !engineRunning ? "ENGINE STALLED"
+                : Math.round(rpm) + " RPM";
+        int rpmColor = !ignitionOn || !engineRunning ? RED
+                : starterSeconds > 0f ? ORANGE : MUTED;
+        label(canvas, rpmLabel, cx, cy + 103f, 21f, rpmColor,
                 faceBold, UiCanvas.ALIGN_CENTER);
         float redline = (vehicleType == 1 ? 6200f :
                 vehicleType == 2 ? 7600f : 7200f) + ecuStage * 100f;
         meter(canvas, cx - 150f, cy + 177f, cx + 150f,
-                clamp(rpm / redline, 0f, 1f), rpm > redline * 0.86f ? ORANGE : CYAN);
+                clamp(rpm / redline, 0f, 1f),
+                !ignitionOn ? MUTED : rpm > redline * 0.86f ? ORANGE : CYAN);
     }
 
     private void drawDrivingControls(UiCanvas canvas, String shiftWarning,
@@ -2509,8 +2589,8 @@ public final class HudOverlay {
                     20f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
         }
         label(canvas,
-                "LS: STEER  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB: REPAIR  \u2022  RB: REPLAY  \u2022  RS: ORBIT",
-                w * 0.5f, h - 29f, 18f, UiCanvas.argb(180, 236, 247, 249),
+                "LS: STEER  \u2022  L3: IGNITION  \u2022  RT/LT: GAS/BRAKE  \u2022  B: HANDBRAKE  \u2022  A/X: SHIFT  \u2022  Y: CAMERA  \u2022  LB: REPAIR  \u2022  RB: REPLAY  \u2022  RS: ORBIT",
+                w * 0.5f, h - 29f, 17f, UiCanvas.argb(180, 236, 247, 249),
                 face, UiCanvas.ALIGN_CENTER);
     }
 
@@ -2745,6 +2825,10 @@ public final class HudOverlay {
             menuClick();
             stabilityControlEnabled = !stabilityControlEnabled;
             actions.onStabilityControlChanged(stabilityControlEnabled);
+            return;
+        }
+        if (in(x, y, 578f, 316f, 812f, 374f)) {
+            actions.onIgnitionToggle();
             return;
         }
         if (controlMode == CONTROLS_GAMEPAD) {

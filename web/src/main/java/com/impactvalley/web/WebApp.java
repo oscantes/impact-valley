@@ -258,6 +258,7 @@ public final class WebApp implements GameController.Host {
             case "KeyV": return GameController.KEY_V;
             case "KeyR": return GameController.KEY_R;
             case "KeyT": return GameController.KEY_T;
+            case "KeyI": return GameController.KEY_I;
             case "KeyP": return GameController.KEY_P;
             case "Escape": return GameController.KEY_ESCAPE;
             default: return GameController.KEY_NONE;
@@ -415,8 +416,8 @@ public final class WebApp implements GameController.Host {
             script = "var el = document.getElementById('kb-hint');"
                     + "if (!el) return;"
                     + "el.textContent = connected"
-                    + "  ? 'Gamepad: LS Steer \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB Repair \u2022 RB Replay \u2022 Back Reset \u2022 RS Orbit \u2022 Start Pause'"
-                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 C: Camera \u2022 R: Reset \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
+                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ignition \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB Repair \u2022 RB Replay \u2022 Back Reset \u2022 RS Orbit \u2022 Start Pause'"
+                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ignition \u2022 C: Camera \u2022 R: Reset \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
     private static native void jsUpdateGamepadHint(boolean connected);
 
     @JSBody(script = "if (window.__ivmPollGamepad) window.__ivmPollGamepad();")
@@ -575,10 +576,11 @@ public final class WebApp implements GameController.Host {
                     + "  if (btnDown(btns, 14)) mask |= 1 << 9;"
                     + "  if (btnDown(btns, 15)) mask |= 1 << 10;"
                     + "  if (btnDown(btns, 13)) mask |= 1 << 11;"
+                    + "  if (btnDown(btns, 10)) mask |= 1 << 12;"
                     + "  var rising = mask & ~gpPrevMask;"
                     + "  gpPrevMask = mask;"
                     + "  if (rising) {"
-                    + "    for (var bit = 0; bit < 12; bit++) {"
+                    + "    for (var bit = 0; bit < 13; bit++) {"
                     + "      if (rising & (1 << bit)) onGpButton(bit);"
                     + "    }"
                     + "  }"

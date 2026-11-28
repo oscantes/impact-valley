@@ -328,6 +328,10 @@ public final class Simulation {
         /** Previous contact loads, also used by the limited-slip differential. */
         public final float[] wheelLoad = new float[4];
         public boolean brakeLight;
+        /** Ignition switch and live combustion state. */
+        public boolean ignitionOn = true, engineRunning = true;
+        /** Remaining starter crank duration in seconds when switching ignition on. */
+        public float starterSeconds;
         public boolean tractionControlEnabled = true, absEnabled = true;
         public boolean stabilityControlEnabled = true;
         /** Live intervention flags for HUD and dashboard assist indicators. */
@@ -761,6 +765,29 @@ public final class Simulation {
         }
     }
 
+    /** Toggles the vehicle ignition switch and returns the new ignition state. */
+    public boolean toggleIgnition() {
+        setIgnition(!car.ignitionOn);
+        return car.ignitionOn;
+    }
+
+    /** Turns vehicle ignition on (engaging the starter) or off (cutting combustion). */
+    public void setIgnition(boolean on) {
+        if (on) {
+            if (!car.ignitionOn) {
+                car.ignitionOn = true;
+                car.engineRunning = false;
+                car.starterSeconds = 0.42f;
+            } else if (!car.engineRunning && car.engineHealth >= 0.07f && car.starterSeconds <= 0f) {
+                car.starterSeconds = 0.42f;
+            }
+        } else {
+            car.ignitionOn = false;
+            car.engineRunning = false;
+            car.starterSeconds = 0f;
+        }
+    }
+
     /** Starts a fresh drive with clear roads, the initial clock, and repaired parts. */
     public void reset() {
         reset(true);
@@ -793,6 +820,9 @@ public final class Simulation {
         car.turboSpool = 0f;
         car.engineTemperature = 82f;
         car.brakeLight = false;
+        car.ignitionOn = true;
+        car.engineRunning = true;
+        car.starterSeconds = 0f;
         car.absActive = false;
         car.tractionControlActive = false;
         car.stabilityControlActive = false;
@@ -855,6 +885,8 @@ public final class Simulation {
         car.stabilityState.reset();
         car.stabilityControlActive = false;
         car.engineHealth = 1f;
+        car.engineRunning = car.ignitionOn;
+        car.starterSeconds = 0f;
         car.engineTemperature = Math.min(car.engineTemperature, 90f);
         car.structuralHealth = 1f;
         car.steeringBias = 0f;
@@ -948,8 +980,24 @@ public final class Simulation {
         float ratio = car.gear == -1 ? -spec.gearRatios[1]
                 : spec.gearRatios[car.gear];
 
+        boolean cranking = false;
+        if (car.ignitionOn) {
+            if (car.starterSeconds > 0f) {
+                cranking = true;
+                car.starterSeconds = Math.max(0f, car.starterSeconds - dt);
+                if (car.starterSeconds <= 0f && car.engineHealth >= 0.07f) {
+                    car.engineRunning = true;
+                }
+            } else if (car.engineHealth < 0.07f) {
+                car.engineRunning = false;
+            }
+        } else {
+            car.starterSeconds = 0f;
+            car.engineRunning = false;
+        }
+
         int turboLevel = upgradeLevel(car.upgradeTurbo);
-        float spoolTarget = (turboLevel > 0 ? throttle : 0f)
+        float spoolTarget = (turboLevel > 0 && car.engineRunning ? throttle : 0f)
                 * smoothstep(1700f, 4200f, car.rpm)
                 * car.engineHealth;
         float spoolRate = spoolTarget > car.turboSpool ? 2.0f + turboLevel * 0.20f : 5.0f;
@@ -958,8 +1006,8 @@ public final class Simulation {
 
         int coolingLevel = upgradeLevel(car.upgradeCooling);
         car.engineTemperature = EngineThermalModel.step(car.engineTemperature,
-                car.rpm, throttle, car.turboSpool, speed, weather.temperatureC(),
-                coolingLevel, car.frontBumperDamage, car.hoodDamage, dt);
+                car.rpm, car.engineRunning ? throttle : 0f, car.turboSpool, speed,
+                weather.temperatureC(), coolingLevel, car.frontBumperDamage, car.hoodDamage, dt);
         if (car.engineTemperature > 138f) {
             car.engineHealth = clamp(car.engineHealth
                     - (car.engineTemperature - 138f) * 0.0002f * dt, 0f, 1f);
@@ -1009,15 +1057,16 @@ public final class Simulation {
                 * car.stabilityState.engineTorqueScale;
         engineTorque *= clamp(1f - Math.max(0f, car.engineTemperature - 115f) * .010f,
                 .55f, 1f);
-        if (car.engineHealth < 0.07f) engineTorque = 0f;
+        if (car.engineHealth < 0.07f || !car.engineRunning) engineTorque = 0f;
         boolean automaticReverse = car.gear == -1 && !car.manualGearbox;
-        float driveInput = automaticReverse ? brake : throttle;
+        float driveInput = car.engineRunning ? (automaticReverse ? brake : throttle) : 0f;
         car.engineTorqueNm = engineTorque * driveInput;
         float efficiency = .87f * (1f + .02f * gearboxLevel);
         float axleTorque = PowertrainModel.stepEngine(car.powertrain, dt, driveInput,
                 engineTorque, car.engineHealth, spec.redlineRpm + ecuLevel * 100f,
                 ratio, spec.finalDrive, efficiency, bodyFwdSpeed,
-                .36f + (spec.mass - 1540f) * .00018f, car.shiftCooldown > 0f);
+                .36f + (spec.mass - 1540f) * .00018f, car.shiftCooldown > 0f,
+                car.ignitionOn && (car.engineRunning || cranking), cranking);
         car.rpm = PowertrainModel.engineRpm(car.powertrain);
         car.brakeLight = (brake > .08f && !automaticReverse)
                 || handbrake > .2f || car.stabilityState.intervening;
