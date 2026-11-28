@@ -67,3 +67,9 @@ Instead, host the static bundle on **GitHub Pages** first (free, HTTPS, full Web
 - **Reset / Repair:** `R` (reset car) · `T` (repair car)
 - **Pause / Back:** `P` or `Esc`
 - **Fullscreen:** `F` or **FULLSCREEN** button on the main menu
+
+## Multiplayer (Serverless WebRTC P2P)
+- Click **MULTIPLAYER** (bottom-right on menus, or mid-right while driving) to set your driver name and either **CREATE ROOM** or enter a 4-character code to **JOIN ROOM**.
+- Up to **8 drivers** per room connect peer-to-peer via WebRTC (`peerjs.min.js` + Google/Cloudflare STUN) — zero backend server required.
+- Click **COPY INVITE LINK** to share a direct `?room=XXXX` URL with friends.
+- Features synced in real time: 3D vehicle pose (position, pitch, roll, steering, wheels), car model & paint, headlights/brake lights, damage/detached bumpers & wheels, player-to-player crash physics, floating nameplates, lime minimap beacons, stereo engine pass-by audio, host weather/time-of-day sync, optional AI traffic toggle, and 1-click **WARP** to regroup behind any player.

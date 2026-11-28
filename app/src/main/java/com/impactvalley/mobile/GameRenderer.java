@@ -145,6 +145,49 @@ public final class GameRenderer {
     private float weatherVisibility = 4300f, asphaltWetness, gravelWetness;
     private float grassWetness, asphaltWaterFilm, weatherVisualTime;
     private TrafficSnapshot[] traffic = new TrafficSnapshot[0];
+    private final RemoteSnapshot[] remotes = makeRemoteSnapshots();
+    private final float[] publishedViewProjection = new float[16];
+    private volatile boolean viewProjectionPublished;
+
+    private static RemoteSnapshot[] makeRemoteSnapshots() {
+        RemoteSnapshot[] arr = new RemoteSnapshot[RemotePlayer.MAX_REMOTE_PLAYERS];
+        for (int i = 0; i < arr.length; i++) arr[i] = new RemoteSnapshot();
+        return arr;
+    }
+
+    private static final class RemoteSnapshot {
+        boolean active;
+        float x, y, z, yaw, pitch, roll, steer, wheelSpin, damage;
+        int vehicleType, paintIndex, detachedMask;
+        boolean brakeLight, headlights;
+    }
+
+    /** Projects a 3D world point to normalized [0..1] screen coordinates (Y top-down). */
+    public boolean projectWorldToScreen(float x, float y, float z, float[] outNormXY) {
+        if (!viewProjectionPublished || outNormXY == null || outNormXY.length < 2) return false;
+        float clipX, clipY, clipZ, clipW;
+        synchronized (publishedViewProjection) {
+            clipX = publishedViewProjection[0] * x + publishedViewProjection[4] * y
+                    + publishedViewProjection[8] * z + publishedViewProjection[12];
+            clipY = publishedViewProjection[1] * x + publishedViewProjection[5] * y
+                    + publishedViewProjection[9] * z + publishedViewProjection[13];
+            clipZ = publishedViewProjection[2] * x + publishedViewProjection[6] * y
+                    + publishedViewProjection[10] * z + publishedViewProjection[14];
+            clipW = publishedViewProjection[3] * x + publishedViewProjection[7] * y
+                    + publishedViewProjection[11] * z + publishedViewProjection[15];
+        }
+        if (clipW <= 0.25f) return false;
+        float ndcX = clipX / clipW;
+        float ndcY = clipY / clipW;
+        float ndcZ = clipZ / clipW;
+        if (ndcZ < -1.05f || ndcZ > 1.05f || ndcX < -1.15f || ndcX > 1.15f
+                || ndcY < -1.15f || ndcY > 1.15f) {
+            return false;
+        }
+        outNormXY[0] = (ndcX + 1f) * 0.5f;
+        outNormXY[1] = (1f - ndcY) * 0.5f;
+        return true;
+    }
     private static final int MAX_SKIDS = 896, MAX_PARTICLES = 176;
     private static final int MAX_RAIN_STREAKS = 96, MAX_WEATHER_QUADS = 128;
     private final SkidSegment[] skidSegments = new SkidSegment[MAX_SKIDS];
@@ -496,6 +539,11 @@ public final class GameRenderer {
             draw(prop, model, tint, tint, tint);
         }
         drawTraffic();
+        drawRemotePlayers();
+        synchronized (publishedViewProjection) {
+            System.arraycopy(viewProjection, 0, publishedViewProjection, 0, 16);
+            viewProjectionPublished = true;
+        }
         drawDetachedBumpers();
         drawDetachedWheels();
 
@@ -705,6 +753,18 @@ public final class GameRenderer {
                 destination.wheelSpin = source.wheelSpin; destination.paintIndex = source.paintIndex;
                 destination.damage = source.damage; destination.active = source.active;
                 destination.brakeLight = source.brakeLight;
+            }
+            for (int i = 0; i < remotes.length && i < simulation.remotePlayers.length; i++) {
+                RemotePlayer src = simulation.remotePlayers[i];
+                RemoteSnapshot dst = remotes[i];
+                dst.active = src.active;
+                if (!src.active) continue;
+                dst.x = src.x; dst.y = src.y; dst.z = src.z;
+                dst.yaw = src.yaw; dst.pitch = src.pitch; dst.roll = src.roll;
+                dst.steer = src.steer; dst.wheelSpin = src.wheelSpin;
+                dst.vehicleType = src.vehicleType; dst.paintIndex = src.paintIndex;
+                dst.detachedMask = src.detachedMask; dst.damage = src.damage;
+                dst.brakeLight = src.brakeLight; dst.headlights = src.headlights;
             }
             int damageCount = car.damageEvents.size();
             Simulation.DamageEvent latest = damageCount == 0 ? null : car.damageEvents.get(damageCount - 1);
@@ -1097,6 +1157,82 @@ public final class GameRenderer {
                 Mat4.rotateM(wheelModel, 0,
                         wheelVisualDegrees(npc.wheelSpin, npcType), 1, 0, 0);
                 draw(playerWheels[npcType], wheelModel, 1f, 1f, 1f);
+            }
+        }
+    }
+
+    /** Draws active multiplayer peer vehicles with full 3D pose, steer, paint, and damage state. */
+    private void drawRemotePlayers() {
+        float visibleRadius = quality <= 0 ? 320f : quality >= 2 ? 620f : 460f;
+        float visibleRadiusSquared = visibleRadius * visibleRadius;
+        for (RemoteSnapshot peer : remotes) {
+            if (!peer.active) continue;
+            float dx = peer.x - carX, dz = peer.z - carZ;
+            if (dx * dx + dz * dz > visibleRadiusSquared) continue;
+
+            Mat4.setIdentityM(model, 0);
+            Mat4.translateM(model, 0, peer.x,
+                    RoadNetwork.drivingSurfaceHeight(peer.x, peer.z, peer.y) + .026f,
+                    peer.z);
+            Mat4.rotateM(model, 0, -peer.yaw * DEG, 0, 1, 0);
+            gl.glDepthMask(false);
+            draw(shadow, model, 1f, 1f, 1f);
+            gl.glDepthMask(true);
+
+            Mat4.setIdentityM(trafficModel, 0);
+            Mat4.translateM(trafficModel, 0, peer.x, peer.y, peer.z);
+            Mat4.rotateM(trafficModel, 0, -peer.yaw * DEG, 0, 1, 0);
+            Mat4.rotateM(trafficModel, 0, peer.pitch * DEG, 1, 0, 0);
+            Mat4.rotateM(trafficModel, 0, peer.roll * DEG, 0, 0, 1);
+            Mat4.translateM(trafficModel, 0, 0f, -1.075f, 0f);
+
+            int peerType = Math.max(0, Math.min(trafficBodies.length - 1, peer.vehicleType));
+            int paint = PALETTE[Math.floorMod(peer.paintIndex, PALETTE.length)];
+            float weathered = 1f - .12f * clamp(peer.damage, 0f, 1f);
+            draw(trafficBodies[peerType], trafficModel,
+                    weathered * ((paint >>> 16) & 255) / 255f,
+                    weathered * ((paint >>> 8) & 255) / 255f,
+                    weathered * (paint & 255) / 255f);
+            draw(playerTrim[peerType], trafficModel, 1f, 1f, 1f);
+            if (headlightVisualLevel > .01f || peer.headlights) {
+                float lampBoost = Math.max(headlightVisualLevel, peer.headlights ? 0.85f : 0f);
+                gl.glUniform1f(uLight, weatherLight + 1.7f * lampBoost);
+                for (int side = 0; side < 2; side++)
+                    draw(playerLitHeadlights[peerType][side], trafficModel, 1f, 1f, 1f);
+                draw(playerRunningTailLights[peerType], trafficModel, 1f, 1f, 1f);
+                gl.glUniform1f(uLight, weatherLight);
+            }
+            if (peer.brakeLight) {
+                draw(playerBrakeLights[peerType], trafficModel, 1f, 1f, 1f);
+            }
+            if (peer.damage > .20f) draw(trafficScars[peerType], trafficModel, 1f, 1f, 1f);
+            if ((peer.detachedMask & (1 << Simulation.PART_FRONT_BUMPER)) == 0 && peer.damage < .88f) {
+                draw(playerFrontBumper[peerType], trafficModel, 1f, 1f, 1f);
+            }
+            if ((peer.detachedMask & (1 << Simulation.PART_REAR_BUMPER)) == 0 && peer.damage < .88f) {
+                draw(playerRearBumper[peerType], trafficModel, 1f, 1f, 1f);
+            }
+            draw(playerInterior[peerType], trafficModel, 1f, 1f, 1f);
+            System.arraycopy(trafficModel, 0, instrumentModel, 0, 16);
+            Mat4.translateM(instrumentModel, 0, -.35f, steeringWheelY(peerType), -.31f);
+            Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+            draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+            gl.glDepthMask(false);
+            draw(playerWindows[peerType], trafficModel, 1f, 1f, 1f);
+            if (peer.damage > .42f) draw(playerGlassCracks[peerType], trafficModel, 1f, 1f, 1f);
+            gl.glDepthMask(true);
+
+            for (int i = 0; i < 4; i++) {
+                if ((peer.detachedMask & (1 << (Simulation.PART_FRONT_LEFT_WHEEL + i))) != 0) continue;
+                System.arraycopy(trafficModel, 0, wheelModel, 0, 16);
+                float side = (i & 1) == 0 ? -1f : 1f;
+                Mat4.translateM(wheelModel, 0, side * .88f, .39f, i < 2 ? -1.47f : 1.43f);
+                if (i < 2) Mat4.rotateM(wheelModel, 0, -peer.steer * DEG, 0, 1, 0);
+                if (peer.damage > .55f) Mat4.rotateM(wheelModel, 0,
+                        side * (peer.damage - .55f) * 20f, 0, 0, 1);
+                Mat4.rotateM(wheelModel, 0,
+                        wheelVisualDegrees(peer.wheelSpin, peerType), 1, 0, 0);
+                draw(playerWheels[peerType], wheelModel, 1f, 1f, 1f);
             }
         }
     }

@@ -108,6 +108,19 @@ public final class WeatherSystem {
     /** Seconds since reset, using a double so long drives retain smooth fades. */
     public double elapsedSeconds() { return elapsedSeconds; }
 
+    /** Aligns guest weather & day-night cycle with a multiplayer room host. */
+    public void syncElapsed(double targetSeconds) {
+        if (!Double.isFinite(targetSeconds) || targetSeconds < 0.0) return;
+        double delta = targetSeconds - elapsedSeconds;
+        if (Math.abs(delta) < 1.25) return;
+        if (delta > 0.0 && delta <= 60.0) {
+            step((float) delta);
+        } else {
+            elapsedSeconds = targetSeconds;
+            updateSky();
+        }
+    }
+
     /** 0 for no rain and 1 for a downpour of about 38 mm/h. */
     public float rainIntensity() { return rainIntensity; }
 

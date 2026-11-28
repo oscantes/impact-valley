@@ -561,6 +561,133 @@ public final class Simulation {
     public final Car car = new Car();
     public final WeatherSystem weather = new WeatherSystem(0x51A7E2026L);
     public final TrafficCar[] trafficCars = makeTrafficCars();
+    public final RemotePlayer[] remotePlayers = makeRemotePlayers();
+    public boolean multiplayerTrafficSuppressed;
+
+    /** Latest player-to-remote impact pulse for low-latency P2P crash feedback. */
+    public static final class RemoteBump {
+        public String targetPeerId = "";
+        public float dvx, dvz, impactStrength;
+        public int sequence;
+    }
+
+    public final RemoteBump lastRemoteBump = new RemoteBump();
+    private TrafficCar[] audioVehicles;
+
+    /** Returns nearby AI traffic plus any active multiplayer peers for stereo pass-by audio. */
+    public TrafficCar[] audioSnapshotCars() {
+        int activeRemotes = 0;
+        for (RemotePlayer remote : remotePlayers) {
+            if (remote.active) activeRemotes++;
+        }
+        if (activeRemotes == 0) return trafficCars;
+        int limit = VehicleSoundSynth.MAX_TRAFFIC;
+        if (audioVehicles == null) {
+            audioVehicles = new TrafficCar[limit];
+            for (int i = 0; i < limit; i++) {
+                audioVehicles[i] = new TrafficCar(0f, 0f, 0f, 0, 0, i);
+                audioVehicles[i].active = false;
+            }
+        }
+        int cursor = 0;
+        for (RemotePlayer remote : remotePlayers) {
+            if (!remote.active || cursor >= limit) continue;
+            TrafficCar slot = audioVehicles[cursor++];
+            slot.active = true;
+            slot.x = remote.x;
+            slot.y = remote.y;
+            slot.z = remote.z;
+            slot.yaw = remote.yaw;
+            slot.speedKmh = remote.speedKmh;
+            slot.paintIndex = remote.vehicleType;
+        }
+        if (!multiplayerTrafficSuppressed) {
+            for (TrafficCar npc : trafficCars) {
+                if (!npc.active || cursor >= limit) continue;
+                TrafficCar slot = audioVehicles[cursor++];
+                slot.active = true;
+                slot.x = npc.x;
+                slot.y = npc.y;
+                slot.z = npc.z;
+                slot.yaw = npc.yaw;
+                slot.speedKmh = npc.speedKmh;
+                slot.paintIndex = npc.paintIndex;
+            }
+        }
+        while (cursor < limit) {
+            audioVehicles[cursor].active = false;
+            audioVehicles[cursor].x = 99999f;
+            audioVehicles[cursor].z = 99999f;
+            audioVehicles[cursor].speedKmh = 0f;
+            cursor++;
+        }
+        return audioVehicles;
+    }
+
+    private static RemotePlayer[] makeRemotePlayers() {
+        RemotePlayer[] list = new RemotePlayer[RemotePlayer.MAX_REMOTE_PLAYERS];
+        for (int i = 0; i < list.length; i++) list[i] = new RemotePlayer();
+        return list;
+    }
+
+    public void setMultiplayerTrafficSuppressed(boolean suppressed) {
+        this.multiplayerTrafficSuppressed = suppressed;
+        if (suppressed) {
+            for (TrafficCar traffic : trafficCars) traffic.active = false;
+        } else {
+            for (TrafficCar traffic : trafficCars) traffic.reset();
+        }
+    }
+
+    public void clearRemotePlayers() {
+        for (RemotePlayer remote : remotePlayers) remote.reset();
+    }
+
+    public float carVx() { return car.vx; }
+    public float carVy() { return car.vy; }
+    public float carVz() { return car.vz; }
+
+    public void stopCarMotion() {
+        car.vx = car.vy = car.vz = 0f;
+        car.yawRate = car.pitchRate = car.rollRate = 0f;
+        car.pitch = car.roll = 0f;
+    }
+
+    public int detachedPartsBitmask() {
+        int mask = 0;
+        for (int i = 0; i < car.detachedParts.length && i < 16; i++) {
+            if (car.detachedParts[i].active) mask |= (1 << i);
+        }
+        return mask;
+    }
+
+    /** Applies a bounded velocity nudge and localized dent from a remote player collision. */
+    public void applyRemoteBump(float dvx, float dvz, float impactStrength) {
+        if (!Float.isFinite(dvx) || !Float.isFinite(dvz)) return;
+        float speed = (float) Math.hypot(dvx, dvz);
+        if (speed < 0.2f) return;
+        float capped = Math.min(speed, 16f);
+        float scale = capped / speed;
+        dvx *= scale;
+        dvz *= scale;
+        car.vx += dvx;
+        car.vz += dvz;
+        float nx = dvx / capped;
+        float nz = dvz / capped;
+        float c = (float) Math.cos(car.yaw), s = (float) Math.sin(car.yaw);
+        float localNX = c * nx + s * nz;
+        float localNZ = -s * nx + c * nz;
+        VehicleSpec spec = vehicleSpec();
+        float hitX = clamp(-localNX * 0.95f, -0.95f, 0.95f);
+        float hitZ = clamp(localNZ >= 0f ? -localNZ * spec.bodyFrontZ : -localNZ * spec.bodyRearZ,
+                -spec.bodyFrontZ, spec.bodyRearZ);
+        float impact = Math.max(capped, clamp(impactStrength, 0f, 35f));
+        if (impact > 2.2f && car.bodyImpactCooldown <= 0f) {
+            float depth = clamp((impact - 1.7f) * 0.026f, 0.025f, 0.48f);
+            addDamage(hitX, 0.12f, hitZ, localNX, 0f, localNZ, depth, impact);
+            car.bodyImpactCooldown = 0.14f;
+        }
+    }
 
     private static TrafficCar[] makeTrafficCars() {
         TrafficCar[] result = new TrafficCar[26];
@@ -677,12 +804,19 @@ public final class Simulation {
         car.shiftCooldown = 0f;
         repair();
         for (Obstacle obstacle : OBSTACLES) obstacle.reset();
-        for (TrafficCar traffic : trafficCars) traffic.reset();
+        for (TrafficCar traffic : trafficCars) {
+            traffic.reset();
+            if (multiplayerTrafficSuppressed) traffic.active = false;
+        }
         trafficPlanner.resetAll();
     }
 
     /** Places fresh AI traffic around the selected free-drive start after a reset. */
     public void randomizeTraffic(long seed) {
+        if (multiplayerTrafficSuppressed) {
+            for (TrafficCar traffic : trafficCars) traffic.active = false;
+            return;
+        }
         TrafficSpawnPlanner.Spawn[] spawns = TrafficSpawnPlanner.plan(
                 car.x, car.z, seed, FACILITY_ROUTE, SERVICE_ROUTE,
                 REST_ROUTE, NORTH_FRONTAGE_ROUTE);
@@ -1111,21 +1245,28 @@ public final class Simulation {
             collideObstacle(obstacle);
         }
         collideMovableObstaclePairs();
-        for (TrafficCar traffic : trafficCars) {
-            traffic.previousX = traffic.x;
-            traffic.previousY = traffic.y;
-            traffic.previousZ = traffic.z;
-            traffic.debrisImpactCooldown = Math.max(0f, traffic.debrisImpactCooldown - dt);
-        }
-        updateHighwayTraffic(dt);
-        for (TrafficCar traffic : trafficCars) {
-            if (traffic.route == 1 || traffic.route >= 3) updateLocalTraffic(traffic, dt);
-        }
-        for (TrafficCar traffic : trafficCars) collideTraffic(traffic);
-        for (int i = 0; i < trafficCars.length; i++) {
-            for (int j = i + 1; j < trafficCars.length; j++) {
-                collideTrafficPair(trafficCars[i], trafficCars[j]);
+        if (!multiplayerTrafficSuppressed) {
+            for (TrafficCar traffic : trafficCars) {
+                traffic.previousX = traffic.x;
+                traffic.previousY = traffic.y;
+                traffic.previousZ = traffic.z;
+                traffic.debrisImpactCooldown = Math.max(0f, traffic.debrisImpactCooldown - dt);
             }
+            updateHighwayTraffic(dt);
+            for (TrafficCar traffic : trafficCars) {
+                if (traffic.route == 1 || traffic.route >= 3) updateLocalTraffic(traffic, dt);
+            }
+            for (TrafficCar traffic : trafficCars) collideTraffic(traffic);
+            for (int i = 0; i < trafficCars.length; i++) {
+                for (int j = i + 1; j < trafficCars.length; j++) {
+                    collideTrafficPair(trafficCars[i], trafficCars[j]);
+                }
+            }
+        }
+        for (RemotePlayer remote : remotePlayers) {
+            if (!remote.active) continue;
+            remote.interpolate(dt);
+            collideRemotePlayer(remote);
         }
         simulateStructure(dt);
         simulateDetachedParts(dt, previousCarX, previousCarY, previousCarZ);
@@ -2859,6 +3000,71 @@ public final class Simulation {
         float lateralContact = hitX * localNZ - hitZ * localNX;
         car.yawRate += clamp(lateralContact * impulse / spec.yawInertia * 0.42f, -1.4f, 1.4f);
         traffic.speedKmh = (traffic.vx * ts - traffic.vz * tc) * 3.6f;
+    }
+
+    /** Oriented-box collision between the local player and an active multiplayer peer. */
+    private void collideRemotePlayer(RemotePlayer remote) {
+        if (!remote.active || Math.abs(car.y - remote.y) > 1.75f) return;
+        VehicleSpec spec = vehicleSpec();
+        VehicleSpec remoteSpec = VEHICLES[Math.max(0, Math.min(VEHICLES.length - 1, remote.vehicleType))];
+        float dx = car.x - remote.x, dz = car.z - remote.z;
+        if (dx * dx + dz * dz > 32f) return;
+        float c = (float) Math.cos(car.yaw), s = (float) Math.sin(car.yaw);
+        float rc = (float) Math.cos(remote.yaw), rs = (float) Math.sin(remote.yaw);
+        float bestOverlap = Float.MAX_VALUE, nx = 0f, nz = 0f;
+        for (int axis = 0; axis < 4; axis++) {
+            float ax = axis == 0 ? c : axis == 1 ? s : axis == 2 ? rc : rs;
+            float az = axis == 0 ? s : axis == 1 ? -c : axis == 2 ? rs : -rc;
+            float center = (dx - s * spec.bodyCenterZ + rs * remoteSpec.bodyCenterZ) * ax
+                    + (dz + c * spec.bodyCenterZ - rc * remoteSpec.bodyCenterZ) * az;
+            float playerRadius = 0.96f * Math.abs(c * ax + s * az)
+                    + spec.bodyHalfLength * Math.abs(s * ax - c * az);
+            float remoteRadius = 0.96f * Math.abs(rc * ax + rs * az)
+                    + remoteSpec.bodyHalfLength * Math.abs(rs * ax - rc * az);
+            float overlap = playerRadius + remoteRadius - Math.abs(center);
+            if (overlap <= 0f) return;
+            if (overlap < bestOverlap) {
+                bestOverlap = overlap;
+                float sign = center >= 0f ? 1f : -1f;
+                nx = ax * sign;
+                nz = az * sign;
+            }
+        }
+        float remoteMass = remoteSpec.mass;
+        float playerShare = remoteMass / (spec.mass + remoteMass);
+        car.x += nx * (bestOverlap + 0.005f) * Math.max(0.55f, playerShare);
+        car.z += nz * (bestOverlap + 0.005f) * Math.max(0.55f, playerShare);
+
+        float relativeSpeed = (car.vx - remote.vx) * nx + (car.vz - remote.vz) * nz;
+        if (relativeSpeed >= -0.15f) return;
+        float impulse = -1.18f * relativeSpeed * spec.mass * remoteMass
+                / (spec.mass + remoteMass);
+        car.vx += nx * impulse / spec.mass;
+        car.vz += nz * impulse / spec.mass;
+
+        float impact = -relativeSpeed;
+        float localNX = c * nx + s * nz;
+        float localNZ = -s * nx + c * nz;
+        float hitX = clamp(-localNX * 0.97f, -0.97f, 0.97f);
+        float hitZ = clamp(localNZ >= 0f ? -localNZ * spec.bodyFrontZ
+                        : -localNZ * spec.bodyRearZ,
+                -spec.bodyFrontZ, spec.bodyRearZ);
+        if (impact > 2.1f && car.bodyImpactCooldown <= 0f) {
+            float depth = clamp((impact - 1.7f) * 0.029f, 0.025f, 0.55f);
+            addDamage(hitX, 0.12f, hitZ, localNX, 0f, localNZ, depth, impact);
+            car.bodyImpactCooldown = 0.12f;
+        }
+        float lateralContact = hitX * localNZ - hitZ * localNX;
+        car.yawRate += clamp(lateralContact * impulse / spec.yawInertia * 0.42f, -1.4f, 1.4f);
+
+        if (impact > 1.8f && remote.bumpCooldown <= 0f && remote.id != null && !remote.id.isEmpty()) {
+            remote.bumpCooldown = 0.18f;
+            lastRemoteBump.targetPeerId = remote.id;
+            lastRemoteBump.dvx = -nx * impulse / remoteMass;
+            lastRemoteBump.dvz = -nz * impulse / remoteMass;
+            lastRemoteBump.impactStrength = impact;
+            lastRemoteBump.sequence++;
+        }
     }
 
     private void collideTrafficPair(TrafficCar a, TrafficCar b) {

@@ -317,7 +317,7 @@ public final class GameController implements HudOverlay.Actions {
                                 controls.throttle, controls.handbrake,
                                 car.gear, car.turboSpool);
                         audio.setTrafficSnapshot(car.x, car.z, car.yaw,
-                                car.speedKmh, simulation.trafficCars);
+                                car.speedKmh, simulation.audioSnapshotCars());
                         Simulation.DamageEvent latest = car.damageEvents.isEmpty() ? null
                                 : car.damageEvents.get(car.damageEvents.size() - 1);
                         if (latest != null && latest != lastSoundImpact) {
@@ -934,6 +934,98 @@ public final class GameController implements HudOverlay.Actions {
         Simulation.Car car = simulation.car;
         navigator.plan(car.x, car.z, car.y, destination);
         navigator.update(car.x, car.z, car.y, car.yaw);
+    }
+
+    /** Enters free drive configured for a multiplayer room (staggered spawn offset by slot). */
+    public void enterMultiplayerRoom(int slotIndex, boolean suppressTraffic) {
+        synchronized (simulation) {
+            simulation.setMultiplayerTrafficSuppressed(suppressTraffic);
+        }
+        if (!overlay.isDriving()) {
+            startDrive(0);
+            if (slotIndex > 0) {
+                synchronized (simulation) {
+                    int lane = slotIndex % 2 == 1 ? 1 : -1;
+                    int row = (slotIndex + 1) / 2;
+                    float x = lane * 3.6f;
+                    float z = 15f + row * 7.5f;
+                    positionAtWorld(x, z, 0f);
+                }
+                renderer.resetVisualPose();
+            }
+        }
+    }
+
+    /** Leaves a multiplayer room, clearing remote cars and restoring local AI traffic. */
+    public void leaveMultiplayerRoom() {
+        synchronized (simulation) {
+            simulation.clearRemotePlayers();
+            simulation.setMultiplayerTrafficSuppressed(false);
+        }
+    }
+
+    public void setMultiplayerTrafficSuppressed(boolean suppressed) {
+        synchronized (simulation) {
+            simulation.setMultiplayerTrafficSuppressed(suppressed);
+        }
+    }
+
+    public void applyRemotePlayerState(int slot, String peerId, String name,
+                                       float x, float y, float z,
+                                       float vx, float vy, float vz,
+                                       float yaw, float pitch, float roll,
+                                       float steer, float speedKmh,
+                                       int vehicleType, int paintIndex,
+                                       int detachedMask, float damage,
+                                       boolean brakeLight, boolean headlights) {
+        if (slot < 0 || slot >= simulation.remotePlayers.length) return;
+        synchronized (simulation) {
+            simulation.remotePlayers[slot].applyNetworkState(
+                    peerId, name, x, y, z, vx, vy, vz,
+                    yaw, pitch, roll, steer, speedKmh,
+                    vehicleType, paintIndex, detachedMask, damage,
+                    brakeLight, headlights);
+        }
+    }
+
+    public void removeRemotePlayer(int slot) {
+        if (slot < 0 || slot >= simulation.remotePlayers.length) return;
+        synchronized (simulation) {
+            simulation.remotePlayers[slot].reset();
+        }
+    }
+
+    public void applyRemoteBump(float dvx, float dvz, float impactStrength) {
+        synchronized (simulation) {
+            simulation.applyRemoteBump(dvx, dvz, impactStrength);
+        }
+        if (audio != null && impactStrength > 1.8f) {
+            audio.impact(clamp(impactStrength / 14f, 0.2f, 1f), AudioOutput.IMPACT_METAL, 0f);
+        }
+    }
+
+    public void syncWeatherElapsed(double hostElapsedSeconds) {
+        synchronized (simulation) {
+            simulation.weather.syncElapsed(hostElapsedSeconds);
+        }
+    }
+
+    /** Teleports the local car neatly 8.5 metres behind the selected remote peer. */
+    public void teleportToRemotePlayer(int slot) {
+        if (slot < 0 || slot >= simulation.remotePlayers.length) return;
+        synchronized (simulation) {
+            RemotePlayer target = simulation.remotePlayers[slot];
+            if (!target.active) return;
+            float backX = target.x - (float) Math.sin(target.yaw) * 8.5f;
+            float backZ = target.z + (float) Math.cos(target.yaw) * 8.5f;
+            simulation.stopCarMotion();
+            positionAtWorld(backX, backZ, target.yaw);
+        }
+        renderer.resetVisualPose();
+        if (!overlay.isDriving()) {
+            overlay.showGame();
+            if (audio != null) audio.start();
+        }
     }
 
     private static float clamp(float value, float minimum, float maximum) {

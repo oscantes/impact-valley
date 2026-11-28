@@ -218,6 +218,11 @@ public final class HudOverlay {
     private float volume = 0.8f;
     private final int[] upgradeLevels = new int[12];
     private final float[] trafficMapCoordinates;
+    private final float[] remoteMapCoordinates = new float[RemotePlayer.MAX_REMOTE_PLAYERS * 3];
+    private final String[] remoteNames = new String[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final boolean[] remoteActive = new boolean[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final float[] projectedTag = new float[2];
+    private static final int LIME = UiCanvas.rgb(82, 242, 155);
     private float tiltSteer;
     private float wheelSteer;
     private float sliderSteer;
@@ -1396,7 +1401,18 @@ public final class HudOverlay {
                 trafficMapCoordinates[i * 2] = traffic.active ? traffic.x : Float.NaN;
                 trafficMapCoordinates[i * 2 + 1] = traffic.z;
             }
+            for (int i = 0; i < simulation.remotePlayers.length && i < remoteActive.length; i++) {
+                RemotePlayer remote = simulation.remotePlayers[i];
+                remoteActive[i] = remote.active;
+                if (remote.active) {
+                    remoteMapCoordinates[i * 3] = remote.x;
+                    remoteMapCoordinates[i * 3 + 1] = remote.y;
+                    remoteMapCoordinates[i * 3 + 2] = remote.z;
+                    remoteNames[i] = remote.name;
+                }
+            }
         }
+        drawRemoteNameplates(canvas, w, h, carX, carZ);
         round(canvas, 35f, 138f, 560f, 298f, 24f, UiCanvas.argb(142, 6, 23, 31));
         label(canvas, "STRUCTURE", 60f, 185f, 22f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
@@ -1660,6 +1676,30 @@ public final class HudOverlay {
                 530f, 480f, 20f, temperatureColor, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
+    private void drawRemoteNameplates(UiCanvas canvas, float w, float h,
+                                      float carX, float carZ) {
+        for (int i = 0; i < remoteActive.length; i++) {
+            if (!remoteActive[i]) continue;
+            float rx = remoteMapCoordinates[i * 3];
+            float ry = remoteMapCoordinates[i * 3 + 1];
+            float rz = remoteMapCoordinates[i * 3 + 2];
+            float dist = (float) Math.hypot(rx - carX, rz - carZ);
+            if (dist > 420f) continue;
+            if (!renderer.projectWorldToScreen(rx, ry + 1.48f, rz, projectedTag)) continue;
+            float sx = projectedTag[0] * w;
+            float sy = projectedTag[1] * h;
+            if (sx < 60f || sx > w - 60f || sy < 118f || sy > h - 80f) continue;
+            String tag = remoteNames[i] == null ? "Driver" : remoteNames[i];
+            if (dist >= 18f) tag = tag + "  " + Math.round(dist) + "M";
+            float pillHalf = Math.max(62f, tag.length() * 6.8f + 18f);
+            round(canvas, sx - pillHalf, sy - 34f, sx + pillHalf, sy - 2f,
+                    12f, UiCanvas.argb(182, 6, 23, 31));
+            strokeRound(canvas, sx - pillHalf, sy - 34f, sx + pillHalf, sy - 2f,
+                    12f, LIME, 2f);
+            label(canvas, tag, sx, sy - 11f, 20f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+    }
+
     private void drawLocalMap(UiCanvas canvas, float width,
                               float carX, float carZ, float carYaw) {
         float panelL = width - 345f;
@@ -1722,6 +1762,15 @@ public final class HudOverlay {
             float trafficZ = trafficMapCoordinates[i * 2 + 1];
             circle(canvas, playerX + (trafficX - carX) * scale,
                     playerY - (trafficZ - carZ) * scale, 5.5f, ORANGE);
+        }
+        for (int i = 0; i < remoteActive.length; i++) {
+            if (!remoteActive[i]) continue;
+            float rx = remoteMapCoordinates[i * 3];
+            float rz = remoteMapCoordinates[i * 3 + 2];
+            float mx = playerX + (rx - carX) * scale;
+            float my = playerY - (rz - carZ) * scale;
+            circle(canvas, mx, my, 8.5f, WHITE);
+            circle(canvas, mx, my, 6.5f, LIME);
         }
         circle(canvas, playerX, playerY, 9f, CYAN);
         line(canvas, playerX, playerY,

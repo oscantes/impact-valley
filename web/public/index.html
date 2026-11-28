@@ -44,7 +44,7 @@
       justify-content: center;
       gap: 14px;
       background: linear-gradient(135deg, #06141d 0%, #0a2129 100%);
-      z-index: 20;
+      z-index: 30;
     }
     #loading h1 {
       font-size: clamp(24px, 4vw, 42px);
@@ -97,6 +97,222 @@
     @media (hover: none) and (pointer: coarse) {
       #kb-hint { display: none; }
     }
+
+    /* Multiplayer floating launcher pill */
+    #mp-fab {
+      position: fixed;
+      right: 22px;
+      bottom: 18px;
+      z-index: 15;
+      padding: 9px 16px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(45, 216, 222, 0.72);
+      background: rgba(9, 27, 36, 0.88);
+      color: #ecf7f9;
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.09em;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+      transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+    #mp-fab:hover {
+      background: rgba(16, 44, 56, 0.96);
+      transform: translateY(-1px);
+    }
+    #mp-fab.mp-live {
+      border-color: #52f29b;
+      color: #52f29b;
+    }
+    body.driving #mp-fab {
+      bottom: auto;
+      top: 44%;
+      right: 16px;
+      padding: 7px 13px;
+      font-size: 11px;
+    }
+
+    /* Multiplayer modal drawer */
+    #mp-modal {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(3, 12, 18, 0.72);
+      backdrop-filter: blur(5px);
+      z-index: 25;
+      padding: 16px;
+    }
+    .mp-card {
+      width: min(440px, 96vw);
+      max-height: 90vh;
+      overflow-y: auto;
+      background: linear-gradient(155deg, rgba(11, 29, 39, 0.97), rgba(7, 20, 28, 0.98));
+      border: 1.5px solid rgba(45, 216, 222, 0.45);
+      border-radius: 18px;
+      padding: 20px 22px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .mp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .mp-head h2 {
+      font-size: 18px;
+      letter-spacing: 0.08em;
+      color: #ecf7f9;
+    }
+    .mp-head small {
+      display: block;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: #2dd8de;
+      margin-top: 2px;
+    }
+    .mp-close {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 1px solid rgba(144, 171, 181, 0.35);
+      background: rgba(255, 255, 255, 0.04);
+      color: #ecf7f9;
+      font-size: 18px;
+      cursor: pointer;
+    }
+    .mp-label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      color: #90abb5;
+      margin: 10px 0 6px;
+      text-transform: uppercase;
+    }
+    .mp-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(45, 216, 222, 0.35);
+      background: rgba(4, 14, 20, 0.85);
+      color: #ecf7f9;
+      font-size: 14px;
+      outline: none;
+    }
+    .mp-input:focus { border-color: #2dd8de; }
+    .mp-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .mp-btn {
+      flex: 1;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(45, 216, 222, 0.5);
+      background: rgba(45, 216, 222, 0.14);
+      color: #ecf7f9;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.07em;
+      cursor: pointer;
+    }
+    .mp-btn:hover { background: rgba(45, 216, 222, 0.26); }
+    .mp-btn.primary {
+      background: linear-gradient(135deg, #22b8c0, #1a8f9a);
+      border-color: #2dd8de;
+      color: #04131a;
+    }
+    .mp-btn.primary:hover { filter: brightness(1.08); }
+    .mp-btn.danger {
+      border-color: rgba(248, 103, 91, 0.6);
+      background: rgba(248, 103, 91, 0.16);
+      color: #ff9c94;
+    }
+    .mp-divider {
+      height: 1px;
+      background: rgba(144, 171, 181, 0.2);
+      margin: 14px 0;
+    }
+    .mp-room-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(4, 14, 20, 0.78);
+      border: 1px solid rgba(82, 242, 155, 0.45);
+      margin-bottom: 12px;
+    }
+    .mp-room-code {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      color: #52f29b;
+    }
+    .mp-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      background: rgba(45, 216, 222, 0.18);
+      color: #2dd8de;
+    }
+    .mp-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 2px;
+      font-size: 13px;
+      color: #c8e1e8;
+    }
+    .mp-roster {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 8px 0 12px;
+    }
+    .mp-player-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(144, 171, 181, 0.16);
+      font-size: 13px;
+    }
+    .mp-player-info { display: flex; align-items: center; gap: 8px; }
+    .mp-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .mp-dot.self { background: #2dd8de; }
+    .mp-dot.peer { background: #52f29b; }
+    .mp-mini-btn {
+      padding: 4px 10px;
+      border-radius: 7px;
+      border: 1px solid rgba(45, 216, 222, 0.5);
+      background: rgba(45, 216, 222, 0.14);
+      color: #2dd8de;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+    }
+    .mp-mini-btn:hover { background: rgba(45, 216, 222, 0.28); }
+    #mp-status {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #9dd5de;
+      min-height: 16px;
+      line-height: 1.4;
+      word-break: break-word;
+    }
+    #mp-status.mp-err { color: #f8675b; }
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
@@ -106,6 +322,63 @@
     <canvas id="hud-canvas"></canvas>
   </div>
   <div id="kb-hint">WASD / Arrows: Drive &bull; Space: Handbrake &bull; C: Camera &bull; R: Reset &bull; T: Repair &bull; Q/E: Shift &bull; F: Fullscreen &bull; P/Esc: Pause</div>
+
+  <button id="mp-fab" type="button">MULTIPLAYER</button>
+
+  <div id="mp-modal">
+    <div class="mp-card">
+      <div class="mp-head">
+        <div>
+          <h2>MULTIPLAYER</h2>
+          <small>WEBRTC P2P &bull; UP TO 8 DRIVERS</small>
+        </div>
+        <button id="mp-close" class="mp-close" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div id="mp-lobby-view">
+        <label class="mp-label" for="mp-name-input">Driver Name</label>
+        <input id="mp-name-input" class="mp-input" type="text" maxlength="14" placeholder="Driver">
+
+        <div class="mp-row" style="margin-top: 12px;">
+          <button id="mp-create-btn" class="mp-btn primary" type="button">CREATE ROOM</button>
+        </div>
+
+        <div class="mp-divider"></div>
+
+        <label class="mp-label" for="mp-code-input">Join Existing Room</label>
+        <div class="mp-row">
+          <input id="mp-code-input" class="mp-input" type="text" maxlength="6" placeholder="ROOM CODE (E.G. K7MP)" style="text-transform:uppercase;letter-spacing:0.14em;font-weight:700;">
+          <button id="mp-join-btn" class="mp-btn" type="button" style="flex:0 0 120px;">JOIN ROOM</button>
+        </div>
+      </div>
+
+      <div id="mp-room-view" style="display:none;">
+        <div class="mp-room-banner">
+          <div>
+            <div style="font-size:10px;letter-spacing:0.1em;color:#90abb5;">ROOM CODE</div>
+            <div id="mp-room-code-text" class="mp-room-code">----</div>
+          </div>
+          <span id="mp-role-pill" class="mp-pill">HOST</span>
+        </div>
+
+        <div class="mp-row">
+          <button id="mp-copy-btn" class="mp-btn primary" type="button">COPY INVITE LINK</button>
+          <button id="mp-leave-btn" class="mp-btn danger" type="button" style="flex:0 0 110px;">LEAVE</button>
+        </div>
+
+        <label id="mp-traffic-row" class="mp-toggle">
+          <span>Local AI Traffic in Room</span>
+          <input id="mp-traffic-toggle" type="checkbox">
+        </label>
+
+        <div class="mp-label" style="margin-top:10px;">Drivers in Room</div>
+        <div id="mp-roster" class="mp-roster"></div>
+      </div>
+
+      <div id="mp-status"></div>
+    </div>
+  </div>
+
   <div id="loading">
     <h1>IMPACT VALLEY</h1>
     <p>Loading WebGL 2 Crash Sandbox</p>
@@ -121,7 +394,6 @@
       var ready = false;
       var bufferedFrames = 0;
 
-      // Fallback ring buffer when AudioWorklet is unavailable (e.g. file:// protocol)
       var fbCap = 16384;
       var fbMask = fbCap - 1;
       var fbL = new Float32Array(fbCap);
@@ -252,6 +524,8 @@
       };
     })();
   </script>
+  <script src="peerjs.min.js"></script>
+  <script src="multiplayer.js"></script>
   <script src="app.js" onload="main()"></script>
 </body>
 </html>

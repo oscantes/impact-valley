@@ -15,6 +15,7 @@ public final class WebApp implements GameController.Host {
     private final WebUiCanvas uiCanvas;
     private final WebAudioEngine audio;
     private final GameController controller;
+    private final WebMultiplayerBridge multiplayer;
 
     private int pixelWidth = 1;
     private int pixelHeight = 1;
@@ -57,8 +58,9 @@ public final class WebApp implements GameController.Host {
         WebPreferences prefs = new WebPreferences();
         this.controller = new GameController(
                 glApi, audio, prefs, this,
-                "WEBGL 2  \u2022  FREE DRIVE",
+                "WEBGL 2  \u2022  MULTIPLAYER",
                 "FULLSCREEN", "TOGGLE FULLSCREEN");
+        this.multiplayer = new WebMultiplayerBridge(this.controller);
     }
 
     private void start() {
@@ -163,6 +165,7 @@ public final class WebApp implements GameController.Host {
     private void onAnimationFrame(double timestampMs) {
         long frameNanos = (long) (timestampMs * 1_000_000.0);
         controller.tick(frameNanos);
+        multiplayer.tick(timestampMs);
         if (continuousRender || glDirty) {
             if (controller.isSceneRendering()) {
                 controller.renderer.onDrawFrame();
@@ -263,7 +266,8 @@ public final class WebApp implements GameController.Host {
     private static native void jsShowError(String msg);
 
     @JSBody(params = {"driving"},
-            script = "var el = document.getElementById('kb-hint');"
+            script = "document.body.classList.toggle('driving', Boolean(driving));"
+                    + "var el = document.getElementById('kb-hint');"
                     + "if (!el) return;"
                     + "if (window.__ivmHintTimer) { clearTimeout(window.__ivmHintTimer); window.__ivmHintTimer = 0; }"
                     + "if (driving) {"
@@ -300,9 +304,13 @@ public final class WebApp implements GameController.Host {
                     + "hud.addEventListener('pointerup', endPtr);"
                     + "hud.addEventListener('pointercancel', function() { onCancel(); });"
                     + "window.addEventListener('keydown', function(ev) {"
+                    + "  var activeTag = document.activeElement ? document.activeElement.tagName : '';"
+                    + "  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;"
                     + "  if (onKeyDown(ev.code, ev.repeat)) ev.preventDefault();"
                     + "});"
                     + "window.addEventListener('keyup', function(ev) {"
+                    + "  var activeTag = document.activeElement ? document.activeElement.tagName : '';"
+                    + "  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;"
                     + "  if (onKeyUp(ev.code)) ev.preventDefault();"
                     + "});"
                     + "document.addEventListener('visibilitychange', function() { if (document.hidden) onHidden(); });"
