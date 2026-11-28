@@ -1,0 +1,187 @@
+package com.impactvalley.mobile;
+
+/** Deterministic engine and wheel tests independent of the Android renderer. */
+public final class PowertrainTest {
+    private static final float STEP = 1f / 120f;
+
+    public static void main(String[] args) {
+        freeRevAndStallSpeed();
+        automaticShiftSchedule();
+        engineBrakingTransfersTorque();
+        engineBrakingSlowsTheCar();
+        tireSlipAndTractionControl();
+        antiLockBrakingReleasesPressure();
+        vehicleProfilesStayDistinct();
+        System.out.println("Powertrain tests passed");
+    }
+
+    private static void freeRevAndStallSpeed() {
+        PowertrainModel.State state = new PowertrainModel.State();
+        for (int i = 0; i < 240; i++) {
+            PowertrainModel.stepEngine(state, STEP, 1f, 325f, 1f,
+                    7200f, 3.5f, 3.65f, .87f, 0f, .36f, false);
+        }
+        float rpm = PowertrainModel.engineRpm(state);
+        check(rpm > 1800f && rpm < 4700f,
+                "engine should rev against a stationary torque converter: " + rpm);
+        check(state.axleTorque > 0f, "converter should send launch torque to the axle");
+        for (int i = 0; i < 300; i++) {
+            PowertrainModel.stepEngine(state, STEP, 0f, 325f, 1f,
+                    7200f, 3.5f, 3.65f, .87f, 0f, .36f, false);
+        }
+        check(PowertrainModel.engineRpm(state) > 650f
+                        && PowertrainModel.engineRpm(state) < 1100f,
+                "idle controller should recover after a free rev");
+    }
+
+    private static void automaticShiftSchedule() {
+        float[] ratios = {0f, 3.5f, 2.12f, 1.44f, 1.05f, .82f, .67f};
+        check(PowertrainModel.nextForwardGear(1, 6800f, 0f, 1f, ratios,
+                        3.65f, 6200f, 2250f, .36f) == 1,
+                "free revving at a standstill must not command second gear");
+        check(PowertrainModel.nextForwardGear(1, 6800f, 18f, 1f, ratios,
+                        3.65f, 6200f, 2250f, .36f) == 2,
+                "road speed and engine speed should permit an upshift");
+        check(PowertrainModel.nextForwardGear(3, 1200f, 5f, 1f, ratios,
+                        3.65f, 6200f, 2250f, .36f) == 2,
+                "slowing down should request a lower gear");
+        check(PowertrainModel.nextForwardGear(5, 4100f, 49f, .15f, ratios,
+                        3.65f, 6200f, 2250f, .36f) == 6,
+                "light throttle at highway speed should select sixth for cruising");
+    }
+
+    private static void engineBrakingTransfersTorque() {
+        PowertrainModel.State state = new PowertrainModel.State();
+        float roadSpeed = 17f;
+        state.wheelRadians[2] = state.wheelRadians[3]
+                = roadSpeed / PowertrainModel.WHEEL_RADIUS;
+        state.engineRadians = roadSpeed / PowertrainModel.WHEEL_RADIUS
+                * 2.12f * 3.65f;
+        float axleTorque = 0f;
+        for (int i = 0; i < 80; i++) {
+            axleTorque = PowertrainModel.stepEngine(state, STEP, 0f, 300f,
+                    1f, 7200f, 2.12f, 3.65f, .87f, roadSpeed, .36f, false);
+        }
+        check(axleTorque < -80f,
+                "closed throttle should feed drag torque back through the wheels: " + axleTorque);
+        check(Float.isFinite(PowertrainModel.engineRpm(state)),
+                "engine speed should remain finite under wheel back drive");
+    }
+
+    private static void tireSlipAndTractionControl() {
+        PowertrainModel.State state = new PowertrainModel.State();
+        state.axleTorque = 5600f;
+        for (int i = 0; i < 80; i++) {
+            PowertrainModel.stepWheel(state, 2, STEP, 2f, 1400f,
+                    0f, state.axleTorque * .5f, 0f, true);
+            PowertrainModel.stepWheel(state, 3, STEP, 2f, 1400f,
+                    0f, state.axleTorque * .5f, 0f, true);
+            PowertrainModel.finishWheelStep(state, STEP, 1f, true);
+        }
+        check(state.wheelRadians[2] * PowertrainModel.WHEEL_RADIUS > 2.5f,
+                "overpowering a low-grip surface should visibly spin the tire");
+        check(state.tractionCut > .3f,
+                "traction control should reduce torque after sustained positive slip");
+        for (int i = 0; i < 150; i++) {
+            state.slipRatio[2] = state.slipRatio[3] = 0f;
+            PowertrainModel.finishWheelStep(state, STEP, 1f, true);
+        }
+        check(state.tractionCut < .02f, "traction control should recover when grip returns");
+    }
+
+    private static void engineBrakingSlowsTheCar() {
+        Simulation running = new Simulation();
+        Simulation failed = new Simulation();
+        for (Simulation.TrafficCar traffic : running.trafficCars) traffic.active = false;
+        for (Simulation.TrafficCar traffic : failed.trafficCars) traffic.active = false;
+        running.car.z = failed.car.z = 700f;
+        running.car.y = failed.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        for (int i = 0; i < 900; i++) {
+            running.step(1f / 60f, controls);
+            failed.step(1f / 60f, controls);
+        }
+        failed.car.engineHealth = 0f;
+        controls.throttle = 0f;
+        for (int i = 0; i < 180; i++) {
+            running.step(1f / 60f, controls);
+            failed.step(1f / 60f, controls);
+        }
+        check(running.car.speedKmh < failed.car.speedKmh - .25f,
+                "engine drag should slow a closed-throttle car more than a failed engine: "
+                        + running.car.speedKmh + " versus " + failed.car.speedKmh);
+    }
+
+    private static void antiLockBrakingReleasesPressure() {
+        PowertrainModel.State state = new PowertrainModel.State();
+        state.wheelRadians[0] = 16f / PowertrainModel.WHEEL_RADIUS;
+        for (int i = 0; i < 50; i++) {
+            PowertrainModel.stepWheel(state, 0, STEP, 16f,
+                    1200f, 0f, 0f, 2800f, true);
+        }
+        check(state.absPressure[0] < .9f,
+                "ABS should release hydraulic pressure on a locking wheel");
+        check(state.wheelRadians[0] > 0f,
+                "ABS should let the wheel resume rotation on low grip");
+    }
+
+    private static void vehicleProfilesStayDistinct() {
+        float[] distance = new float[3];
+        for (int type = 0; type < 3; type++) {
+            Simulation sim = new Simulation();
+            sim.selectVehicle(type);
+            for (Simulation.TrafficCar traffic : sim.trafficCars) traffic.active = false;
+            sim.car.z = 700f;
+            sim.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+            Simulation.Controls controls = new Simulation.Controls();
+            controls.throttle = 1f;
+            for (int i = 0; i < 180; i++) sim.step(1f / 60f, controls);
+            distance[type] = 700f - sim.car.z;
+        }
+        check(distance[2] > distance[0] + .3f,
+                "coupe should outaccelerate sedan: " + distances(distance));
+        check(Math.abs(distance[1] - distance[0]) > .3f,
+                "pickup and sedan should feel distinct: " + distances(distance));
+        Simulation top = new Simulation();
+        for (Simulation.TrafficCar traffic : top.trafficCars) traffic.active = false;
+        top.car.z = 700f;
+        top.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        int highestGear = 1;
+        for (int i = 0; i < 3600; i++) {
+            top.step(1f / 60f, controls);
+            highestGear = Math.max(highestGear, top.car.gear);
+            if (i % 120 == 0) {
+                check(Float.isFinite(top.car.rpm) && top.car.rpm >= 0f,
+                        "engine RPM must remain finite during a sustained speed run");
+                for (int wheel = 0; wheel < 4; wheel++) {
+                    check(Float.isFinite(top.car.wheelAngularSpeed[wheel])
+                                    && Math.abs(top.car.wheelAngularSpeed[wheel]) <= 450f,
+                            "wheel angular speed must stay finite and bounded");
+                    check(top.car.tireSlip[wheel] >= 0f && top.car.tireSlip[wheel] <= 1f,
+                            "reported tire slip must remain normalized");
+                }
+            }
+        }
+        check(top.car.speedKmh > 145f && highestGear >= 4,
+                "full throttle should reach fast highway speed through several gears");
+        controls.throttle = .15f;
+        for (int i = 0; i < 300; i++) {
+            top.step(1f / 60f, controls);
+            highestGear = Math.max(highestGear, top.car.gear);
+        }
+        check(highestGear == 6,
+                "light throttle after a speed run should select sixth gear: reached "
+                        + highestGear + " at " + top.car.speedKmh + " km/h");
+    }
+
+    private static String distances(float[] d) {
+        return "sedan=" + d[0] + ", pickup=" + d[1] + ", coupe=" + d[2];
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

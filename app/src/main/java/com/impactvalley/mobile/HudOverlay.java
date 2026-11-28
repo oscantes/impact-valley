@@ -1,0 +1,2651 @@
+package com.impactvalley.mobile;
+
+
+/** Scalable landscape HUD, menus, and independent multi-touch driving controls. */
+public final class HudOverlay {
+    public interface Actions {
+        void onPlay();
+        void onPlayAt(int spawnIndex);
+        void onHandlingSelected(int mode);
+        void onChallengeSelected(int challengeIndex);
+        void onPresetSave(int slot);
+        void onPresetLoad(int slot);
+        void onPauseRequested();
+        void onMenuRequested();
+        void onResumeRequested();
+        void onRouteRequested();
+        void onDestinationSelected(int destination);
+        void onRouteCleared();
+        void onRouteMenuClosed();
+        void onDamageRequested();
+        void onDamageClosed();
+        void onReplayRequested();
+        void onReplayExitRequested();
+        void onReplayToggleRequested();
+        void onReplaySeekRequested(float fraction);
+        void onReplayNudgeRequested(float seconds);
+        void onMainMenuRequested();
+        void onExitRequested();
+        void onReset();
+        void onRepair();
+        void onCamera();
+        void onCameraViewReset();
+        void onMenuClick();
+        void onMenuClicksChanged(boolean enabled);
+        void onQualityChanged(int quality);
+        void onAutoWipersChanged(boolean enabled);
+        void onPaintChanged(int paint);
+        void onControlModeChanged(int mode);
+        void onControlLayoutChanged(int layout);
+        void onTransmissionModeChanged(boolean manual);
+        void onTirePressureChanged(int axle, int coldPressureKpa);
+        void onAbsChanged(boolean enabled);
+        void onTractionControlChanged(boolean enabled);
+        void onStabilityControlChanged(boolean enabled);
+        void onShiftRequested(int direction);
+        void onSteeringSensitivityChanged(float sensitivity);
+        void onSoundVolumeChanged(float volume);
+        void onUpgradeChanged(int part, int level);
+        void onVehicleChanged(int vehicleType);
+    }
+
+    public static final int CONTROLS_BUTTONS = 0;
+    public static final int CONTROLS_WHEEL = 1;
+    public static final int CONTROLS_TILT = 2;
+    public static final int CONTROLS_SLIDER = 3;
+
+    private static final int WHITE = UiCanvas.rgb(236, 247, 249);
+    private static final int MUTED = UiCanvas.rgb(144, 171, 181);
+    private static final int CYAN = UiCanvas.rgb(45, 216, 222);
+    private static final int ORANGE = UiCanvas.rgb(255, 172, 68);
+    private static final int RED = UiCanvas.rgb(248, 103, 91);
+    private static final int PANEL = UiCanvas.argb(222, 12, 28, 36);
+    private static final int PANEL_SOFT = UiCanvas.argb(178, 15, 34, 42);
+    private static final int MAX_UPGRADE_LEVEL = 5;
+    private static final int UPGRADES_PER_PAGE = 6;
+    /** Part IDs stay stable so existing saved garage levels keep their meaning. */
+    private static final int[] UPGRADE_DISPLAY_ORDER = {
+            0, 5, 1, 2, 3, 4,
+            6, 7, 8, 9, 10, 11
+    };
+    private static final String[] UPGRADE_NAMES = {
+            "ENGINE", "TIRES", "SUSPENSION", "BRAKES", "CHASSIS", "TURBO",
+            "ECU", "TRANSMISSION", "DIFFERENTIAL", "AERO", "COOLING", "STEERING"
+    };
+    private static final String[] UPGRADE_DESCRIPTIONS = {
+            "+10% base engine torque per stage",
+            "+7.5% base tire grip per stage; less wear",
+            "+6% spring and damper strength per stage",
+            "+10% hydraulic brake torque per stage; less fade",
+            "Reinforced body resists permanent crash damage",
+            "+8% torque per stage at full boost",
+            "Broader torque band and a higher redline",
+            "Faster shifts with less drivetrain loss",
+            "Puts more drive torque onto gripping wheels",
+            "Adds downforce as speed rises",
+            "Better heat control protects sustained power",
+            "Faster response and more steering angle"
+    };
+    private static final String[] VEHICLE_NAMES = { "SEDAN", "PICKUP", "SPORTS COUPE" };
+    private static final String[] VEHICLE_ROLES = { "BALANCED", "UTILITY", "PERFORMANCE" };
+    private static final String[] COMPASS_POINTS = {
+            "N", "NE", "E", "SE", "S", "SW", "W", "NW"
+    };
+    private static final String[] VEHICLE_FULL_NAMES = {
+            "VALLEY SEDAN", "RIDGELINE PICKUP", "VORTEX COUPE"
+    };
+    private static final String[] VEHICLE_DESCRIPTIONS = {
+            "Balanced road car with independent suspension",
+            "Heavy utility truck built to take harder hits",
+            "Light, quick coupe for top-speed runs"
+    };
+    /** Comparative showroom bars; in-game physics uses each vehicle's full tuning sheet. */
+    private static final float[][] VEHICLE_STATS = {
+            { 0.62f, 0.65f, 0.62f },
+            { 0.44f, 0.49f, 0.83f },
+            { 0.85f, 0.80f, 0.48f }
+    };
+
+    private static final class MapSpawn {
+        final String name, description;
+        final float x, z, yaw;
+
+        MapSpawn(String name, String description, float x, float z, float yaw) {
+            this.name = name;
+            this.description = description;
+            this.x = x;
+            this.z = z;
+            this.yaw = yaw;
+        }
+    }
+
+    private static final MapSpawn[] MAP_SPAWNS = {
+            new MapSpawn("CRASH FACILITY", "Test walls, ramps and the main junction",
+                    0f, 15f, 0f),
+            new MapSpawn("NORTHBOUND HIGHWAY", "Four-lane open straight heading north",
+                    -3.3f, 320f, (float) Math.PI),
+            new MapSpawn("SOUTHBOUND HIGHWAY", "Speed run toward the county crossing",
+                    3.3f, -355f, 0f),
+            new MapSpawn("REST AREA", "Parked beside the fuel stop and services",
+                    RoadNetwork.parkingStallX(3), RoadNetwork.parkingStallZ(3),
+                    RoadNetwork.parkingStallYaw(3)),
+            new MapSpawn("SCENIC ROAD", "Western hillside bend and gravel trail",
+                    RoadNetwork.routePointX(7, 10), RoadNetwork.routePointZ(7, 10),
+                    routeYaw(7, 10)),
+            new MapSpawn("BRIDGE DECK", "Raised road over the four-lane highway",
+                    RoadNetwork.routePointX(5, 5), RoadNetwork.routePointZ(5, 5),
+                    routeYaw(5, 5)),
+            new MapSpawn("NORTH FRONTAGE", "Long asphalt loop back to the highway",
+                    145f, 1100f, (float) Math.PI)
+    };
+
+    static int mapSpawnCount() { return MAP_SPAWNS.length; }
+    static float mapSpawnX(int index) { return MAP_SPAWNS[index].x; }
+    static float mapSpawnZ(int index) { return MAP_SPAWNS[index].z; }
+    static float mapSpawnYaw(int index) { return MAP_SPAWNS[index].yaw; }
+
+    private static float routeYaw(int route, int point) {
+        int next = Math.min(point + 1, RoadNetwork.routePointCount(route) - 1);
+        float dx = RoadNetwork.routePointX(route, next) - RoadNetwork.routePointX(route, point);
+        float dz = RoadNetwork.routePointZ(route, next) - RoadNetwork.routePointZ(route, point);
+        return (float) Math.atan2(dx, -dz);
+    }
+
+    private static final int ROLE_LEFT = 1;
+    private static final int ROLE_RIGHT = 2;
+    private static final int ROLE_WHEEL = 3;
+    private static final int ROLE_GAS = 4;
+    private static final int ROLE_BRAKE = 5;
+    private static final int ROLE_HANDBRAKE = 6;
+    private static final int ROLE_ORBIT = 7;
+    private static final int ROLE_SENSITIVITY = 8;
+    private static final int ROLE_VOLUME = 9;
+    private static final int ROLE_REPLAY_SCRUB = 10;
+    private static final int ROLE_PEDAL_FLOAT = 11;
+    private static final int ROLE_STEERING_SLIDER = 12;
+
+    private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
+        CHALLENGES, SETTINGS,
+        GAME, PAUSED_GAME, PAUSE, REPLAY, ROUTES, DAMAGE }
+
+    private final Simulation simulation;
+    private final GameRenderer renderer;
+    private final Actions actions;
+    private DriveSession driveSession;
+    private HandlingTestArea.Session handlingSession;
+    private GaragePresetCatalog garagePresets;
+    private CrashChallenges challenges;
+    private RouteNavigator navigator;
+    private DamageReport damageReport;
+    private ReplayBuffer replayBuffer;
+    private ReplayBuffer.Frame replayUiFrame;
+    private boolean replayRunning;
+    private final Runnable invalidateCallback;
+    private final PointerMap pointers = new PointerMap();
+    private static final int face = UiCanvas.FONT_REGULAR;
+    private static final int faceBold = UiCanvas.FONT_BOLD;
+    private static final int faceNarrow = UiCanvas.FONT_NARROW;
+    private String platformBadge = "ANDROID  \u2022  FREE DRIVE";
+    private String exitButtonTitle = "EXIT";
+    private String exitButtonSubtitle = "CLOSE GAME";
+    private int viewWidth;
+    private int viewHeight;
+
+    private Screen screen = Screen.MAIN;
+    private Screen garageReturnScreen = Screen.MAIN;
+    private int vehicleType;
+    private int selectedMapSpawn;
+    private int selectedChallenge;
+    private int upgradePage;
+    private int quality = 2;
+    private boolean autoWipersEnabled = true;
+    private boolean menuClicksEnabled = true;
+    private int paintIndex;
+    private int selectedHandlingMode;
+    private int activePresetSlot = -1;
+    private int controlMode = CONTROLS_BUTTONS;
+    private int controlLayout = 1;
+    private boolean manualGearbox;
+    private int frontColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
+    private int rearColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
+    private boolean absEnabled = true;
+    private boolean tractionControlEnabled = true;
+    private boolean stabilityControlEnabled = true;
+    private final float[] brakeRotorC = new float[4];
+    private float brakeFluidC;
+    private float brakePedalFactor = 1f;
+    private float sensitivity = 0.68f;
+    private float volume = 0.8f;
+    private final int[] upgradeLevels = new int[12];
+    private final float[] trafficMapCoordinates;
+    private float tiltSteer;
+    private float wheelSteer;
+    private float sliderSteer;
+    private boolean leftPressed;
+    private boolean rightPressed;
+    private boolean gasPressed;
+    private boolean brakePressed;
+    private boolean handbrakePressed;
+    private float lastOrbitX;
+    private float lastOrbitY;
+    private float unitsPerPixel = 1f;
+    private float canvasWidth = 2400f;
+    private float canvasHeight = 1080f;
+    private int safeLeftPixels;
+    private int safeTopPixels;
+    private int safeRightPixels;
+    private int safeBottomPixels;
+
+    public HudOverlay(Simulation simulation, GameRenderer renderer, Actions actions,
+                      Runnable invalidateCallback) {
+        this.simulation = simulation;
+        this.renderer = renderer;
+        this.actions = actions;
+        this.invalidateCallback = invalidateCallback;
+        this.trafficMapCoordinates = new float[simulation.trafficCars.length * 2];
+    }
+
+    public void setPlatformBadge(String badge) {
+        if (badge != null) {
+            this.platformBadge = badge;
+            invalidate();
+        }
+    }
+
+    public void setExitButton(String title, String subtitle) {
+        if (title != null) this.exitButtonTitle = title;
+        if (subtitle != null) this.exitButtonSubtitle = subtitle;
+        invalidate();
+    }
+
+    private void invalidate() {
+        if (invalidateCallback != null) invalidateCallback.run();
+    }
+
+    public void setSettings(int quality, int paintIndex, int controlMode, int controlLayout,
+                            float sensitivity, float volume, boolean manualGearbox,
+                            boolean autoWipersEnabled, boolean menuClicksEnabled) {
+        this.quality = Math.max(0, Math.min(2, quality));
+        this.paintIndex = Math.max(0, Math.min(4, paintIndex));
+        this.controlMode = Math.max(0, Math.min(CONTROLS_SLIDER, controlMode));
+        this.controlLayout = Math.max(0, Math.min(2, controlLayout));
+        this.sensitivity = clamp(sensitivity, 0f, 1f);
+        this.volume = clamp(volume, 0f, 1f);
+        this.manualGearbox = manualGearbox;
+        this.autoWipersEnabled = autoWipersEnabled;
+        this.menuClicksEnabled = menuClicksEnabled;
+        invalidate();
+    }
+
+    public int getQuality() { return quality; }
+    public boolean areAutoWipersEnabled() { return autoWipersEnabled; }
+    public boolean areMenuClicksEnabled() { return menuClicksEnabled; }
+    public int getPaintIndex() { return paintIndex; }
+    public void setPaintIndex(int paint) {
+        paintIndex = Math.max(0, Math.min(4, paint));
+        invalidate();
+    }
+    public int getControlMode() { return controlMode; }
+    public boolean isDriving() { return screen == Screen.GAME; }
+    public boolean isReplaying() { return screen == Screen.REPLAY; }
+    public boolean isPaused() { return screen == Screen.PAUSED_GAME || screen == Screen.PAUSE; }
+    public boolean isPausedView() { return screen == Screen.PAUSED_GAME; }
+    public boolean isOnRouteMenu() { return screen == Screen.ROUTES; }
+    public boolean isOnDamageMenu() { return screen == Screen.DAMAGE; }
+    public boolean isOnMainMenu() { return screen == Screen.MAIN; }
+    public boolean isOnUpgradeMenu() { return screen == Screen.UPGRADES; }
+    public boolean isOnGarage() { return screen == Screen.GARAGE; }
+    public boolean isOnSetup() { return screen == Screen.SETUP; }
+    public boolean isOnPresets() { return screen == Screen.PRESETS; }
+    public boolean isOnHandlingMenu() { return screen == Screen.HANDLING; }
+    public float getSoundVolume() { return volume; }
+
+    /** Keep every visible control and its touch target outside camera cutouts. */
+    public void setSafeInsets(int left, int top, int right, int bottom) {
+        left = Math.max(0, left);
+        top = Math.max(0, top);
+        right = Math.max(0, right);
+        bottom = Math.max(0, bottom);
+        if (safeLeftPixels == left && safeTopPixels == top
+                && safeRightPixels == right && safeBottomPixels == bottom) return;
+        safeLeftPixels = left;
+        safeTopPixels = top;
+        safeRightPixels = right;
+        safeBottomPixels = bottom;
+        pointers.clear();
+        wheelSteer = 0f;
+        sliderSteer = 0f;
+        updatePressedStates();
+        invalidate();
+    }
+
+    public void setDriveSession(DriveSession session) {
+        driveSession = session;
+        invalidate();
+    }
+
+    public void setHandlingSession(HandlingTestArea.Session session) {
+        handlingSession = session;
+        invalidate();
+    }
+
+    public void setGaragePresets(GaragePresetCatalog presets) {
+        garagePresets = presets;
+        invalidate();
+    }
+
+    public void setActivePresetSlot(int slot) {
+        activePresetSlot = slot;
+        invalidate();
+    }
+
+    public void setChallenges(CrashChallenges value) {
+        challenges = value;
+        invalidate();
+    }
+
+    public void setRouteNavigator(RouteNavigator value) {
+        navigator = value;
+        invalidate();
+    }
+
+    public void setDamageReport(DamageReport value) {
+        damageReport = value;
+        invalidate();
+    }
+
+    public void setReplayBuffer(ReplayBuffer value) {
+        replayBuffer = value;
+        replayUiFrame = value == null ? null : value.newFrame();
+        invalidate();
+    }
+
+    public void setReplayRunning(boolean value) {
+        if (replayRunning == value) return;
+        replayRunning = value;
+        invalidate();
+    }
+
+    public void setTiltSteer(float value) {
+        tiltSteer = clamp(value, -1f, 1f);
+    }
+
+    public void showGame() { changeScreen(Screen.GAME); }
+    public void showPausedView() { changeScreen(Screen.PAUSED_GAME); }
+    public void showReplay() { changeScreen(Screen.REPLAY); }
+    public void showRouteMenu() { changeScreen(Screen.ROUTES); }
+    public void showDamageMenu() { changeScreen(Screen.DAMAGE); }
+    public void showPauseMenu() { changeScreen(Screen.PAUSE); }
+    public void showMainMenu() { changeScreen(Screen.MAIN); }
+    public void showGarage() {
+        if (screen == Screen.PAUSE) garageReturnScreen = Screen.PAUSE;
+        else if (screen == Screen.MAIN) garageReturnScreen = Screen.MAIN;
+        changeScreen(Screen.GARAGE);
+    }
+    public void closeGarage() { changeScreen(garageReturnScreen); }
+
+    public void setVehicleType(int type) {
+        vehicleType = Math.max(0, Math.min(2, type));
+        invalidate();
+    }
+
+    public void setVehicleSetup(int frontColdPressureKpa, int rearColdPressureKpa,
+                                boolean absEnabled, boolean tractionControlEnabled,
+                                boolean stabilityControlEnabled) {
+        this.frontColdPressureKpa = VehicleSetup.normalizePressure(frontColdPressureKpa);
+        this.rearColdPressureKpa = VehicleSetup.normalizePressure(rearColdPressureKpa);
+        this.absEnabled = absEnabled;
+        this.tractionControlEnabled = tractionControlEnabled;
+        this.stabilityControlEnabled = stabilityControlEnabled;
+        invalidate();
+    }
+
+    private void changePressure(int axle, int stepDirection) {
+        int oldPressure = axle == 0 ? frontColdPressureKpa : rearColdPressureKpa;
+        int nextPressure = VehicleSetup.normalizePressure(oldPressure
+                + stepDirection * VehicleSetup.PRESSURE_STEP_KPA);
+        if (nextPressure == oldPressure) return;
+        menuClick();
+        if (axle == 0) frontColdPressureKpa = nextPressure;
+        else rearColdPressureKpa = nextPressure;
+        actions.onTirePressureChanged(axle, nextPressure);
+        invalidate();
+    }
+
+    public void captureBrakeInspection(BrakeModel.State brakes) {
+        System.arraycopy(brakes.rotorC, 0, brakeRotorC, 0, brakeRotorC.length);
+        brakeFluidC = brakes.fluidC;
+        brakePedalFactor = brakes.pedalFactor;
+        invalidate();
+    }
+
+    public void setUpgradeLevels(int[] levels) {
+        for (int i = 0; i < upgradeLevels.length && i < levels.length; i++) {
+            upgradeLevels[i] = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, levels[i]));
+        }
+        invalidate();
+    }
+
+    public void fillControls(Simulation.Controls out) {
+        float rawSteer;
+        if (controlMode == CONTROLS_WHEEL) rawSteer = wheelSteer;
+        else if (controlMode == CONTROLS_TILT) rawSteer = tiltSteer;
+        else if (controlMode == CONTROLS_SLIDER) rawSteer = sliderSteer;
+        else rawSteer = (rightPressed ? 1f : 0f) - (leftPressed ? 1f : 0f);
+        out.steer = clamp(rawSteer * (0.65f + sensitivity), -1f, 1f);
+        out.throttle = gasPressed ? 1f : 0f;
+        out.brake = brakePressed ? 1f : 0f;
+        out.handbrake = handbrakePressed ? 1f : 0f;
+    }
+
+    /** Android may stop delivering pointer-up events when another window takes focus. */
+    public void releaseTransientControls() {
+        pointers.clear();
+        wheelSteer = 0f;
+        sliderSteer = 0f;
+        tiltSteer = 0f;
+        updatePressedStates();
+        invalidate();
+    }
+
+    private void changeScreen(Screen next) {
+        screen = next;
+        pointers.clear();
+        wheelSteer = 0f;
+        sliderSteer = 0f;
+        updatePressedStates();
+        invalidate();
+    }
+
+    public void draw(UiCanvas canvas, int widthPx, int heightPx) {
+        this.viewWidth = widthPx;
+        this.viewHeight = heightPx;
+        float scale = viewportScale();
+        if (scale <= 0f) return;
+        unitsPerPixel = 1f / scale;
+        canvasWidth = (viewWidth - safeLeftPixels - safeRightPixels) * unitsPerPixel;
+        canvasHeight = (viewHeight - safeTopPixels - safeBottomPixels) * unitsPerPixel;
+        if (screen != Screen.GAME && screen != Screen.PAUSED_GAME
+                && screen != Screen.REPLAY
+                && (safeLeftPixels | safeTopPixels | safeRightPixels | safeBottomPixels) != 0) {
+            canvas.fillLinearGradient(0f, 0f, viewWidth, viewHeight,
+                    UiCanvas.argb(242, 6, 20, 29), UiCanvas.argb(206, 10, 33, 41),
+                    0f, 0f, viewWidth, viewHeight);
+        }
+        canvas.save();
+        canvas.translate(safeLeftPixels, safeTopPixels);
+        canvas.scale(scale, scale);
+        if (screen == Screen.GAME) {
+            drawHud(canvas);
+        } else if (screen == Screen.PAUSED_GAME) {
+            drawPausedView(canvas);
+        } else if (screen == Screen.REPLAY) {
+            drawReplay(canvas);
+        } else {
+            drawMenuBackground(canvas);
+            switch (screen) {
+                case MAIN: drawMainMenu(canvas); break;
+                case GARAGE: drawGarage(canvas); break;
+                case PRESETS: drawPresets(canvas); break;
+                case SETUP: drawSetup(canvas); break;
+                case UPGRADES: drawUpgrades(canvas); break;
+                case MAP: drawMap(canvas); break;
+                case HANDLING: drawHandlingMenu(canvas); break;
+                case CHALLENGES: drawChallengeMenu(canvas); break;
+                case SETTINGS: drawSettings(canvas); break;
+                case PAUSE: drawPauseMenu(canvas); break;
+                case ROUTES: drawRouteMenu(canvas); break;
+                case DAMAGE: drawDamageMenu(canvas); break;
+                default: break;
+            }
+        }
+        canvas.restore();
+    }
+
+    private float viewportScale() {
+        float width = viewWidth - safeLeftPixels - safeRightPixels;
+        float height = viewHeight - safeTopPixels - safeBottomPixels;
+        if (width <= 0f || height <= 0f) return 0f;
+        return Math.min(width / 2400f, height / 1080f);
+    }
+
+    private void drawMenuBackground(UiCanvas canvas) {
+        canvas.fillLinearGradient(0f, 0f, canvasWidth, canvasHeight,
+                UiCanvas.argb(242, 6, 20, 29), UiCanvas.argb(206, 10, 33, 41),
+                0f, 0f, canvasWidth, canvasHeight);
+        fill(canvas, 0f, 0f, 12f, canvasHeight, CYAN);
+        fill(canvas, 70f, 1030f, canvasWidth - 70f, 1034f, UiCanvas.argb(125, 45, 216, 222));
+        label(canvas, "IMPACT VALLEY", 90f, 100f, 55f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, "MOBILE  /  OPEN WORLD CRASH LAB", 92f, 142f, 21f, CYAN, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, platformBadge, canvasWidth - 82f, 96f, 21f, MUTED,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+    }
+
+    private void drawMainMenu(UiCanvas canvas) {
+        label(canvas, "DRIVE. TEST. DEFORM.", 94f, 260f, 58f, WHITE, faceNarrow,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "A connected proving ground for vehicle dynamics and impact testing.",
+                96f, 302f, 25f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        menuButton(canvas, 95f, 352f, 940f, 440f, "PLAY", "OPEN FREE DRIVE", true);
+        menuButton(canvas, 95f, 451f, 940f, 539f, "GARAGE", "VEHICLE + PAINT", false);
+        menuButton(canvas, 95f, 550f, 940f, 638f, "MAP", "CHOOSE A STARTING ROAD", false);
+        menuButton(canvas, 95f, 649f, 940f, 737f, "CHALLENGES", "CRASH + DRIVING TESTS", false);
+        menuButton(canvas, 95f, 748f, 940f, 836f, "SETTINGS", "CONTROLS + GRAPHICS", false);
+        menuButton(canvas, 95f, 847f, 940f, 935f, exitButtonTitle, exitButtonSubtitle, false);
+
+        float x = Math.max(1090f, canvasWidth - 1090f);
+        round(canvas, x, 330f, canvasWidth - 95f, 925f, 34f, PANEL_SOFT);
+        strokeRound(canvas, x, 330f, canvasWidth - 95f, 925f, 34f,
+                UiCanvas.argb(105, 45, 216, 222), 2f);
+        label(canvas, "THE TEST GROUNDS", x + 50f, 410f, 37f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "CRASH FACILITY", x + 50f, 485f, 25f, CYAN, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "Walls  •  ramps  •  barriers", x + 50f, 520f, 23f, MUTED, face,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "ROAD NETWORK", x + 50f, 595f, 25f, CYAN, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "Long straights  •  junctions  •  AI traffic", x + 50f, 630f, 23f, MUTED,
+                face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "ROUGH TERRAIN", x + 50f, 705f, 25f, CYAN, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "Dirt  •  hills  •  jumps", x + 50f, 740f, 23f, MUTED, face,
+                UiCanvas.ALIGN_LEFT);
+        pill(canvas, x + 50f, 792f, canvasWidth - 145f, 884f,
+                "HANDLING TEST AREA", true);
+    }
+
+    private void drawGarage(UiCanvas canvas) {
+        label(canvas, "GARAGE", 92f, 245f, 68f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
+        round(canvas, 90f, 290f, 1110f, 935f, 32f, PANEL_SOFT);
+        label(canvas, "SELECT VEHICLE", 142f, 323f, 21f, MUTED, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        for (int type = 0; type < VEHICLE_NAMES.length; type++) {
+            float left = 135f + type * 312f;
+            float right = left + 292f;
+            boolean selected = vehicleType == type;
+            round(canvas, left, 340f, right, 456f, 17f,
+                    selected ? UiCanvas.argb(222, 20, 85, 93) : PANEL);
+            strokeRound(canvas, left, 340f, right, 456f, 17f,
+                    selected ? CYAN : UiCanvas.argb(92, 91, 139, 148),
+                    selected ? 4f : 2f);
+            label(canvas, VEHICLE_NAMES[type], left + 146f, 390f, 27f, WHITE,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, VEHICLE_ROLES[type], left + 146f, 428f, 19f,
+                    selected ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+        label(canvas, VEHICLE_FULL_NAMES[vehicleType], 145f, 518f, 35f, CYAN,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, VEHICLE_DESCRIPTIONS[vehicleType], 145f, 557f, 22f,
+                WHITE, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Each vehicle keeps its own installed upgrade stages.",
+                145f, 591f, 19f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "COMPARATIVE PERFORMANCE", 145f, 621f, 17f,
+                MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        float[] stats = VEHICLE_STATS[vehicleType];
+        drawStat(canvas, 145f, 656f, "ACCELERATION", Math.min(1f,
+                stats[0] + 0.018f * (upgradeLevels[0] + upgradeLevels[5])
+                        + 0.012f * (upgradeLevels[6] + upgradeLevels[7]
+                        + upgradeLevels[8])));
+        drawStat(canvas, 145f, 718f, "HANDLING", Math.min(1f,
+                stats[1] + 0.016f * (upgradeLevels[1] + upgradeLevels[2]
+                        + upgradeLevels[11]) + 0.012f * (upgradeLevels[8]
+                        + upgradeLevels[9])));
+        drawStat(canvas, 145f, 780f, "STRUCTURE", Math.min(1f,
+                stats[2] + 0.055f * upgradeLevels[4]));
+        pill(canvas, 145f, 820f, 505f, 900f, "UPGRADE PARTS", true);
+        pill(canvas, 525f, 820f, 900f, 900f, "TIRE + DRIVER SETUP", false);
+
+        float rightX = Math.max(1200f, canvasWidth - 1120f);
+        round(canvas, rightX, 290f, canvasWidth - 90f, 935f, 32f, PANEL_SOFT);
+        label(canvas, "PAINT", rightX + 54f, 369f, 38f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "Choose an exterior finish", rightX + 54f, 415f, 24f, MUTED,
+                face, UiCanvas.ALIGN_LEFT);
+        float paintRadius = paintCircleRadius(rightX);
+        for (int i = 0; i < 5; i++) {
+            float cx = paintCircleX(rightX, i);
+            float cy = 520f;
+            circle(canvas, cx, cy, paintRadius, palette(i));
+            circleStroke(canvas, cx, cy, paintRadius + 8f, i == paintIndex ? CYAN :
+                    UiCanvas.argb(85, 236, 247, 249), i == paintIndex ? 6f : 2f);
+        }
+        label(canvas, paintName(paintIndex), rightX + 55f, 620f, 29f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        pill(canvas, rightX + 52f, 700f, rightX + 310f, 782f, "RESET", false);
+        pill(canvas, rightX + 330f, 700f, rightX + 588f, 782f, "REPAIR", false);
+        pill(canvas, rightX + 608f, 700f, rightX + 936f, 782f, "TUNE PRESETS", true);
+        label(canvas, "Reset returns the car to spawn.", rightX + 55f, 842f,
+                20f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Repair clears persistent damage.", rightX + 55f, 874f,
+                20f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
+    }
+
+    private void drawPresets(UiCanvas canvas) {
+        label(canvas, "TUNE PRESETS", 92f, 235f, 66f, WHITE, faceNarrow,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, VEHICLE_FULL_NAMES[vehicleType]
+                        + "  •  Save three setups and compare measured test results.",
+                96f, 273f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
+            float top = 300f + slot * 207f;
+            GaragePresetCatalog.Preset preset = garagePresets == null ? null
+                    : garagePresets.get(vehicleType, slot);
+            boolean active = slot == activePresetSlot;
+            round(canvas, 90f, top, canvasWidth - 90f, top + 185f, 25f,
+                    active ? UiCanvas.argb(210, 16, 66, 72) : PANEL_SOFT);
+            strokeRound(canvas, 90f, top, canvasWidth - 90f, top + 185f, 25f,
+                    active ? CYAN : UiCanvas.argb(80, 91, 139, 148), active ? 3f : 1f);
+            label(canvas, "SLOT " + (slot + 1) + (active ? "  /  ACTIVE" : ""),
+                    125f, top + 45f, 28f, active ? CYAN : WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            if (preset == null) {
+                label(canvas, "Empty  •  Save your current parts, tire setup and paint.",
+                        125f, top + 96f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+            } else {
+                int installedStages = 0;
+                for (int level : preset.upgrades) installedStages += level;
+                label(canvas, installedStages + " installed stages  •  "
+                                + preset.frontPressureKpa + "/"
+                                + preset.rearPressureKpa + " kPa  •  "
+                                + (preset.abs ? "ABS " : "")
+                                + (preset.tractionControl ? "TC " : "")
+                                + (preset.stabilityControl ? "ESC" : ""),
+                        125f, top + 87f, 21f, WHITE, face, UiCanvas.ALIGN_LEFT);
+                label(canvas, "0–100 " + presetTime(preset.zeroTo100Seconds)
+                                + "     100–0 " + presetDistance(preset.brake100to0Meters)
+                                + "     SLALOM " + presetTime(preset.slalomSeconds)
+                                + "     SKIDPAD " + presetScore(preset.skidpadScore),
+                        125f, top + 138f, 20f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+            }
+            float right = canvasWidth - 120f;
+            pill(canvas, right - 540f, top + 53f, right - 295f, top + 128f,
+                    "SAVE", false);
+            pill(canvas, right - 270f, top + 53f, right, top + 128f,
+                    "LOAD", preset != null);
+        }
+        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f,
+                "BACK", false);
+    }
+
+    private static String presetTime(float value) {
+        return value > 0f && Float.isFinite(value)
+                ? Math.round(value * 10f) / 10f + "s" : "--";
+    }
+
+    private static String presetDistance(float value) {
+        return value > 0f && Float.isFinite(value)
+                ? Math.round(value) + "m" : "--";
+    }
+
+    private static String presetScore(float value) {
+        return value >= 0f && Float.isFinite(value)
+                ? String.valueOf(Math.round(value)) : "--";
+    }
+
+    private void drawHandlingMenu(UiCanvas canvas) {
+        label(canvas, "HANDLING TEST AREA", 92f, 235f, 66f, WHITE,
+                faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Measured runs on dedicated asphalt. Use the same car tune to compare setups.",
+                96f, 273f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        String[] names = { "DRAG STRIP", "SKIDPAD", "SLALOM" };
+        String[] descriptions = {
+                "Straight acceleration to 100 and 200 km/h, then brake to a stop.",
+                "Circle at the grip limit and measure sustained control.",
+                "Thread nine marked gates without crossing the wrong side."
+        };
+        for (int mode = 0; mode < 3; mode++) {
+            float top = 315f + mode * 188f;
+            boolean selected = selectedHandlingMode == mode;
+            round(canvas, 95f, top, 1130f, top + 165f, 25f,
+                    selected ? UiCanvas.argb(210, 20, 85, 93) : PANEL_SOFT);
+            strokeRound(canvas, 95f, top, 1130f, top + 165f, 25f,
+                    selected ? CYAN : UiCanvas.argb(80, 91, 139, 148), selected ? 3f : 1f);
+            label(canvas, names[mode], 145f, top + 62f, 32f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, descriptions[mode], 145f, top + 113f, 21f,
+                    selected ? CYAN : MUTED, face, UiCanvas.ALIGN_LEFT);
+        }
+        float panelLeft = Math.max(1210f, canvasWidth - 1160f);
+        round(canvas, panelLeft, 315f, canvasWidth - 95f, 856f, 30f, PANEL_SOFT);
+        label(canvas, "PROVING GROUND", panelLeft + 55f, 395f, 35f,
+                WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, names[selectedHandlingMode], panelLeft + 55f, 477f,
+                30f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Live HUD: time, speed, tire slip and ESC intervention.",
+                panelLeft + 55f, 535f, 23f, WHITE, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Results are saved to the active garage preset.",
+                panelLeft + 55f, 578f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, panelLeft + 55f, 715f, canvasWidth - 150f, 815f,
+                "START TEST", true);
+        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f,
+                "BACK", false);
+    }
+
+    private void drawSetup(UiCanvas canvas) {
+        label(canvas, "VEHICLE SETUP", 92f, 220f, 67f, WHITE,
+                faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Cold tire targets and driver assists are shared by all three cars.",
+                96f, 261f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        round(canvas, 90f, 290f, canvasWidth - 90f, 920f, 30f, PANEL_SOFT);
+
+        drawPressureSetup(canvas, 0, 365f, "FRONT AXLE", frontColdPressureKpa);
+        drawPressureSetup(canvas, 1, 590f, "REAR AXLE", rearColdPressureKpa);
+        label(canvas, "230–250 kPa gives the best modeled grip. Below 190 adds rolling drag;",
+                155f, 851f, 20f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "above 260 gradually reduces grip. Road heat raises live pressure.",
+                155f, 881f, 20f, MUTED, face, UiCanvas.ALIGN_LEFT);
+
+        round(canvas, 1215f, 345f, canvasWidth - 130f, 885f, 23f, PANEL);
+        label(canvas, "DRIVER ASSISTS", 1255f, 399f, 30f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        fill(canvas, 1255f, 419f, canvasWidth - 170f, 421f,
+                UiCanvas.argb(115, 132, 177, 183));
+        label(canvas, "ANTI-LOCK BRAKES", 1265f, 470f, 27f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "ON modulates braking to limit wheel lockup.",
+                1265f, 507f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "OFF allows long skids but reduces steering in hard stops.",
+                1265f, 534f, 19f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, canvasWidth - 380f, 441f, canvasWidth - 170f, 519f,
+                absEnabled ? "ABS ON" : "ABS OFF", absEnabled);
+        label(canvas, "TRACTION CONTROL", 1265f, 610f, 27f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "ON cuts torque when the driven wheels spin.",
+                1265f, 647f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "OFF permits burnouts and demands careful throttle.",
+                1265f, 674f, 19f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, canvasWidth - 380f, 581f, canvasWidth - 170f, 659f,
+                tractionControlEnabled ? "TC ON" : "TC OFF", tractionControlEnabled);
+        label(canvas, "STABILITY CONTROL", 1265f, 750f, 27f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "ON brakes individual wheels to calm a slide.",
+                1265f, 787f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, "OFF allows deliberate drifts with less correction.",
+                1265f, 814f, 19f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, canvasWidth - 380f, 721f, canvasWidth - 170f, 799f,
+                stabilityControlEnabled ? "ESC ON" : "ESC OFF",
+                stabilityControlEnabled);
+        label(canvas, "Settings persist through reset, repair and vehicle changes.",
+                1265f, 863f, 19f, CYAN, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, 90f, canvasHeight - 130f, 355f,
+                canvasHeight - 49f, "BACK", false);
+    }
+
+    private void drawPressureSetup(UiCanvas canvas, int axle, float top,
+                                   String axleName, int coldKpa) {
+        round(canvas, 130f, top, 1135f, top + 210f, 22f, PANEL);
+        label(canvas, axleName, 165f, top + 49f, 29f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        float[] live = simulation.car.tires.pressureKpa;
+        int liveLeft = Math.round(live[axle * 2]);
+        int liveRight = Math.round(live[axle * 2 + 1]);
+        label(canvas, "LIVE " + liveLeft + " / " + liveRight + " KPA",
+                165f, top + 88f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, coldKpa + " KPA COLD", 165f, top + 159f, 36f, CYAN,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        pill(canvas, 775f, top + 113f, 915f, top + 190f, "−",
+                coldKpa > VehicleSetup.MIN_PRESSURE_KPA);
+        pill(canvas, 950f, top + 113f, 1090f, top + 190f, "+",
+                coldKpa < VehicleSetup.MAX_PRESSURE_KPA);
+    }
+
+    private void drawUpgrades(UiCanvas canvas) {
+        label(canvas, "VEHICLE UPGRADES", 92f, 242f, 67f, WHITE, faceNarrow,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "Twelve systems · five stages each · saved per vehicle",
+                95f, 282f, 24f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, upgradePage == 0 ? "POWER + CHASSIS" : "CONTROL + ENDURANCE",
+                canvasWidth - 95f, 281f, 22f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+        for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
+            int part = UPGRADE_DISPLAY_ORDER[upgradePage * UPGRADES_PER_PAGE + row];
+            float top = 315f + row * 100f;
+            round(canvas, 90f, top, canvasWidth - 90f, top + 88f, 20f, PANEL_SOFT);
+            label(canvas, UPGRADE_NAMES[part], 140f, top + 37f, 29f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, UPGRADE_DESCRIPTIONS[part], 142f, top + 69f, 19f,
+                    MUTED, face, UiCanvas.ALIGN_LEFT);
+            float meterX = canvasWidth - 1270f;
+            for (int stage = 0; stage < MAX_UPGRADE_LEVEL; stage++) {
+                int color = stage < upgradeLevels[part] ? CYAN : UiCanvas.argb(85, 144, 171, 181);
+                round(canvas, meterX + stage * 104f, top + 42f,
+                        meterX + stage * 104f + 88f, top + 54f, 6f, color);
+            }
+            String stageLabel = upgradeLevels[part] == 0 ? "STOCK" :
+                    "STAGE " + upgradeLevels[part] + " / " + MAX_UPGRADE_LEVEL;
+            label(canvas, stageLabel, canvasWidth - 535f, top + 55f,
+                    25f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+            upgradeStep(canvas, canvasWidth - 480f, top + 10f,
+                    canvasWidth - 335f, top + 79f, "−", upgradeLevels[part] > 0);
+            upgradeStep(canvas, canvasWidth - 285f, top + 10f,
+                    canvasWidth - 140f, top + 79f, "+",
+                    upgradeLevels[part] < MAX_UPGRADE_LEVEL);
+        }
+        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
+        label(canvas, "PAGE " + (upgradePage + 1) + " / 2",
+                canvasWidth - 705f, canvasHeight - 79f, 22f, MUTED,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+        upgradeStep(canvas, canvasWidth - 650f, canvasHeight - 130f,
+                canvasWidth - 400f, canvasHeight - 49f, "PREV", upgradePage > 0);
+        upgradeStep(canvas, canvasWidth - 365f, canvasHeight - 130f,
+                canvasWidth - 90f, canvasHeight - 49f, "NEXT", upgradePage < 1);
+    }
+
+    private void drawMap(UiCanvas canvas) {
+        label(canvas, "MAP SELECTION", 92f, 245f, 68f, WHITE, faceNarrow,
+                UiCanvas.ALIGN_LEFT);
+        round(canvas, 90f, 290f, canvasWidth - 90f, 922f, 34f, PANEL_SOFT);
+        float mapX = 150f;
+        float mapY = 345f;
+        float mapW = Math.min(1100f, canvasWidth * .47f);
+        float mapH = 510f;
+        round(canvas, mapX, mapY, mapX + mapW, mapY + mapH, 28f,
+                UiCanvas.rgb(32, 67, 65));
+        canvas.save();
+        canvas.clipRect(mapX + 8f, mapY + 8f, mapX + mapW - 8f,
+                mapY + mapH - 8f);
+        // The long highway is analytic; every branch below uses the same indexed
+        // centerline points as RoadNetwork and the 3D world renderer.
+        float highwayX = mapScreenX(0f, mapX, mapW);
+        line(canvas, highwayX, mapY, highwayX, mapY + mapH,
+                UiCanvas.rgb(31, 46, 49), 53f);
+        line(canvas, highwayX, mapY, highwayX, mapY + mapH,
+                UiCanvas.rgb(65, 80, 84), 44f);
+        for (float z = -900f; z < 1800f; z += 70f) {
+            float y0 = mapScreenY(z, mapY, mapH);
+            float y1 = mapScreenY(z + 30f, mapY, mapH);
+            line(canvas, highwayX - 10f, y0, highwayX - 10f, y1,
+                    UiCanvas.argb(155, 229, 234, 230), 2f);
+            line(canvas, highwayX + 10f, y0, highwayX + 10f, y1,
+                    UiCanvas.argb(155, 229, 234, 230), 2f);
+        }
+        line(canvas, highwayX, mapY, highwayX, mapY + mapH, ORANGE, 2.5f);
+        float lotLeft = mapScreenX(RoadNetwork.REST_X - RoadNetwork.REST_HALF_X,
+                mapX, mapW);
+        float lotRight = mapScreenX(RoadNetwork.REST_X + RoadNetwork.REST_HALF_X,
+                mapX, mapW);
+        float lotTop = mapScreenY(RoadNetwork.REST_Z + RoadNetwork.REST_HALF_Z,
+                mapY, mapH);
+        float lotBottom = mapScreenY(RoadNetwork.REST_Z - RoadNetwork.REST_HALF_Z,
+                mapY, mapH);
+        round(canvas, lotLeft, lotTop, lotRight, lotBottom, 7f,
+                UiCanvas.rgb(81, 91, 91));
+        for (int route = 0; route < RoadNetwork.routeCount(); route++) {
+            if (RoadNetwork.routeKind(route) != RoadNetwork.COUNTY_BRIDGE)
+                drawOverviewRoute(canvas, route, mapX, mapY, mapW, mapH);
+        }
+        // County Road crosses on a separate raised deck and reads above the highway.
+        for (int route = 0; route < RoadNetwork.routeCount(); route++) {
+            if (RoadNetwork.routeKind(route) == RoadNetwork.COUNTY_BRIDGE)
+                drawOverviewRoute(canvas, route, mapX, mapY, mapW, mapH);
+        }
+        for (int i = 0; i < MAP_SPAWNS.length; i++) {
+            MapSpawn spawn = MAP_SPAWNS[i];
+            float markerX = mapScreenX(spawn.x, mapX, mapW);
+            float markerY = mapScreenY(spawn.z, mapY, mapH);
+            boolean selected = i == selectedMapSpawn;
+            circle(canvas, markerX, markerY, selected ? 19f : 15f,
+                    selected ? CYAN : UiCanvas.rgb(228, 244, 244));
+            circleStroke(canvas, markerX, markerY, selected ? 24f : 19f,
+                    selected ? WHITE : UiCanvas.argb(160, 8, 26, 31), 2.5f);
+            label(canvas, String.valueOf(i + 1), markerX, markerY + 6.5f,
+                    19f, UiCanvas.rgb(6, 30, 38), faceBold, UiCanvas.ALIGN_CENTER);
+        }
+        canvas.restore();
+        label(canvas, "N ↑", mapX + mapW - 50f, mapY + 42f, 22f,
+                WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, "CRASH LAB", mapScreenX(-45f, mapX, mapW) - 105f,
+                mapScreenY(15f, mapY, mapH) - 24f, 20f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "WEST SCENIC", mapScreenX(-175f, mapX, mapW) - 40f,
+                mapScreenY(-320f, mapY, mapH), 20f, WHITE,
+                faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, "GRAVEL TRAIL", mapScreenX(-65f, mapX, mapW) - 80f,
+                mapScreenY(-215f, mapY, mapH), 18f, ORANGE,
+                faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, "REST AREA", mapScreenX(RoadNetwork.REST_X, mapX, mapW),
+                mapScreenY(RoadNetwork.REST_Z, mapY, mapH) - 37f, 18f,
+                WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, "EAST SERVICE", mapScreenX(145f, mapX, mapW) + 62f,
+                mapScreenY(-365f, mapY, mapH), 18f, WHITE,
+                faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, "COUNTY BRIDGE", mapScreenX(-175f, mapX, mapW),
+                mapScreenY(RoadNetwork.BRIDGE_Z, mapY, mapH) - 19f,
+                19f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, "NORTH FRONTAGE", mapScreenX(145f, mapX, mapW) - 20f,
+                mapScreenY(1100f, mapY, mapH) - 28f, 18f, WHITE,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "ROUTE OVERVIEW  •  SELECT A NUMBER OR A START BELOW",
+                mapX + 18f, 887f, 18f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        float tx = mapX + mapW + 90f;
+        float right = canvasWidth - 150f;
+        label(canvas, "CHOOSE A START", tx, 399f, 39f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Long highway, frontage loop, scenic roads and bridge",
+                tx, 431f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        for (int i = 0; i < MAP_SPAWNS.length; i++) {
+            MapSpawn spawn = MAP_SPAWNS[i];
+            float top = 446f + i * 48f;
+            boolean selected = i == selectedMapSpawn;
+            round(canvas, tx, top, right, top + 46f, 12f,
+                    selected ? UiCanvas.argb(222, 23, 84, 90) : PANEL);
+            if (selected) strokeRound(canvas, tx, top, right, top + 46f,
+                    12f, CYAN, 2.5f);
+            label(canvas, String.valueOf(i + 1) + "  " + spawn.name,
+                    tx + 20f, top + 21f, 20f,
+                    selected ? CYAN : WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, spawn.description, tx + 20f, top + 41f, 16f,
+                    MUTED, face, UiCanvas.ALIGN_LEFT);
+        }
+        pill(canvas, tx, 807f, right, 887f, "DRIVE FROM SELECTED START", true);
+        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
+    }
+
+    private void drawChallengeMenu(UiCanvas canvas) {
+        label(canvas, "PROVING GROUND", 92f, 245f, 68f, WHITE,
+                faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Repeatable runs use live vehicle physics, traffic and damage",
+                96f, 282f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        float listRight = Math.min(canvasWidth * .53f, 1260f);
+        for (int i = 0; i < CrashChallenges.count(); i++) {
+            CrashChallenges.Challenge challenge = CrashChallenges.challenge(i);
+            float top = 310f + i * 81f;
+            boolean selected = i == selectedChallenge;
+            round(canvas, 90f, top, listRight, top + 72f, 17f,
+                    selected ? UiCanvas.argb(226, 22, 79, 85) : PANEL_SOFT);
+            if (selected) strokeRound(canvas, 90f, top, listRight,
+                    top + 72f, 17f, CYAN, 2.8f);
+            label(canvas, String.valueOf(i + 1), 126f, top + 44f, 29f,
+                    selected ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, challenge.name, 169f, top + 37f, 28f,
+                    WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            float best = challenges == null ? 0f : challenges.bestScore(i);
+            label(canvas, best > 0f ? "BEST " + Math.round(best) : "NEW",
+                    listRight - 25f, top + 43f, 20f,
+                    best > 0f ? ORANGE : MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+        }
+        CrashChallenges.Challenge chosen = CrashChallenges.challenge(selectedChallenge);
+        float rightX = listRight + 32f;
+        float rightR = canvasWidth - 90f;
+        round(canvas, rightX, 310f, rightR, 879f, 28f, PANEL_SOFT);
+        label(canvas, "TEST " + (selectedChallenge + 1) + " / "
+                        + CrashChallenges.count(), rightX + 40f, 375f, 23f,
+                CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, chosen.name, rightX + 40f, 437f, 42f,
+                WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, chosen.objective, rightX + 40f, 492f, 25f,
+                MUTED, face, UiCanvas.ALIGN_LEFT);
+        fill(canvas, rightX + 40f, 525f, rightR - 40f, 527f,
+                UiCanvas.argb(95, 144, 171, 181));
+        label(canvas, "START POINT", rightX + 40f, 574f, 19f,
+                MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        String location = selectedChallenge == CrashChallenges.BRIDGE_RUN
+                ? "COUNTY BRIDGE WEST" : selectedChallenge == CrashChallenges.TRAIL_RUN
+                ? "GRAVEL TRAIL" : selectedChallenge == CrashChallenges.REST_PARKING
+                ? "REST AREA" : selectedChallenge == CrashChallenges.HIGHWAY_SPRINT
+                || selectedChallenge == CrashChallenges.BRAKING_TEST
+                ? "SOUTH HIGHWAY" : "CRASH FACILITY";
+        label(canvas, location, rightX + 40f, 610f, 27f,
+                WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "TIME LIMIT", rightX + 40f, 664f, 19f,
+                MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, Math.round(chosen.timeLimit) + " SECONDS", rightX + 40f,
+                700f, 27f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        float bestScore = challenges == null ? 0f
+                : challenges.bestScore(selectedChallenge);
+        label(canvas, bestScore > 0f ? "PERSONAL BEST  " + Math.round(bestScore)
+                        + " / 100" : "NO COMPLETED RUN YET",
+                rightX + 40f, 754f, 22f,
+                bestScore > 0f ? ORANGE : MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        pill(canvas, rightX + 40f, 784f, rightR - 40f, 858f,
+                "START SELECTED TEST", true);
+        pill(canvas, 90f, canvasHeight - 130f, 355f,
+                canvasHeight - 49f, "BACK", false);
+    }
+
+    private void drawOverviewRoute(UiCanvas canvas, int route,
+                                   float mapX, float mapY, float mapW, float mapH) {
+        int kind = RoadNetwork.routeKind(route);
+        int roadColor = RoadNetwork.routeSurface(route) == RoadNetwork.SURFACE_GRAVEL
+                ? UiCanvas.rgb(157, 128, 86) : kind == RoadNetwork.COUNTY_BRIDGE
+                ? UiCanvas.rgb(128, 159, 165) : UiCanvas.rgb(76, 93, 97);
+        float width = Math.max(7f, RoadNetwork.routeHalfWidth(route) * 2f);
+        for (int point = 0; point + 1 < RoadNetwork.routePointCount(route); point++) {
+            float x0 = mapScreenX(RoadNetwork.routePointX(route, point), mapX, mapW);
+            float y0 = mapScreenY(RoadNetwork.routePointZ(route, point), mapY, mapH);
+            float x1 = mapScreenX(RoadNetwork.routePointX(route, point + 1), mapX, mapW);
+            float y1 = mapScreenY(RoadNetwork.routePointZ(route, point + 1), mapY, mapH);
+            line(canvas, x0, y0, x1, y1, UiCanvas.rgb(31, 46, 49), width + 4f);
+            line(canvas, x0, y0, x1, y1, roadColor, width);
+        }
+    }
+
+    private float mapScreenX(float worldX, float mapX, float mapW) {
+        return mapX + mapW * .46f + worldX * mapW / 600f;
+    }
+
+    private float mapScreenY(float worldZ, float mapY, float mapH) {
+        return mapY + (1800f - worldZ) * mapH / 2700f;
+    }
+
+    private void drawSettings(UiCanvas canvas) {
+        label(canvas, "SETTINGS", 92f, 245f, 68f, WHITE, faceNarrow,
+                UiCanvas.ALIGN_LEFT);
+        round(canvas, 90f, 270f, canvasWidth - 90f, 917f, 34f, PANEL_SOFT);
+        label(canvas, "GRAPHICS QUALITY", 150f, 327f, 29f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        optionRow(canvas, 900f, 282f, new String[]{"LOW", "MEDIUM", "HIGH"}, quality);
+        label(canvas, "STEERING MODE", 150f, 403f, 29f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        optionRow(canvas, 900f, 358f,
+                new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER"},
+                controlMode);
+        label(canvas, "CONTROL PLACEMENT", 150f, 479f, 29f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        optionRow(canvas, 900f, 434f, new String[]{"COMPACT", "STANDARD", "SPREAD"},
+                controlLayout);
+        label(canvas, "TRANSMISSION MODE", 150f, 555f, 29f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        optionTwo(canvas, 900f, 510f, "AUTOMATIC", "SEQUENTIAL", manualGearbox);
+        label(canvas, "AUTO WIPERS", 150f, 631f, 29f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        optionTwo(canvas, 900f, 586f, "OFF", "ON", autoWipersEnabled);
+        label(canvas, "MENU CLICK SOUND", 150f, 707f, 29f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        optionTwo(canvas, 900f, 662f, "OFF", "ON", menuClicksEnabled);
+        label(canvas, "STEERING SENSITIVITY", 150f, 786f, 29f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        drawSlider(canvas, 900f, 738f, 1930f, sensitivity, CYAN);
+        label(canvas, Math.round(sensitivity * 100f) + "%", 2020f, 786f, 27f,
+                CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "SOUND VOLUME", 150f, 870f, 29f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        drawSlider(canvas, 900f, 818f, 1930f, volume, ORANGE);
+        label(canvas, Math.round(volume * 100f) + "%", 2020f, 870f, 27f,
+                ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
+    }
+
+    private void drawPauseMenu(UiCanvas canvas) {
+        float cx = canvasWidth * 0.5f;
+        label(canvas, "PAUSED", cx, 280f, 85f, WHITE, faceNarrow,
+                UiCanvas.ALIGN_CENTER);
+        label(canvas, "Choose the next drive, inspect your car, or continue.", cx, 335f,
+                28f, MUTED, face, UiCanvas.ALIGN_CENTER);
+        float left = cx - 815f, right = cx + 15f;
+        menuButton(canvas, left, 390f, left + 800f, 475f,
+                "RESUME", "BACK TO DRIVING", true);
+        menuButton(canvas, right, 390f, right + 800f, 475f,
+                "INSTANT REPLAY", "LAST 20 SECONDS", false);
+        menuButton(canvas, left, 505f, left + 800f, 590f,
+                "ROUTE", "PICK A DESTINATION", false);
+        menuButton(canvas, right, 505f, right + 800f, 590f,
+                "DAMAGE", "INSPECT CAR", false);
+        menuButton(canvas, left, 620f, left + 800f, 705f,
+                "RESET CAR", "RETURN TO SPAWN", false);
+        menuButton(canvas, right, 620f, right + 800f, 705f,
+                "REPAIR CAR", "CLEAR DAMAGE", false);
+        menuButton(canvas, left, 735f, left + 800f, 820f,
+                "GARAGE", "SWITCH + TUNE", false);
+        menuButton(canvas, right, 735f, right + 800f, 820f,
+                "MAIN MENU", "LEAVE THE DRIVE", false);
+    }
+
+    /** The paused road and cockpit remain visible behind these small controls. */
+    private void drawPausedView(UiCanvas canvas) {
+        float w = canvasWidth;
+        round(canvas, w - 590f, 20f, w - 25f, 114f, 25f,
+                UiCanvas.argb(175, 6, 23, 31));
+        drawTopPill(canvas, w - 544f, "VIEW RESET", CYAN);
+        drawTopPill(canvas, w - 375f, "RESUME", CYAN);
+        drawTopPill(canvas, w - 206f, "MENU", ORANGE);
+        round(canvas, w * .5f - 146f, 29f, w * .5f + 146f, 106f, 24f,
+                UiCanvas.argb(160, 6, 23, 31));
+        label(canvas, "PAUSED", w * .5f, 81f, 34f, WHITE,
+                faceNarrow, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void drawRouteMenu(UiCanvas canvas) {
+        RouteNavigator route = navigator;
+        label(canvas, "CHOOSE A ROUTE", 95f, 218f, 68f, WHITE,
+                faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Road directions follow the real bridges, access lanes and hills",
+                100f, 261f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        round(canvas, 90f, 292f, canvasWidth - 90f, 910f, 30f, PANEL_SOFT);
+
+        float mapX = 125f, mapY = 320f, mapW = 850f, mapH = 555f;
+        round(canvas, mapX, mapY, mapX + mapW, mapY + mapH, 20f,
+                UiCanvas.rgb(30, 62, 63));
+        canvas.save();
+        canvas.clipRect(mapX + 8f, mapY + 8f, mapX + mapW - 8f,
+                mapY + mapH - 8f);
+        line(canvas, routeMapX(0f, mapX, mapW), routeMapY(-2100f, mapY, mapH),
+                routeMapX(0f, mapX, mapW), routeMapY(2100f, mapY, mapH),
+                UiCanvas.rgb(98, 119, 123), 25f);
+        for (int road = 0; road < RoadNetwork.routeCount(); road++) {
+            int kind = RoadNetwork.routeKind(road);
+            if (kind == RoadNetwork.COUNTY_BRIDGE) continue;
+            int roadColor = RoadNetwork.routeSurface(road) == RoadNetwork.SURFACE_GRAVEL
+                    ? UiCanvas.rgb(174, 140, 93) : kind == RoadNetwork.COUNTY_BRIDGE
+                    ? UiCanvas.rgb(131, 162, 171) : UiCanvas.rgb(91, 112, 117);
+            for (int i = 0; i + 1 < RoadNetwork.routePointCount(road); i++) {
+                line(canvas,
+                        routeMapX(RoadNetwork.routePointX(road, i), mapX, mapW),
+                        routeMapY(RoadNetwork.routePointZ(road, i), mapY, mapH),
+                        routeMapX(RoadNetwork.routePointX(road, i + 1), mapX, mapW),
+                        routeMapY(RoadNetwork.routePointZ(road, i + 1), mapY, mapH),
+                        roadColor, Math.max(2.5f,
+                                RoadNetwork.routeHalfWidth(road) * mapW / 660f));
+            }
+        }
+        for (int road = 0; road < RoadNetwork.routeCount(); road++) {
+            if (RoadNetwork.routeKind(road) != RoadNetwork.COUNTY_BRIDGE) continue;
+            for (int i = 0; i + 1 < RoadNetwork.routePointCount(road); i++) {
+                line(canvas,
+                        routeMapX(RoadNetwork.routePointX(road, i), mapX, mapW),
+                        routeMapY(RoadNetwork.routePointZ(road, i), mapY, mapH),
+                        routeMapX(RoadNetwork.routePointX(road, i + 1), mapX, mapW),
+                        routeMapY(RoadNetwork.routePointZ(road, i + 1), mapY, mapH),
+                        UiCanvas.rgb(131, 162, 171), 5f);
+            }
+        }
+        if (route != null && route.hasRoute()) {
+            for (int i = 0; i + 1 < route.waypointCount(); i++) {
+                line(canvas, routeMapX(route.waypointX(i), mapX, mapW),
+                        routeMapY(route.waypointZ(i), mapY, mapH),
+                        routeMapX(route.waypointX(i + 1), mapX, mapW),
+                        routeMapY(route.waypointZ(i + 1), mapY, mapH), CYAN, 6f);
+            }
+        }
+        for (int i = 0; i < RouteNavigator.destinationCount(); i++) {
+            RouteNavigator.Destination destination = RouteNavigator.destination(i);
+            float x = routeMapX(destination.x, mapX, mapW);
+            float y = routeMapY(destination.z, mapY, mapH);
+            circle(canvas, x, y, i == (route == null ? -1 : route.destinationIndex())
+                    ? 11f : 7f, i == (route == null ? -1 : route.destinationIndex())
+                    ? ORANGE : WHITE);
+        }
+        float playerX, playerZ;
+        synchronized (simulation) {
+            playerX = simulation.car.x;
+            playerZ = simulation.car.z;
+        }
+        circle(canvas, routeMapX(playerX, mapX, mapW),
+                routeMapY(playerZ, mapY, mapH), 12f, CYAN);
+        canvas.restore();
+        label(canvas, "CYAN DOT  YOU     ORANGE DOT  DESTINATION", mapX + 15f,
+                902f, 19f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+
+        float listX = 1025f, cardW = (canvasWidth - listX - 150f) * .5f;
+        for (int i = 0; i < RouteNavigator.destinationCount(); i++) {
+            int column = i / 5, row = i % 5;
+            float l = listX + column * (cardW + 22f);
+            float t = 320f + row * 111f;
+            boolean selected = route != null && route.destinationIndex() == i;
+            round(canvas, l, t, l + cardW, t + 88f, 18f,
+                    selected ? UiCanvas.rgb(23, 91, 95) : PANEL);
+            if (selected) strokeRound(canvas, l, t, l + cardW, t + 88f,
+                    18f, CYAN, 3f);
+            label(canvas, (i + 1) + "  " + RouteNavigator.destination(i).name,
+                    l + 24f, t + 53f, 28f, selected ? CYAN : WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+        }
+        if (route != null && route.hasRoute()) {
+            label(canvas, "ACTIVE  " + route.destinationName() + "   "
+                            + formatRouteDistance(route.distanceRemainingMetres()),
+                    listX + 18f, 900f, 21f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        } else {
+            label(canvas, "FREE DRIVE  •  TAP A DESTINATION", listX + 18f,
+                    900f, 21f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        }
+        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f,
+                "BACK", false);
+        pill(canvas, canvasWidth - 505f, canvasHeight - 130f,
+                canvasWidth - 90f, canvasHeight - 49f, "CLEAR ROUTE", false);
+    }
+
+    private float routeMapX(float worldX, float left, float width) {
+        return left + (worldX + 330f) * width / 660f;
+    }
+
+    private float routeMapY(float worldZ, float top, float height) {
+        return top + (1900f - worldZ) * height / 4000f;
+    }
+
+    private static String formatRouteDistance(float metres) {
+        if (metres >= 1000f) {
+            int tenths = Math.round(metres / 100f);
+            return (tenths / 10) + "." + (tenths % 10) + " KM";
+        }
+        return Math.round(metres) + " M";
+    }
+
+    private void drawDamageMenu(UiCanvas canvas) {
+        DamageReport report = damageReport;
+        label(canvas, "DAMAGE INSPECTION", 92f, 211f, 65f, WHITE,
+                faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Live measurements from the vehicle structure and tires",
+                96f, 252f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        round(canvas, 90f, 290f, canvasWidth - 90f, 920f, 30f, PANEL_SOFT);
+        if (report == null) return;
+
+        int serviceColor = report.serviceClass == DamageReport.CRITICAL ? RED
+                : report.serviceClass == DamageReport.LIMITED ? ORANGE : CYAN;
+        label(canvas, "SERVICE STATUS", 130f, 347f, 22f, MUTED,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, report.serviceName(), 380f, 348f, 34f, serviceColor,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "FRACTURED BEAMS  " + report.fracturedBeams,
+                770f, 347f, 23f, report.fracturedBeams > 0 ? ORANGE : WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "IMPACTS  " + report.impactCount,
+                1200f, 347f, 23f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "MAX BEND  "
+                        + Math.round(report.maximumNodeDeflectionMetres * 100f) + " CM",
+                1570f, 347f, 23f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        fill(canvas, 130f, 365f, canvasWidth - 130f, 368f,
+                UiCanvas.argb(115, 132, 177, 183));
+
+        label(canvas, "BODY REGIONS", 135f, 411f, 27f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        for (int i = 0; i < 6; i++) {
+            float y = 460f + i * 65f;
+            float severity = report.regionSeverity[i];
+            int accent = severity > .65f ? RED : severity > .25f ? ORANGE : CYAN;
+            label(canvas, DamageReport.regionName(i), 140f, y, 21f,
+                    WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            meter(canvas, 460f, y - 20f, 880f, severity, accent);
+            label(canvas, Math.round(severity * 100f) + "% DAMAGE", 1010f,
+                    y, 20f, accent, faceBold, UiCanvas.ALIGN_RIGHT);
+        }
+        label(canvas, "CHASSIS  " + Math.round(report.structureHealth * 100f)
+                        + "%   ENGINE  " + Math.round(report.engineHealth * 100f)
+                        + "%   COOLANT  " + Math.round(report.engineTemperatureC)
+                        + "°C   TRACTION  "
+                        + Math.round(report.tractionEstimate * 100f) + "%",
+                140f, 831f, 22f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        StringBuilder missingParts = new StringBuilder("DETACHED PARTS");
+        if (report.frontBumperDetached) missingParts.append("  •  FRONT BUMPER");
+        if (report.rearBumperDetached) missingParts.append("  •  REAR BUMPER");
+        if (report.hoodDetached) missingParts.append("  •  HOOD");
+        if (report.trunkDetached) missingParts.append(report.vehicleType == 1
+                ? "  •  TAILGATE" : "  •  TRUNK LID");
+        boolean sidePanelMissing = report.leftDoorDetached || report.rightDoorDetached;
+        if (missingParts.length() == "DETACHED PARTS".length() && !sidePanelMissing)
+            missingParts.append("  •  NONE");
+        label(canvas, missingParts.toString(), 140f, 861f, 18f,
+                MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        if (sidePanelMissing) {
+            StringBuilder doors = new StringBuilder("SIDE PANELS");
+            if (report.leftDoorDetached) doors.append("  •  LEFT DOOR");
+            if (report.rightDoorDetached) doors.append("  •  RIGHT DOOR");
+            label(canvas, doors.toString(), 140f, 891f, 18f,
+                    MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        }
+
+        label(canvas, "WHEELS AND TIRES", 1130f, 411f, 27f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        String[] wheelNames = { "FRONT LEFT", "FRONT RIGHT", "REAR LEFT", "REAR RIGHT" };
+        for (int i = 0; i < 4; i++) {
+            float y = 430f + i * 95f;
+            float x = 1130f;
+            int accent = report.wheelDetached[i] || report.tirePressureKpa[i] < 120f
+                    || report.wheelDamage[i] > .55f ? RED
+                    : report.wheelDamage[i] > .2f || report.tireWear[i] > .65f
+                    ? ORANGE : CYAN;
+            round(canvas, x, y, canvasWidth - 130f, y + 82f, 16f, PANEL);
+            label(canvas, wheelNames[i], x + 24f, y + 34f, 23f, accent,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, Math.round(report.tirePressureKpa[i]) + " KPA",
+                    x + 290f, y + 34f, 22f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, Math.round(report.tireTemperatureC[i]) + "°C",
+                    x + 460f, y + 34f, 22f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "WEAR " + Math.round(report.tireWear[i] * 100f) + "%",
+                    x + 620f, y + 34f, 21f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "WHEEL " + Math.round(report.wheelDamage[i] * 100f)
+                            + "%  •  ALIGN "
+                            + Math.round(report.wheelAlignmentDegrees[i] * 10f) / 10f
+                            + "°  •  SIDEWALL "
+                            + Math.round(report.sidewallDamage[i] * 100f) + "%"
+                            + (report.wheelDetached[i] ? "  •  DETACHED" : ""),
+                    x + 24f, y + 65f, 19f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        }
+        int frontRotorC = Math.round((brakeRotorC[0] + brakeRotorC[1]) * .5f);
+        int rearRotorC = Math.round((brakeRotorC[2] + brakeRotorC[3]) * .5f);
+        label(canvas, "BRAKE ROTORS  F " + frontRotorC + "°C  /  R " + rearRotorC
+                        + "°C     FLUID " + Math.round(brakeFluidC)
+                        + "°C     PEDAL " + Math.round(brakePedalFactor * 100f) + "%",
+                1130f, 839f, 19f, brakePedalFactor < .75f ? ORANGE : CYAN,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "GLASS  " + Math.round(report.glassDamage * 100f)
+                        + "%     AERO  " + Math.round(report.aeroDamage * 100f)
+                        + "%     STEERING BIAS  "
+                        + Math.round(report.steeringBiasDegrees * 10f) / 10f + "°",
+                1130f, 872f, 20f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        pill(canvas, 90f, canvasHeight - 130f, 355f,
+                canvasHeight - 49f, "BACK", false);
+        pill(canvas, canvasWidth - 505f, canvasHeight - 130f,
+                canvasWidth - 90f, canvasHeight - 49f, "REPAIR CAR", true);
+    }
+
+    private void drawHud(UiCanvas canvas) {
+        float w = canvasWidth;
+        float h = canvasHeight;
+        round(canvas, 25f, 20f, w - 25f, 114f, 25f, UiCanvas.argb(150, 6, 23, 31));
+        label(canvas, "IMPACT VALLEY", 53f, 66f, 36f, WHITE, faceNarrow,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, "TEST GROUNDS", 55f, 95f, 18f, CYAN, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, cameraName(renderer.cameraMode), w * 0.50f, 77f,
+                24f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        drawTopPill(canvas, 548f, "ROUTE", CYAN);
+        drawTopPill(canvas, 730f, "VIEW RESET", CYAN);
+        drawTopPill(canvas, w - 1051f, "REPLAY", CYAN);
+        drawTopPill(canvas, w - 882f, "REPAIR", CYAN);
+        drawTopPill(canvas, w - 713f, "RESET", WHITE);
+        drawTopPill(canvas, w - 544f, "CAMERA", WHITE);
+        drawTopPill(canvas, w - 375f, "PAUSE", ORANGE);
+        drawTopPill(canvas, w - 206f, "MENU", WHITE);
+
+        float speed;
+        float rpm;
+        int gear;
+        int selectedVehicle;
+        int turboStage;
+        int coolingStage;
+        int ecuStage;
+        float turboSpool;
+        float engineTemperature;
+        float carX, carZ, carYaw;
+        float structure;
+        float engine;
+        String weatherCondition;
+        float rainIntensity;
+        float asphaltWetness;
+        String shiftWarning;
+        float shiftWarningSeconds;
+        boolean stabilityEnabled;
+        boolean stabilityIntervening;
+        synchronized (simulation) {
+            speed = simulation.car.speedKmh;
+            rpm = simulation.car.rpm;
+            gear = simulation.car.gear;
+            selectedVehicle = simulation.car.vehicleType;
+            turboStage = simulation.car.upgradeTurbo;
+            turboSpool = simulation.car.turboSpool;
+            coolingStage = simulation.car.upgradeCooling;
+            ecuStage = simulation.car.upgradeEcu;
+            engineTemperature = simulation.car.engineTemperature;
+            carX = simulation.car.x;
+            carZ = simulation.car.z;
+            carYaw = simulation.car.yaw;
+            structure = simulation.car.structuralHealth;
+            engine = simulation.car.engineHealth;
+            weatherCondition = simulation.weather.conditionName();
+            rainIntensity = simulation.weather.rainIntensity();
+            asphaltWetness = simulation.weather.asphaltWetness();
+            shiftWarning = simulation.car.shiftWarning;
+            shiftWarningSeconds = simulation.car.shiftWarningSeconds;
+            stabilityEnabled = simulation.car.stabilityControlEnabled;
+            stabilityIntervening = stabilityEnabled
+                    && simulation.car.stabilityState.intervening;
+            for (int i = 0; i < simulation.trafficCars.length; i++) {
+                Simulation.TrafficCar traffic = simulation.trafficCars[i];
+                trafficMapCoordinates[i * 2] = traffic.active ? traffic.x : Float.NaN;
+                trafficMapCoordinates[i * 2 + 1] = traffic.z;
+            }
+        }
+        round(canvas, 35f, 138f, 560f, 298f, 24f, UiCanvas.argb(142, 6, 23, 31));
+        label(canvas, "STRUCTURE", 60f, 185f, 22f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        meter(canvas, 225f, 163f, 465f, clamp(structure, 0f, 1f),
+                structure < 0.35f ? RED : CYAN);
+        label(canvas, Math.round(clamp(structure, 0f, 1f) * 100f) + "%", 525f,
+                185f, 22f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "ENGINE", 60f, 248f, 22f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        meter(canvas, 225f, 226f, 465f, clamp(engine, 0f, 1f),
+                engine < 0.35f ? RED : CYAN);
+        label(canvas, Math.round(clamp(engine, 0f, 1f) * 100f) + "%", 525f,
+                248f, 22f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+
+        drawTurboPanel(canvas, turboStage, turboSpool,
+                coolingStage, engineTemperature);
+        drawDriveStats(canvas);
+        drawWeatherHud(canvas, weatherCondition, rainIntensity, asphaltWetness);
+        drawLocalMap(canvas, w, carX, carZ, carYaw);
+        drawNavigationHud(canvas, w);
+        if (!stabilityEnabled || stabilityIntervening) {
+            int indicator = stabilityIntervening ? CYAN : ORANGE;
+            round(canvas, 590f, 221f, 810f, 276f, 16f,
+                    UiCanvas.argb(180, 6, 23, 31));
+            strokeRound(canvas, 590f, 221f, 810f, 276f, 16f,
+                    indicator, 2f);
+            label(canvas, stabilityIntervening ? "ESC ACTIVE" : "ESC OFF",
+                    700f, 258f, 21f, indicator, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+        drawChallengeHud(canvas, w);
+        if (renderer.cameraMode != 2) {
+            drawGauge(canvas, w * 0.55f, h - 207f, Math.abs(speed), rpm, gear,
+                    selectedVehicle, ecuStage, manualGearbox);
+        }
+        drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds);
+    }
+
+    private void drawReplay(UiCanvas canvas) {
+        float w = canvasWidth, h = canvasHeight;
+        ReplayBuffer tape = replayBuffer;
+        ReplayBuffer.Frame frame = replayUiFrame;
+        float elapsed = tape == null ? 0f : tape.playbackSeconds();
+        float duration = tape == null ? 0f : tape.durationSeconds();
+        boolean hasFrame = tape != null && frame != null && tape.sample(frame);
+
+        round(canvas, 28f, 24f, w - 28f, 111f, 24f,
+                UiCanvas.argb(180, 5, 21, 29));
+        label(canvas, "INSTANT REPLAY", 58f, 73f, 34f, CYAN,
+                faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, "LAST " + Math.round(duration) + " SEC  •  LIVE DRIVE PAUSED",
+                375f, 70f, 21f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        drawTopPill(canvas, w - 375f, "CAMERA", WHITE);
+        drawTopPill(canvas, w - 206f, "EXIT", ORANGE);
+        drawTopPill(canvas, w - 544f, "VIEW RESET", CYAN);
+
+        float top = h - 245f;
+        round(canvas, 30f, top, w - 30f, h - 24f, 27f,
+                UiCanvas.argb(212, 6, 25, 34));
+        label(canvas, replayRunning ? "PLAYING" : "PAUSED", 76f, top + 43f,
+                23f, replayRunning ? CYAN : ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, formatReplayTime(elapsed) + " / " + formatReplayTime(duration),
+                w - 71f, top + 43f, 24f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        if (hasFrame) {
+            label(canvas, Math.round(Math.abs(frame.speedKmh)) + " KM/H   "
+                            + replayGear(frame.gear) + "   BODY "
+                            + Math.round(clamp(frame.structuralHealth, 0f, 1f) * 100f) + "%",
+                    w * .5f, top + 43f, 23f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+
+        replayButton(canvas, 70f, h - 175f, 250f, h - 72f, "-5 SEC", false);
+        replayButton(canvas, 265f, h - 175f, 455f, h - 72f,
+                replayRunning ? "PAUSE" : "PLAY", true);
+        replayButton(canvas, 470f, h - 175f, 650f, h - 72f, "+5 SEC", false);
+
+        float left = replayTimelineLeft(w), right = replayTimelineRight(w);
+        float fraction = duration <= 0f ? 0f : clamp(elapsed / duration, 0f, 1f);
+        round(canvas, left, h - 145f, right, h - 123f, 11f,
+                UiCanvas.argb(220, 83, 107, 113));
+        if (fraction > 0f) round(canvas, left, h - 145f,
+                left + (right - left) * fraction, h - 123f, 11f, CYAN);
+        for (int i = 0; i <= 4; i++) {
+            float tickX = left + (right - left) * i / 4f;
+            line(canvas, tickX, h - 159f, tickX, h - 112f,
+                    UiCanvas.argb(170, 222, 241, 244), 2f);
+            label(canvas, Math.round(duration * i / 4f) + "s", tickX, h - 78f,
+                    17f, MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+        circle(canvas, left + (right - left) * fraction, h - 134f, 19f, WHITE);
+        circleStroke(canvas, left + (right - left) * fraction, h - 134f,
+                18f, CYAN, 4f);
+        label(canvas, "DRAG TIMELINE TO SCRUB  •  CAMERA CHANGES THE VIEW",
+                (left + right) * .5f, h - 37f, 18f, MUTED, face, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void replayButton(UiCanvas canvas, float left, float top, float right,
+                              float bottom, String title, boolean selected) {
+        round(canvas, left, top, right, bottom, 23f,
+                selected ? UiCanvas.argb(228, 23, 121, 128) : PANEL);
+        strokeRound(canvas, left, top, right, bottom, 23f,
+                selected ? CYAN : UiCanvas.argb(140, 91, 139, 148), 2f);
+        label(canvas, title, (left + right) * .5f, top + 62f,
+                26f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private static float replayTimelineLeft(float width) {
+        return Math.max(700f, width * .30f);
+    }
+
+    private static float replayTimelineRight(float width) {
+        return width - 285f;
+    }
+
+    private static String formatReplayTime(float seconds) {
+        int tenths = Math.max(0, Math.round(seconds * 10f));
+        int secondPart = (tenths / 10) % 60;
+        return (tenths / 600) + ":" + (secondPart < 10 ? "0" : "")
+                + secondPart + "." + tenths % 10;
+    }
+
+    private static String replayGear(int gear) {
+        return gear < 0 ? "REV" : gear == 0 ? "NEUTRAL" : "GEAR " + gear;
+    }
+
+    private void drawChallengeHud(UiCanvas canvas, float width) {
+        CrashChallenges active = challenges;
+        if (active == null || active.selected < 0 || active.status == CrashChallenges.IDLE)
+            return;
+        float left = width - 820f;
+        float right = width - 35f;
+        round(canvas, left, 472f, right, 610f, 21f,
+                UiCanvas.argb(174, 6, 23, 31));
+        CrashChallenges.Challenge challenge = CrashChallenges.challenge(active.selected);
+        int accent = active.status == CrashChallenges.COMPLETED ? CYAN
+                : active.status == CrashChallenges.FAILED ? RED : ORANGE;
+        label(canvas, active.status == CrashChallenges.RUNNING ? "LIVE TEST" :
+                        active.status == CrashChallenges.COMPLETED ? "TEST COMPLETE" :
+                                "TEST ENDED",
+                left + 24f, 507f, 20f, accent, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, challenge.name, right - 24f, 507f, 21f,
+                WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, active.progressText(), left + 24f, 548f, 23f,
+                WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        String footer = active.status == CrashChallenges.COMPLETED
+                ? "SCORE " + Math.round(active.resultScore) + "/100  •  RESET TO RETRY"
+                : active.status == CrashChallenges.FAILED ? "RESET TO RETRY"
+                : Math.round(active.elapsedSeconds) + " / "
+                + Math.round(challenge.timeLimit) + " SEC";
+        label(canvas, footer, left + 24f, 586f, 19f,
+                accent, faceBold, UiCanvas.ALIGN_LEFT);
+    }
+
+    private void drawDriveStats(UiCanvas canvas) {
+        if (handlingSession != null) {
+            HandlingTestArea.Telemetry test = handlingSession.telemetry();
+            if (test != null) {
+                drawHandlingStats(canvas, test);
+                return;
+            }
+        }
+        DriveSession session = driveSession;
+        if (session == null) return;
+        round(canvas, 35f, 519f, 560f, 706f, 24f,
+                UiCanvas.argb(142, 6, 23, 31));
+        label(canvas, "PERFORMANCE", 60f, 561f, 22f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "TOP " + Math.round(session.peakSpeedKmh) + " KM/H",
+                530f, 561f, 20f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+        fill(canvas, 60f, 576f, 530f, 578f,
+                UiCanvas.argb(100, 144, 171, 181));
+        label(canvas, "0–100", 60f, 610f, 19f, MUTED,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, formattedTime(session.bestZeroToHundredSeconds),
+                265f, 610f, 21f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "1/4 MILE", 306f, 610f, 19f, MUTED,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, formattedTime(session.bestQuarterMileSeconds),
+                530f, 610f, 21f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "CRASHES  " + session.crashes, 60f, 650f,
+                19f, session.crashes > 0 ? ORANGE : WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "CLEAN  " + Math.round(session.longestCleanRunMetres) + " M",
+                530f, 650f, 19f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        if (session.isLaunchActive()) {
+            label(canvas, "RUN " + formattedTime(session.currentLaunchSeconds())
+                            + "  •  " + Math.round(session.currentLaunchDistanceMetres()) + " M",
+                    60f, 686f, 20f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        } else {
+            label(canvas, "STOP BRIEFLY TO ARM A TIMED RUN", 60f, 686f,
+                    18f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        }
+    }
+
+    private void drawHandlingStats(UiCanvas canvas, HandlingTestArea.Telemetry test) {
+        String name = test.mode == HandlingTestArea.DRAG ? "DRAG STRIP"
+                : test.mode == HandlingTestArea.SKIDPAD ? "SKIDPAD" : "SLALOM";
+        round(canvas, 35f, 519f, 560f, 706f, 24f,
+                UiCanvas.argb(165, 6, 23, 31));
+        label(canvas, name, 60f, 560f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, test.complete ? "COMPLETE" : "LIVE TEST", 530f, 560f,
+                20f, test.complete ? CYAN : ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+        fill(canvas, 60f, 576f, 530f, 578f,
+                UiCanvas.argb(100, 144, 171, 181));
+        label(canvas, "TIME " + presetTime(test.elapsedSeconds), 60f, 610f,
+                20f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "TOP " + Math.round(test.peakSpeedKmh) + " KM/H", 530f, 610f,
+                20f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "SLIP " + Math.round(test.averageSlip * 100f) + "%  •  "
+                        + (test.engineTorqueNm < 0f ? "--"
+                        : Math.round(test.engineTorqueNm) + " Nm"),
+                60f, 650f, 19f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "G" + test.gear + " / " + test.gearChanges + " SHIFTS  •  ESC "
+                        + presetTime(test.escActiveSeconds), 530f, 650f,
+                19f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        String result = test.mode == HandlingTestArea.DRAG
+                ? "0–100 " + presetTime(test.zeroTo100Seconds)
+                        + "  •  100–0 " + presetDistance(test.brake100to0Meters)
+                : test.mode == HandlingTestArea.SKIDPAD
+                ? "LAPS " + test.lapCount + "  •  SCORE " + Math.round(test.score)
+                : "GATES " + test.gatesCleared + "/9  •  MISSED " + test.missedGates;
+        label(canvas, result, 60f, 688f, 18f,
+                test.valid ? CYAN : ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+    }
+
+    private void drawWeatherHud(UiCanvas canvas, String condition,
+                                float rain, float wetness) {
+        round(canvas, 35f, 718f, 560f, 786f, 18f,
+                UiCanvas.argb(142, 6, 23, 31));
+        label(canvas, "WEATHER  " + condition, 58f, 748f, 21f,
+                rain > .35f ? ORANGE : CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "ASPHALT " + Math.round(wetness * 100f)
+                        + "% WET  •  RAIN " + Math.round(rain * 100f) + "%",
+                58f, 773f, 18f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+    }
+
+    private static String formattedTime(float seconds) {
+        if (!Float.isFinite(seconds)) return "--";
+        int tenths = Math.round(seconds * 10f);
+        return (tenths / 10) + "." + (tenths % 10) + " S";
+    }
+
+    private void drawTurboPanel(UiCanvas canvas, int turboStage, float turboSpool,
+                                int coolingStage, float engineTemperature) {
+        round(canvas, 35f, 316f, 560f, 502f, 24f, UiCanvas.argb(142, 6, 23, 31));
+        label(canvas, "TURBO BOOST", 60f, 361f, 23f, WHITE, faceBold,
+                UiCanvas.ALIGN_LEFT);
+        label(canvas, turboStage > 0 ? "STAGE " + turboStage : "STOCK", 530f,
+                361f, 21f, turboStage > 0 ? ORANGE : MUTED,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+        meter(canvas, 60f, 378f, 530f,
+                turboStage > 0 ? clamp(turboSpool, 0f, 1f) : 0f, ORANGE);
+        label(canvas, turboStage > 0 ?
+                Math.round(clamp(turboSpool, 0f, 1f) * 100f) + "% SPOOL" :
+                "INSTALL A TURBO IN THE GARAGE", 60f, 422f, 18f,
+                turboStage > 0 ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        fill(canvas, 60f, 442f, 530f, 444f,
+                UiCanvas.argb(100, 144, 171, 181));
+        label(canvas, "ENGINE TEMP", 60f, 480f, 20f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        int temperatureColor = engineTemperature >= 135f ? RED :
+                engineTemperature >= 115f ? ORANGE : CYAN;
+        label(canvas, Math.round(engineTemperature) + "°C  /  COOLING " + coolingStage,
+                530f, 480f, 20f, temperatureColor, faceBold, UiCanvas.ALIGN_RIGHT);
+    }
+
+    private void drawLocalMap(UiCanvas canvas, float width,
+                              float carX, float carZ, float carYaw) {
+        float panelL = width - 345f;
+        float panelR = width - 35f;
+        round(canvas, panelL, 138f, panelR, 455f, 24f,
+                UiCanvas.argb(154, 6, 23, 31));
+        label(canvas, "LOCAL MAP", panelL + 23f, 178f, 22f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        float left = panelL + 20f;
+        float top = 193f;
+        float right = panelR - 20f;
+        float bottom = 364f;
+        round(canvas, left, top, right, bottom, 12f, UiCanvas.rgb(27, 59, 62));
+        float playerX = (left + right) * 0.5f;
+        float playerY = (top + bottom) * 0.5f;
+        float scale = 1.24f;
+        float highwayX = playerX - carX * scale;
+        float roadHalf = Simulation.highwayHalfWidth(carZ) * scale;
+        canvas.save();
+        canvas.clipRect(left, top, right, bottom);
+        fill(canvas, highwayX - roadHalf, top, highwayX + roadHalf, bottom,
+                UiCanvas.rgb(65, 79, 83));
+        fill(canvas, highwayX - 1f, top, highwayX + 1f, bottom, ORANGE);
+        float junctionY = playerY + (carZ + 20f) * scale;
+        fill(canvas, playerX + (-45f - carX) * scale, junctionY - 6.5f * scale,
+                playerX + (45f - carX) * scale, junctionY + 6.5f * scale,
+                UiCanvas.rgb(65, 79, 83));
+        float lotLeft = playerX + (RoadNetwork.REST_X - RoadNetwork.REST_HALF_X - carX) * scale;
+        float lotRight = playerX + (RoadNetwork.REST_X + RoadNetwork.REST_HALF_X - carX) * scale;
+        float lotTop = playerY - (RoadNetwork.REST_Z + RoadNetwork.REST_HALF_Z - carZ) * scale;
+        float lotBottom = playerY - (RoadNetwork.REST_Z - RoadNetwork.REST_HALF_Z - carZ) * scale;
+        fill(canvas, lotLeft, lotTop, lotRight, lotBottom, UiCanvas.rgb(78, 85, 87));
+        for (int route = 0; route < RoadNetwork.routeCount(); route++) {
+            int kind = RoadNetwork.routeKind(route);
+            int color = RoadNetwork.routeSurface(route) == RoadNetwork.SURFACE_GRAVEL
+                    ? UiCanvas.rgb(163, 133, 91) : kind == RoadNetwork.COUNTY_BRIDGE
+                    ? UiCanvas.rgb(126, 154, 159) : UiCanvas.rgb(77, 91, 96);
+            float stroke = Math.max(2f, RoadNetwork.routeHalfWidth(route) * scale * 2f);
+            for (int point = 0; point < RoadNetwork.routePointCount(route) - 1; point++) {
+                float x0 = playerX + (RoadNetwork.routePointX(route, point) - carX) * scale;
+                float y0 = playerY - (RoadNetwork.routePointZ(route, point) - carZ) * scale;
+                float x1 = playerX + (RoadNetwork.routePointX(route, point + 1) - carX) * scale;
+                float y1 = playerY - (RoadNetwork.routePointZ(route, point + 1) - carZ) * scale;
+                if ((x0 < left - stroke && x1 < left - stroke)
+                        || (x0 > right + stroke && x1 > right + stroke)
+                        || (y0 < top - stroke && y1 < top - stroke)
+                        || (y0 > bottom + stroke && y1 > bottom + stroke)) continue;
+                line(canvas, x0, y0, x1, y1, color, stroke);
+            }
+        }
+        if (navigator != null && navigator.hasRoute()) {
+            float nextX = playerX + (navigator.nextWaypointX() - carX) * scale;
+            float nextY = playerY - (navigator.nextWaypointZ() - carZ) * scale;
+            line(canvas, playerX, playerY, nextX, nextY, CYAN, 4f);
+            circle(canvas, nextX, nextY, 7f, CYAN);
+        }
+        for (int i = 0; i < trafficMapCoordinates.length / 2; i++) {
+            float trafficX = trafficMapCoordinates[i * 2];
+            if (Float.isNaN(trafficX)) continue;
+            float trafficZ = trafficMapCoordinates[i * 2 + 1];
+            circle(canvas, playerX + (trafficX - carX) * scale,
+                    playerY - (trafficZ - carZ) * scale, 5.5f, ORANGE);
+        }
+        circle(canvas, playerX, playerY, 9f, CYAN);
+        line(canvas, playerX, playerY,
+                playerX + (float) Math.sin(carYaw) * 20f,
+                playerY - (float) Math.cos(carYaw) * 20f, WHITE, 4f);
+        canvas.restore();
+        label(canvas, "N", right - 15f, top + 27f, 17f, WHITE,
+                faceBold, UiCanvas.ALIGN_CENTER);
+        int heading = ((Math.round((float) Math.toDegrees(carYaw)) % 360) + 360) % 360;
+        String compass = COMPASS_POINTS[((heading + 23) / 45) % 8];
+        label(canvas, "HEADING " + compass + "  " + heading + "°", panelL + 23f,
+                402f, 19f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        int metres = Math.round((float) Math.hypot(carX, carZ - 15f));
+        String distance = metres >= 1000 ?
+                (metres / 1000) + "." + (metres % 1000 / 100) + " KM" :
+                metres + " M";
+        label(canvas, "FROM START  " + distance, panelL + 23f, 434f,
+                19f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+    }
+
+    private void drawNavigationHud(UiCanvas canvas, float width) {
+        RouteNavigator route = navigator;
+        float left = width * .5f - 370f;
+        float right = width * .5f + 370f;
+        if (route == null || !route.hasRoute()) {
+            round(canvas, left, 138f, right, 205f, 19f,
+                    UiCanvas.argb(138, 6, 23, 31));
+            label(canvas, "ROUTE  •  TAP ROUTE TO PICK A DESTINATION",
+                    width * .5f, 181f, 21f, MUTED, faceBold,
+                    UiCanvas.ALIGN_CENTER);
+            return;
+        }
+        round(canvas, left, 138f, right, 267f, 22f,
+                UiCanvas.argb(169, 6, 23, 31));
+        label(canvas, route.destinationName(), left + 25f, 175f,
+                22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, route.instruction(), left + 25f, 224f,
+                32f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, formatRouteDistance(route.distanceRemainingMetres()),
+                right - 25f, 224f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "TAP ROUTE TO CHANGE", right - 25f, 175f,
+                18f, MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+    }
+
+    private void drawGauge(UiCanvas canvas, float cx, float cy, float speed,
+                           float rpm, int gear, int vehicleType, int ecuStage,
+                           boolean manual) {
+        circle(canvas, cx, cy, 157f, UiCanvas.argb(166, 6, 23, 31));
+        canvas.strokeArc(cx - 133f, cy - 133f, cx + 133f, cy + 133f,
+                145f, 250f, UiCanvas.argb(110, 180, 213, 219), 10f);
+        canvas.strokeArc(cx - 133f, cy - 133f, cx + 133f, cy + 133f,
+                145f, clamp(speed / 320f, 0f, 1f) * 250f,
+                speed > 180f ? ORANGE : CYAN, 13f);
+        label(canvas, Integer.toString(Math.round(speed)), cx, cy + 12f,
+                73f, WHITE, faceNarrow, UiCanvas.ALIGN_CENTER);
+        label(canvas, "KM/H", cx, cy + 46f, 19f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, gear < 0 ? "R" : gear == 0 ? "N" : Integer.toString(gear),
+                cx + 115f, cy - 80f, 34f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, manual ? "SEQ" : "AUTO", cx + 115f, cy - 52f,
+                17f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, Math.round(rpm) + " RPM", cx, cy + 103f, 21f, MUTED,
+                faceBold, UiCanvas.ALIGN_CENTER);
+        float redline = (vehicleType == 1 ? 6200f :
+                vehicleType == 2 ? 7600f : 7200f) + ecuStage * 100f;
+        meter(canvas, cx - 150f, cy + 177f, cx + 150f,
+                clamp(rpm / redline, 0f, 1f), rpm > redline * 0.86f ? ORANGE : CYAN);
+    }
+
+    private void drawDrivingControls(UiCanvas canvas, String shiftWarning,
+                                     float shiftWarningSeconds) {
+        float h = canvasHeight;
+        float w = canvasWidth;
+        float leftX = steerLeftX();
+        float rightX = steerRightX();
+        float steerY = h - 180f;
+        if (controlMode == CONTROLS_BUTTONS) {
+            control(canvas, leftX, steerY, 100f, "<", leftPressed, CYAN);
+            control(canvas, rightX, steerY, 100f, ">", rightPressed, CYAN);
+        } else if (controlMode == CONTROLS_WHEEL) {
+            float x = 275f;
+            float y = h - 210f;
+            circle(canvas, x, y, 153f, UiCanvas.argb(125, 6, 26, 35));
+            circleStroke(canvas, x, y, 137f, CYAN, 9f);
+            circleStroke(canvas, x, y, 44f, CYAN, 7f);
+            line(canvas, x, y - 44f, x, y - 135f, CYAN, 8f);
+            line(canvas, x - 39f, y + 20f, x - 121f, y + 64f, CYAN, 8f);
+            line(canvas, x + 39f, y + 20f, x + 121f, y + 64f, CYAN, 8f);
+            label(canvas, "STEER", x, y + 193f, 22f, WHITE, faceBold,
+                    UiCanvas.ALIGN_CENTER);
+        } else if (controlMode == CONTROLS_SLIDER) {
+            float left = steeringSliderLeft();
+            float right = steeringSliderRight();
+            float y = steeringSliderY();
+            float center = (left + right) * 0.5f;
+            float thumb = center + sliderSteer * (right - left) * 0.5f;
+            round(canvas, 65f, h - 300f, 525f, h - 118f, 26f,
+                    UiCanvas.argb(153, 6, 26, 35));
+            label(canvas, "STEERING SLIDER", center, h - 251f, 23f, WHITE,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            round(canvas, left, y - 8f, right, y + 8f, 8f,
+                    UiCanvas.argb(220, 72, 107, 113));
+            line(canvas, center, y - 25f, center, y + 25f, WHITE, 3f);
+            if (sliderSteer != 0f) {
+                round(canvas, Math.min(center, thumb), y - 8f,
+                        Math.max(center, thumb), y + 8f, 8f, CYAN);
+            }
+            circle(canvas, thumb, y, 29f, CYAN);
+            circleStroke(canvas, thumb, y, 30f, WHITE, 2f);
+            label(canvas, "L", left - 24f, y + 8f, 18f, MUTED,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "R", right + 24f, y + 8f, 18f, MUTED,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+        } else {
+            round(canvas, 65f, h - 295f, 475f, h - 115f, 30f,
+                    UiCanvas.argb(137, 6, 26, 35));
+            label(canvas, "TILT TO STEER", 270f, h - 205f, 31f, WHITE,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            meter(canvas, 135f, h - 165f, 405f, (tiltSteer + 1f) * 0.5f, CYAN);
+        }
+        control(canvas, brakeX(), h - 180f, 104f, "BRAKE", brakePressed, RED);
+        label(canvas, manualGearbox ? "STOP" : "REVERSE", brakeX(), h - 126f, 17f, WHITE,
+                faceBold, UiCanvas.ALIGN_CENTER);
+        control(canvas, gasX(), h - 180f, 119f, "GO", gasPressed, CYAN);
+        control(canvas, w - 190f, h - 425f, 74f, "HB", handbrakePressed, ORANGE);
+        label(canvas, "HANDBRAKE", w - 190f, h - 331f, 17f, WHITE,
+                faceBold, UiCanvas.ALIGN_CENTER);
+        if (manualGearbox) {
+            float shiftX = shiftX();
+            control(canvas, shiftX, shiftUpY(), 76f, "UP", false, CYAN);
+            control(canvas, shiftX, shiftDownY(), 76f, "DOWN", false, ORANGE);
+            label(canvas, "SEQUENTIAL  R  N  1–6", shiftX, shiftUpY() - 103f,
+                    19f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+            if (shiftWarningSeconds > 0f) {
+                label(canvas, shiftWarning, shiftX, shiftDownY() + 109f,
+                        19f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
+            }
+        }
+        label(canvas, "SWIPE CENTER TO ORBIT CAMERA", w * 0.5f, h - 29f,
+                19f, UiCanvas.argb(170, 236, 247, 249), face, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void drawTopPill(UiCanvas canvas, float x, String text, int color) {
+        round(canvas, x, 37f, x + 156f, 96f, 18f, UiCanvas.argb(175, 15, 36, 44));
+        strokeRound(canvas, x, 37f, x + 156f, 96f, 18f,
+                UiCanvas.argb(92, 45, 216, 222), 2f);
+        label(canvas, text, x + 78f, 76f, 20f, color, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void control(UiCanvas canvas, float x, float y, float r, String text,
+                         boolean pressed, int accent) {
+        circle(canvas, x, y, r, pressed ? UiCanvas.argb(205, 23, 75, 81) :
+                UiCanvas.argb(138, 8, 30, 39));
+        circleStroke(canvas, x, y, r - 3f, pressed ? WHITE : accent, pressed ? 7f : 4f);
+        label(canvas, text, x, y + (text.length() == 1 ? 22f : 11f),
+                text.length() == 1 ? 65f : 27f, pressed ? WHITE : accent,
+                faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void menuButton(UiCanvas canvas, float l, float t, float r, float b,
+                            String title, String caption, boolean primary) {
+        round(canvas, l, t, r, b, 25f, primary ? UiCanvas.argb(231, 23, 121, 128) : PANEL);
+        strokeRound(canvas, l, t, r, b, 25f, primary ? CYAN :
+                UiCanvas.argb(110, 91, 139, 148), 2f);
+        fill(canvas, l + 1f, t + 18f, l + 8f, b - 18f, primary ? WHITE : CYAN);
+        label(canvas, title, l + 36f, t + (b - t) * 0.53f, 35f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, caption, r - 31f, t + (b - t) * 0.54f, 18f,
+                primary ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+    }
+
+    private void pill(UiCanvas canvas, float l, float t, float r, float b,
+                      String text, boolean primary) {
+        round(canvas, l, t, r, b, 21f, primary ? UiCanvas.rgb(23, 121, 128) : PANEL);
+        strokeRound(canvas, l, t, r, b, 21f, primary ? CYAN :
+                UiCanvas.argb(130, 98, 143, 153), 2f);
+        label(canvas, text, (l + r) * 0.5f, (t + b) * 0.5f + 10f,
+                26f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void upgradeStep(UiCanvas canvas, float l, float t, float r, float b,
+                             String text, boolean enabled) {
+        round(canvas, l, t, r, b, 21f,
+                enabled ? UiCanvas.rgb(23, 121, 128) : UiCanvas.argb(130, 22, 42, 49));
+        strokeRound(canvas, l, t, r, b, 21f,
+                enabled ? CYAN : UiCanvas.argb(80, 98, 143, 153), 2f);
+        label(canvas, text, (l + r) * 0.5f, (t + b) * 0.5f + 11f,
+                33f, enabled ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void optionRow(UiCanvas canvas, float x, float y, String[] labels, int selected) {
+        float step = labels.length == 4 ? 260f : 340f;
+        float width = labels.length == 4 ? 245f : 310f;
+        for (int i = 0; i < labels.length; i++) {
+            float left = x + i * step;
+            float right = left + width;
+            round(canvas, left, y, right, y + 68f, 18f,
+                    i == selected ? UiCanvas.rgb(20, 103, 111) : PANEL);
+            strokeRound(canvas, left, y, right, y + 68f, 18f,
+                    i == selected ? CYAN : UiCanvas.argb(90, 98, 143, 153), 2f);
+            label(canvas, labels[i], (left + right) * 0.5f, y + 44f,
+                    23f, i == selected ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+    }
+
+    private void optionTwo(UiCanvas canvas, float x, float y, String first,
+                           String second, boolean selectedSecond) {
+        for (int i = 0; i < 2; i++) {
+            float left = x + i * 510f;
+            float right = left + 475f;
+            boolean selected = selectedSecond == (i == 1);
+            round(canvas, left, y, right, y + 68f, 18f,
+                    selected ? UiCanvas.rgb(20, 103, 111) : PANEL);
+            strokeRound(canvas, left, y, right, y + 68f, 18f,
+                    selected ? CYAN : UiCanvas.argb(90, 98, 143, 153), 2f);
+            label(canvas, i == 0 ? first : second, (left + right) * .5f,
+                    y + 44f, 23f, selected ? WHITE : MUTED,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+        }
+    }
+
+    private void drawSlider(UiCanvas canvas, float left, float y, float right,
+                            float fraction, int accent) {
+        round(canvas, left, y + 34f, right, y + 46f, 6f,
+                UiCanvas.argb(165, 72, 107, 113));
+        round(canvas, left, y + 34f, left + (right - left) * fraction, y + 46f,
+                6f, accent);
+        circle(canvas, left + (right - left) * fraction, y + 40f, 27f, accent);
+        circleStroke(canvas, left + (right - left) * fraction, y + 40f, 28f,
+                WHITE, 2f);
+    }
+
+    private void drawStat(UiCanvas canvas, float x, float y, String name, float value) {
+        label(canvas, name, x, y, 23f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        meter(canvas, x + 265f, y - 22f, x + 825f, value, CYAN);
+    }
+
+    private float paintCircleX(float rightX, int index) {
+        float panelWidth = canvasWidth - 90f - rightX;
+        return rightX + 80f + index * (panelWidth - 160f) * 0.25f;
+    }
+
+    private float paintCircleRadius(float rightX) {
+        float spacing = (canvasWidth - 90f - rightX - 160f) * 0.25f;
+        return Math.min(58f, spacing * 0.41f);
+    }
+
+    private void meter(UiCanvas canvas, float left, float top, float right,
+                       float value, int accent) {
+        round(canvas, left, top, right, top + 18f, 9f,
+                UiCanvas.argb(192, 60, 84, 90));
+        if (value > 0f) round(canvas, left, top,
+                left + (right - left) * clamp(value, 0f, 1f), top + 18f, 9f, accent);
+    }
+
+    public void onPointerDown(int id, float px, float py, int widthPx, int heightPx) {
+        this.viewWidth = widthPx;
+        this.viewHeight = heightPx;
+        float scale = viewportScale();
+        if (scale <= 0f) return;
+        unitsPerPixel = 1f / scale;
+        canvasWidth = (viewWidth - safeLeftPixels - safeRightPixels) * unitsPerPixel;
+        canvasHeight = (viewHeight - safeTopPixels - safeBottomPixels) * unitsPerPixel;
+        float x = (px - safeLeftPixels) * unitsPerPixel;
+        float y = (py - safeTopPixels) * unitsPerPixel;
+        if (screen == Screen.GAME) touchGameDown(id, x, y);
+        else if (screen == Screen.PAUSED_GAME) touchPausedViewDown(x, y);
+        else if (screen == Screen.REPLAY) touchReplayDown(id, x, y);
+        else touchMenuDown(id, x, y);
+        invalidate();
+    }
+
+    public void onPointerMove(int id, float px, float py, int widthPx, int heightPx) {
+        this.viewWidth = widthPx;
+        this.viewHeight = heightPx;
+        float scale = viewportScale();
+        if (scale <= 0f) return;
+        unitsPerPixel = 1f / scale;
+        canvasWidth = (viewWidth - safeLeftPixels - safeRightPixels) * unitsPerPixel;
+        canvasHeight = (viewHeight - safeTopPixels - safeBottomPixels) * unitsPerPixel;
+        int role = pointers.get(id, 0);
+        if (role == 0) return;
+        float x = (px - safeLeftPixels) * unitsPerPixel;
+        float y = (py - safeTopPixels) * unitsPerPixel;
+        if (role == ROLE_WHEEL) {
+            wheelSteer = clamp((x - 275f) / 122f, -1f, 1f);
+        } else if (role == ROLE_STEERING_SLIDER) {
+            sliderSteer = steeringSliderValue(x);
+        } else if (role == ROLE_GAS || role == ROLE_BRAKE
+                || role == ROLE_PEDAL_FLOAT) {
+            int next = pedalRoleAt(x, y);
+            pointers.put(id, next == 0 ? ROLE_PEDAL_FLOAT : next);
+        } else if (role == ROLE_ORBIT) {
+            renderer.orbitYaw += (x - lastOrbitX) * 0.006f;
+            renderer.orbitPitch = clamp(renderer.orbitPitch -
+                    (y - lastOrbitY) * 0.0045f, -0.4f, 1.25f);
+            lastOrbitX = x;
+            lastOrbitY = y;
+        } else if (role == ROLE_SENSITIVITY) {
+            setSensitivity((x - 900f) / 1030f);
+        } else if (role == ROLE_VOLUME) {
+            setVolume((x - 900f) / 1030f);
+        } else if (role == ROLE_REPLAY_SCRUB) {
+            actions.onReplaySeekRequested((x - replayTimelineLeft(canvasWidth)) /
+                    Math.max(1f, replayTimelineRight(canvasWidth)
+                            - replayTimelineLeft(canvasWidth)));
+        }
+        updatePressedStates();
+        invalidate();
+    }
+
+    public void onPointerUp(int id) {
+        int releasedRole = pointers.get(id, 0);
+        if (releasedRole == ROLE_WHEEL) wheelSteer = 0f;
+        if (releasedRole == ROLE_STEERING_SLIDER) sliderSteer = 0f;
+        pointers.delete(id);
+        updatePressedStates();
+        invalidate();
+    }
+
+    public void onPointerCancel() {
+        pointers.clear();
+        wheelSteer = 0f;
+        sliderSteer = 0f;
+        updatePressedStates();
+        invalidate();
+    }
+    private void menuClick() {
+        if (menuClicksEnabled) actions.onMenuClick();
+    }
+
+    private void touchGameDown(int id, float x, float y) {
+        float w = canvasWidth;
+        float h = canvasHeight;
+        if (y >= 30f && y <= 104f) {
+            if (between(x, 548f, 704f)) { menuClick(); actions.onRouteRequested(); return; }
+            if (between(x, 730f, 886f)) { menuClick(); actions.onCameraViewReset(); return; }
+            if (between(x, w - 206f, w - 50f)) { menuClick(); actions.onMenuRequested(); return; }
+            if (between(x, w - 375f, w - 219f)) { menuClick(); actions.onPauseRequested(); return; }
+            if (between(x, w - 544f, w - 388f)) { menuClick(); actions.onCamera(); return; }
+            if (between(x, w - 713f, w - 557f)) { menuClick(); actions.onReset(); return; }
+            if (between(x, w - 882f, w - 726f)) { menuClick(); actions.onRepair(); return; }
+            if (between(x, w - 1051f, w - 895f)) { menuClick(); actions.onReplayRequested(); return; }
+        }
+        if (in(x, y, w - 345f, 138f, w - 35f, 455f)) {
+            menuClick();
+            actions.onRouteRequested();
+            return;
+        }
+        if (manualGearbox) {
+            if (distance(x, y, shiftX(), shiftUpY()) <= 87f) {
+                actions.onShiftRequested(1);
+                return;
+            }
+            if (distance(x, y, shiftX(), shiftDownY()) <= 87f) {
+                actions.onShiftRequested(-1);
+                return;
+            }
+        }
+        int pedalRole = pedalRoleAt(x, y);
+        if (pedalRole != 0) {
+            pointers.put(id, pedalRole);
+        } else if (distance(x, y, w - 190f, h - 425f) <= 90f) {
+            pointers.put(id, ROLE_HANDBRAKE);
+        } else if (controlMode == CONTROLS_BUTTONS &&
+                (distance(x, y, steerLeftX(), h - 180f) <= 116f
+                        || distance(x, y, steerRightX(), h - 180f) <= 116f)) {
+            float leftDistance = distance(x, y, steerLeftX(), h - 180f);
+            float rightDistance = distance(x, y, steerRightX(), h - 180f);
+            pointers.put(id, rightDistance < leftDistance ? ROLE_RIGHT : ROLE_LEFT);
+        } else if (controlMode == CONTROLS_WHEEL &&
+                distance(x, y, 275f, h - 210f) <= 160f && !hasRole(ROLE_WHEEL)) {
+            pointers.put(id, ROLE_WHEEL);
+            wheelSteer = clamp((x - 275f) / 122f, -1f, 1f);
+        } else if (controlMode == CONTROLS_SLIDER &&
+                in(x, y, 65f, h - 305f, 525f, h - 108f)
+                && !hasRole(ROLE_STEERING_SLIDER)) {
+            pointers.put(id, ROLE_STEERING_SLIDER);
+            sliderSteer = steeringSliderValue(x);
+        } else if (x > 505f && x < w - 520f && y > 115f && y < h - 90f &&
+                !hasRole(ROLE_ORBIT)) {
+            pointers.put(id, ROLE_ORBIT);
+            lastOrbitX = x;
+            lastOrbitY = y;
+        }
+        updatePressedStates();
+    }
+
+    private void touchPausedViewDown(float x, float y) {
+        float w = canvasWidth;
+        if (y < 30f || y > 104f) return;
+        if (between(x, w - 544f, w - 388f)) {
+            menuClick();
+            actions.onCameraViewReset();
+        } else if (between(x, w - 375f, w - 219f)) {
+            menuClick();
+            actions.onResumeRequested();
+        } else if (between(x, w - 206f, w - 50f)) {
+            menuClick();
+            actions.onMenuRequested();
+        }
+    }
+
+    private void touchReplayDown(int id, float x, float y) {
+        float w = canvasWidth, h = canvasHeight;
+        if (y >= 30f && y <= 104f) {
+            if (between(x, w - 544f, w - 388f)) {
+                menuClick();
+                actions.onCameraViewReset();
+                return;
+            }
+            if (between(x, w - 206f, w - 50f)) {
+                menuClick();
+                actions.onReplayExitRequested();
+                return;
+            }
+            if (between(x, w - 375f, w - 219f)) {
+                menuClick();
+                actions.onCamera();
+                return;
+            }
+        }
+        if (in(x, y, 70f, h - 175f, 250f, h - 72f)) {
+            menuClick();
+            actions.onReplayNudgeRequested(-5f);
+        } else if (in(x, y, 265f, h - 175f, 455f, h - 72f)) {
+            menuClick();
+            actions.onReplayToggleRequested();
+        } else if (in(x, y, 470f, h - 175f, 650f, h - 72f)) {
+            menuClick();
+            actions.onReplayNudgeRequested(5f);
+        } else if (in(x, y, replayTimelineLeft(w) - 25f, h - 182f,
+                replayTimelineRight(w) + 25f, h - 76f)) {
+            pointers.put(id, ROLE_REPLAY_SCRUB);
+            actions.onReplaySeekRequested((x - replayTimelineLeft(w)) /
+                    Math.max(1f, replayTimelineRight(w) - replayTimelineLeft(w)));
+        }
+    }
+
+    private void touchMenuDown(int id, float x, float y) {
+        float w = canvasWidth;
+        float h = canvasHeight;
+        if (screen == Screen.MAIN) {
+            if (in(x, y, 95f, 352f, 940f, 440f)) { menuClick(); actions.onPlay(); }
+            else if (in(x, y, 95f, 451f, 940f, 539f)) { menuClick(); showGarage(); }
+            else if (in(x, y, 95f, 550f, 940f, 638f)) { menuClick(); changeScreen(Screen.MAP); }
+            else if (in(x, y, 95f, 649f, 940f, 737f)) { menuClick(); changeScreen(Screen.CHALLENGES); }
+            else if (in(x, y, 95f, 748f, 940f, 836f)) { menuClick(); changeScreen(Screen.SETTINGS); }
+            else if (in(x, y, 95f, 847f, 940f, 935f)) { menuClick(); actions.onExitRequested(); }
+            else if (in(x, y, Math.max(1090f, w - 1090f) + 50f,
+                    792f, w - 145f, 884f)) {
+                menuClick(); changeScreen(Screen.HANDLING);
+            }
+        } else if (screen == Screen.PAUSE) {
+            float cx = w * 0.5f;
+            float left = cx - 815f, right = cx + 15f;
+            if (in(x, y, left, 390f, left + 800f, 475f)) {
+                menuClick(); actions.onResumeRequested();
+            } else if (in(x, y, right, 390f, right + 800f, 475f)) {
+                menuClick(); actions.onReplayRequested();
+            } else if (in(x, y, left, 505f, left + 800f, 590f)) {
+                menuClick(); actions.onRouteRequested();
+            } else if (in(x, y, right, 505f, right + 800f, 590f)) {
+                menuClick(); actions.onDamageRequested();
+            } else if (in(x, y, left, 620f, left + 800f, 705f)) {
+                menuClick(); actions.onReset();
+            } else if (in(x, y, right, 620f, right + 800f, 705f)) {
+                menuClick(); actions.onRepair();
+            } else if (in(x, y, left, 735f, left + 800f, 820f)) {
+                menuClick(); showGarage();
+            } else if (in(x, y, right, 735f, right + 800f, 820f)) {
+                menuClick(); actions.onMainMenuRequested();
+            }
+        } else if (screen == Screen.ROUTES) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick();
+                actions.onRouteMenuClosed();
+            } else if (in(x, y, w - 505f, h - 130f, w - 90f, h - 49f)) {
+                menuClick();
+                actions.onRouteCleared();
+            } else {
+                float listX = 1025f, cardW = (w - listX - 150f) * .5f;
+                for (int i = 0; i < RouteNavigator.destinationCount(); i++) {
+                    int column = i / 5, row = i % 5;
+                    float l = listX + column * (cardW + 22f);
+                    float t = 320f + row * 111f;
+                    if (in(x, y, l, t, l + cardW, t + 88f)) {
+                        menuClick();
+                        actions.onDestinationSelected(i);
+                        break;
+                    }
+                }
+            }
+        } else if (screen == Screen.DAMAGE) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick();
+                actions.onDamageClosed();
+            } else if (in(x, y, w - 505f, h - 130f, w - 90f, h - 49f)) {
+                menuClick();
+                actions.onRepair();
+                actions.onDamageRequested();
+            }
+        } else if (screen == Screen.GARAGE) {
+            float rightX = Math.max(1200f, w - 1120f);
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick(); closeGarage();
+            } else if (in(x, y, 145f, 820f, 505f, 900f)) {
+                menuClick(); changeScreen(Screen.UPGRADES);
+            } else if (in(x, y, 525f, 820f, 900f, 900f)) {
+                menuClick(); changeScreen(Screen.SETUP);
+            } else if (in(x, y, rightX + 52f, 700f, rightX + 310f, 782f)) {
+                menuClick(); actions.onReset();
+            } else if (in(x, y, rightX + 330f, 700f, rightX + 588f, 782f)) {
+                menuClick(); actions.onRepair();
+            } else if (in(x, y, rightX + 608f, 700f, rightX + 936f, 782f)) {
+                menuClick(); changeScreen(Screen.PRESETS);
+            }
+            else if (x <= 1110f && y >= 340f && y <= 456f) {
+                for (int type = 0; type < VEHICLE_NAMES.length; type++) {
+                    float left = 135f + type * 312f;
+                    if (in(x, y, left, 340f, left + 292f, 456f) && type != vehicleType) {
+                        menuClick();
+                        vehicleType = type;
+                        actions.onVehicleChanged(type);
+                        break;
+                    }
+                }
+            }
+            else if (y > 445f && y < 595f) {
+                for (int i = 0; i < 5; i++) {
+                    if (distance(x, y, paintCircleX(rightX, i), 520f)
+                            <= paintCircleRadius(rightX) + 16f) {
+                        menuClick();
+                        paintIndex = i;
+                        actions.onPaintChanged(i);
+                        break;
+                    }
+                }
+            }
+        } else if (screen == Screen.PRESETS) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick(); changeScreen(Screen.GARAGE);
+            } else {
+                float right = w - 120f;
+                for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
+                    float top = 300f + slot * 207f;
+                    if (in(x, y, right - 540f, top + 53f,
+                            right - 295f, top + 128f)) {
+                        menuClick(); actions.onPresetSave(slot); break;
+                    }
+                    if (in(x, y, right - 270f, top + 53f, right, top + 128f)
+                            && garagePresets != null
+                            && garagePresets.get(vehicleType, slot) != null) {
+                        menuClick(); actions.onPresetLoad(slot); break;
+                    }
+                }
+            }
+        } else if (screen == Screen.HANDLING) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick(); changeScreen(Screen.MAIN);
+            } else if (in(x, y, Math.max(1210f, w - 1160f) + 55f,
+                    715f, w - 150f, 815f)) {
+                menuClick(); actions.onHandlingSelected(selectedHandlingMode);
+            } else {
+                for (int mode = 0; mode < 3; mode++) {
+                    float top = 315f + mode * 188f;
+                    if (in(x, y, 95f, top, 1130f, top + 165f)) {
+                        menuClick(); selectedHandlingMode = mode; break;
+                    }
+                }
+            }
+        } else if (screen == Screen.SETUP) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) { menuClick(); showGarage(); }
+            else if (in(x, y, 775f, 478f, 915f, 555f)) changePressure(0, -1);
+            else if (in(x, y, 950f, 478f, 1090f, 555f)) changePressure(0, 1);
+            else if (in(x, y, 775f, 703f, 915f, 780f)) changePressure(1, -1);
+            else if (in(x, y, 950f, 703f, 1090f, 780f)) changePressure(1, 1);
+            else if (in(x, y, w - 380f, 441f, w - 170f, 519f)) {
+                menuClick();
+                absEnabled = !absEnabled;
+                actions.onAbsChanged(absEnabled);
+                invalidate();
+            } else if (in(x, y, w - 380f, 581f, w - 170f, 659f)) {
+                menuClick();
+                tractionControlEnabled = !tractionControlEnabled;
+                actions.onTractionControlChanged(tractionControlEnabled);
+                invalidate();
+            } else if (in(x, y, w - 380f, 721f, w - 170f, 799f)) {
+                menuClick();
+                stabilityControlEnabled = !stabilityControlEnabled;
+                actions.onStabilityControlChanged(stabilityControlEnabled);
+                invalidate();
+            }
+        } else if (screen == Screen.UPGRADES) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick();
+                changeScreen(Screen.GARAGE);
+            } else if (in(x, y, w - 650f, h - 130f, w - 400f, h - 49f)
+                    && upgradePage > 0) {
+                menuClick();
+                upgradePage--;
+            } else if (in(x, y, w - 365f, h - 130f, w - 90f, h - 49f)
+                    && upgradePage < 1) {
+                menuClick();
+                upgradePage++;
+            } else {
+                for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
+                    int part = UPGRADE_DISPLAY_ORDER[upgradePage * UPGRADES_PER_PAGE + row];
+                    float top = 315f + row * 100f;
+                    int next = upgradeLevels[part];
+                    if (in(x, y, w - 480f, top + 10f, w - 335f, top + 79f)) next--;
+                    else if (in(x, y, w - 285f, top + 10f, w - 140f, top + 79f)) next++;
+                    next = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, next));
+                    if (next != upgradeLevels[part]) {
+                        menuClick();
+                        upgradeLevels[part] = next;
+                        actions.onUpgradeChanged(part, next);
+                    }
+                }
+            }
+        } else if (screen == Screen.CHALLENGES) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick();
+                changeScreen(Screen.MAIN);
+            } else {
+                float listRight = Math.min(w * .53f, 1260f);
+                float rightX = listRight + 32f;
+                if (in(x, y, rightX + 40f, 784f, w - 130f, 858f)) {
+                    menuClick();
+                    actions.onChallengeSelected(selectedChallenge);
+                    return;
+                }
+                for (int i = 0; i < CrashChallenges.count(); i++) {
+                    float top = 310f + i * 81f;
+                    if (in(x, y, 90f, top, listRight, top + 72f)) {
+                        menuClick();
+                        selectedChallenge = i;
+                        break;
+                    }
+                }
+            }
+        } else if (screen == Screen.MAP) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick(); changeScreen(Screen.MAIN);
+            }
+            else {
+                float mapX = 150f, mapY = 345f;
+                float mapW = Math.min(1100f, w * .47f), mapH = 510f;
+                float tx = mapX + mapW + 90f;
+                float right = w - 150f;
+                if (in(x, y, tx, 807f, right, 887f)) {
+                    menuClick();
+                    actions.onPlayAt(selectedMapSpawn);
+                    return;
+                }
+                for (int i = 0; i < MAP_SPAWNS.length; i++) {
+                    float top = 446f + i * 48f;
+                    MapSpawn spawn = MAP_SPAWNS[i];
+                    float markerX = mapScreenX(spawn.x, mapX, mapW);
+                    float markerY = mapScreenY(spawn.z, mapY, mapH);
+                    if (in(x, y, tx, top, right, top + 46f)
+                            || (in(x, y, mapX, mapY, mapX + mapW, mapY + mapH)
+                            && distance(x, y, markerX, markerY) <= 28f)) {
+                        menuClick();
+                        selectedMapSpawn = i;
+                        break;
+                    }
+                }
+            }
+        } else if (screen == Screen.SETTINGS) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick();
+                changeScreen(Screen.MAIN);
+                return;
+            }
+            if (between(y, 358f, 426f) && x >= 900f && x <= 1925f) {
+                int column = (int) ((x - 900f) / 260f);
+                if (column >= 0 && column <= CONTROLS_SLIDER
+                        && x <= 900f + column * 260f + 245f) {
+                    menuClick();
+                    controlMode = column;
+                    wheelSteer = 0f;
+                    sliderSteer = 0f;
+                    actions.onControlModeChanged(controlMode);
+                }
+            } else if (x >= 900f && x <= 1890f) {
+                int column = (int) ((x - 900f) / 340f);
+                if (column >= 0 && column < 3 && x <= 900f + column * 340f + 310f) {
+                    if (between(y, 282f, 350f)) {
+                        menuClick();
+                        quality = column;
+                        actions.onQualityChanged(quality);
+                    } else if (between(y, 434f, 502f)) {
+                        menuClick();
+                        controlLayout = column;
+                        actions.onControlLayoutChanged(controlLayout);
+                    }
+                }
+            }
+            if (between(y, 510f, 578f)) {
+                boolean next = manualGearbox;
+                if (between(x, 900f, 1375f)) { menuClick(); next = false; }
+                else if (between(x, 1410f, 1885f)) { menuClick(); next = true; }
+                if (next != manualGearbox) {
+                    manualGearbox = next;
+                    actions.onTransmissionModeChanged(next);
+                }
+            }
+            if (between(y, 586f, 654f)) {
+                boolean next = autoWipersEnabled;
+                if (between(x, 900f, 1375f)) { menuClick(); next = false; }
+                else if (between(x, 1410f, 1885f)) { menuClick(); next = true; }
+                if (next != autoWipersEnabled) {
+                    autoWipersEnabled = next;
+                    actions.onAutoWipersChanged(next);
+                }
+            }
+            if (between(y, 662f, 730f)) {
+                boolean next = menuClicksEnabled;
+                boolean tapped = false;
+                if (between(x, 900f, 1375f)) { next = false; tapped = true; }
+                else if (between(x, 1410f, 1885f)) { next = true; tapped = true; }
+                if (tapped && menuClicksEnabled) menuClick();
+                if (next != menuClicksEnabled) {
+                    menuClicksEnabled = next;
+                    actions.onMenuClicksChanged(next);
+                    if (next) menuClick();
+                }
+            }
+            if (in(x, y, 860f, 743f, 1975f, 814f)) {
+                pointers.put(id, ROLE_SENSITIVITY);
+                setSensitivity((x - 900f) / 1030f);
+            } else if (in(x, y, 860f, 823f, 1975f, 894f)) {
+                pointers.put(id, ROLE_VOLUME);
+                setVolume((x - 900f) / 1030f);
+            }
+        }
+    }
+
+    private void setSensitivity(float value) {
+        float next = clamp(value, 0f, 1f);
+        if (Math.abs(next - sensitivity) >= 0.003f) {
+            sensitivity = next;
+            actions.onSteeringSensitivityChanged(next);
+        }
+    }
+
+    private void setVolume(float value) {
+        float next = clamp(value, 0f, 1f);
+        if (Math.abs(next - volume) >= 0.003f) {
+            volume = next;
+            actions.onSoundVolumeChanged(next);
+        }
+    }
+
+    private void updatePressedStates() {
+        leftPressed = hasRole(ROLE_LEFT);
+        rightPressed = hasRole(ROLE_RIGHT);
+        gasPressed = hasRole(ROLE_GAS);
+        brakePressed = hasRole(ROLE_BRAKE);
+        handbrakePressed = hasRole(ROLE_HANDBRAKE);
+    }
+
+    private int pedalRoleAt(float x, float y) {
+        float pedalY = canvasHeight - 180f;
+        float brakeDistance = distance(x, y, brakeX(), pedalY);
+        float gasDistance = distance(x, y, gasX(), pedalY);
+        // The enlarged touch margins overlap in compact layouts. The visible
+        // brake circle takes priority, followed by the visible gas circle.
+        if (brakeDistance <= 104f) return ROLE_BRAKE;
+        if (gasDistance <= 119f) return ROLE_GAS;
+        if (brakeDistance <= 119f) return ROLE_BRAKE;
+        if (gasDistance <= 132f) return ROLE_GAS;
+        return 0;
+    }
+
+    private boolean hasRole(int role) {
+        for (int i = 0; i < pointers.size(); i++) {
+            if (pointers.valueAt(i) == role) return true;
+        }
+        return false;
+    }
+
+    private float steerLeftX() { return controlLayout == 0 ? 145f : 165f; }
+    private float steeringSliderLeft() { return 125f; }
+    private float steeringSliderRight() { return 465f; }
+    private float steeringSliderY() { return canvasHeight - 186f; }
+    private float steeringSliderValue(float x) {
+        float center = (steeringSliderLeft() + steeringSliderRight()) * 0.5f;
+        return clamp((x - center) / (steeringSliderRight() - center), -1f, 1f);
+    }
+    private float steerRightX() {
+        return controlLayout == 0 ? 335f : controlLayout == 2 ? 475f : 395f;
+    }
+    private float gasX() { return canvasWidth - (controlLayout == 2 ? 145f : 160f); }
+    private float brakeX() {
+        return canvasWidth - (controlLayout == 0 ? 365f :
+                controlLayout == 2 ? 495f : 420f);
+    }
+
+    private float shiftX() { return brakeX() - 230f; }
+    private float shiftUpY() { return canvasHeight - 510f; }
+    private float shiftDownY() { return canvasHeight - 305f; }
+
+    private static String cameraName(int mode) {
+        switch (mode) {
+            case 1: return "HOOD CAMERA";
+            case 2: return "DRIVER CAMERA";
+            case 3: return "ORBIT CAMERA";
+            case 4: return "CINEMATIC CAMERA";
+            default: return "CHASE CAMERA";
+        }
+    }
+
+    private static int palette(int index) {
+        switch (index) {
+            case 1: return UiCanvas.rgb(185, 56, 63);
+            case 2: return UiCanvas.rgb(219, 165, 70);
+            case 3: return UiCanvas.rgb(203, 212, 221);
+            case 4: return UiCanvas.rgb(52, 60, 82);
+            default: return UiCanvas.rgb(38, 164, 173);
+        }
+    }
+
+    private static String paintName(int index) {
+        switch (index) {
+            case 1: return "SIGNAL RED";
+            case 2: return "SUNSET GOLD";
+            case 3: return "ARCTIC SILVER";
+            case 4: return "GRAPHITE";
+            default: return "VALLEY TEAL";
+        }
+    }
+
+    private void fill(UiCanvas c, float l, float t, float r, float b, int color) {
+        c.fillRect(l, t, r, b, color);
+    }
+
+    private void round(UiCanvas c, float l, float t, float r, float b, float radius, int color) {
+        c.fillRoundRect(l, t, r, b, radius, color);
+    }
+
+    private void strokeRound(UiCanvas c, float l, float t, float r, float b,
+                             float radius, int color, float width) {
+        c.strokeRoundRect(l, t, r, b, radius, color, width);
+    }
+
+    private void circle(UiCanvas c, float x, float y, float radius, int color) {
+        c.fillCircle(x, y, radius, color);
+    }
+
+    private void circleStroke(UiCanvas c, float x, float y, float radius,
+                              int color, float width) {
+        c.strokeCircle(x, y, radius, color, width);
+    }
+
+    private void line(UiCanvas c, float x1, float y1, float x2, float y2,
+                      int color, float width) {
+        c.drawLine(x1, y1, x2, y2, color, width);
+    }
+
+    private void label(UiCanvas c, String text, float x, float y, float size,
+                       int color, int font, int align) {
+        c.drawText(text, x, y, size, color, font, align);
+    }
+
+    private static final class PointerMap {
+        private int[] keys = new int[16];
+        private int[] values = new int[16];
+        private int count;
+
+        void put(int key, int value) {
+            for (int i = 0; i < count; i++) {
+                if (keys[i] == key) { values[i] = value; return; }
+            }
+            if (count == keys.length) {
+                int[] nk = new int[keys.length * 2];
+                int[] nv = new int[values.length * 2];
+                System.arraycopy(keys, 0, nk, 0, count);
+                System.arraycopy(values, 0, nv, 0, count);
+                keys = nk;
+                values = nv;
+            }
+            keys[count] = key;
+            values[count] = value;
+            count++;
+        }
+
+        int get(int key, int fallback) {
+            for (int i = 0; i < count; i++) {
+                if (keys[i] == key) return values[i];
+            }
+            return fallback;
+        }
+
+        void delete(int key) {
+            for (int i = 0; i < count; i++) {
+                if (keys[i] == key) {
+                    count--;
+                    keys[i] = keys[count];
+                    values[i] = values[count];
+                    return;
+                }
+            }
+        }
+
+        void clear() { count = 0; }
+        int size() { return count; }
+        int valueAt(int index) { return values[index]; }
+    }
+    private static boolean in(float x, float y, float l, float t, float r, float b) {
+        return x >= l && x <= r && y >= t && y <= b;
+    }
+
+    private static boolean between(float value, float min, float max) {
+        return value >= min && value <= max;
+    }
+
+    private static float distance(float x, float y, float x2, float y2) {
+        float dx = x - x2;
+        float dy = y - y2;
+        return (float) Math.sqrt(dx * dx + dy * dy);
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
+    }
+}

@@ -1,0 +1,6 @@
+build/
+dist/
+local-signing/
+tools/teavm/
+*.class
+.idea/

@@ -1,0 +1,946 @@
+package com.impactvalley.mobile;
+
+/** Cross-platform game controller shared by Android MainActivity and Web host. */
+public final class GameController implements HudOverlay.Actions {
+    public static final int KEY_NONE = 0;
+    public static final int KEY_LEFT = 1;
+    public static final int KEY_RIGHT = 2;
+    public static final int KEY_UP = 3;
+    public static final int KEY_DOWN = 4;
+    public static final int KEY_SPACE = 5;
+    public static final int KEY_E = 6;
+    public static final int KEY_Q = 7;
+    public static final int KEY_C = 8;
+    public static final int KEY_V = 9;
+    public static final int KEY_R = 10;
+    public static final int KEY_T = 11;
+    public static final int KEY_P = 12;
+    public static final int KEY_ESCAPE = 13;
+
+    public interface Host {
+        void onSceneRenderingChanged(boolean continuous);
+        void requestRender();
+        void requestOverlayRedraw();
+        void onExitRequested();
+    }
+
+    private static final float FIXED_STEP = 1f / 60f;
+
+    public final Simulation simulation;
+    public final GameRenderer renderer;
+    public final HudOverlay overlay;
+    private final AudioOutput audio;
+    private final PreferenceStore preferences;
+    private final Host host;
+
+    private final Simulation.Controls controls = new Simulation.Controls();
+    private final DriveSession session = new DriveSession();
+    private final CrashChallenges challenges = new CrashChallenges();
+    private final RouteNavigator navigator = new RouteNavigator();
+    private final DamageReport damageReport = new DamageReport();
+    private final VehicleUpgradeCatalog upgradeCatalog = new VehicleUpgradeCatalog();
+    private final GaragePresetCatalog garagePresets = new GaragePresetCatalog();
+    private HandlingTestArea.Session handlingSession;
+    private int activePresetSlot = -1;
+    private float recordedAcceleration = -1f;
+    private float recordedBraking = -1f;
+    private boolean recordedHandlingFinish;
+    private final ReplayBuffer replay;
+    private boolean replayRunning;
+    private boolean replayReturnToPause;
+    private boolean routeReturnToPause;
+
+    private final VehicleSetup vehicleSetup;
+    private boolean active;
+    private boolean sceneRendering;
+    private boolean keyLeft;
+    private boolean keyRight;
+    private boolean keyAccelerate;
+    private boolean keyBrake;
+    private boolean keyHandbrake;
+    private long previousFrameNanos;
+    private float accumulator;
+    private Simulation.DamageEvent lastSoundImpact;
+    private int activeSpawnIndex;
+
+    public GameController(GlApi gl, AudioOutput audio, PreferenceStore preferences,
+                          Host host, String platformBadge,
+                          String exitTitle, String exitSubtitle) {
+        this.audio = audio;
+        this.preferences = preferences;
+        this.host = host;
+
+        this.simulation = new Simulation();
+        this.renderer = new GameRenderer(simulation, gl);
+        this.overlay = new HudOverlay(simulation, renderer, this, host::requestOverlayRedraw);
+        if (platformBadge != null) overlay.setPlatformBadge(platformBadge);
+        if (exitTitle != null && exitSubtitle != null) overlay.setExitButton(exitTitle, exitSubtitle);
+        overlay.setDriveSession(session);
+        overlay.setGaragePresets(garagePresets);
+        overlay.setChallenges(challenges);
+        overlay.setRouteNavigator(navigator);
+        overlay.setDamageReport(damageReport);
+
+        restorePresets();
+        vehicleSetup = new VehicleSetup(
+                preferences.getInt("front_cold_pressure_kpa",
+                        VehicleSetup.STOCK_PRESSURE_KPA),
+                preferences.getInt("rear_cold_pressure_kpa",
+                        VehicleSetup.STOCK_PRESSURE_KPA),
+                preferences.getBoolean("abs_enabled", true),
+                preferences.getBoolean("traction_control_enabled", true),
+                preferences.getBoolean("stability_control_enabled", true));
+        overlay.setVehicleSetup(vehicleSetup.frontColdPressureKpa,
+                vehicleSetup.rearColdPressureKpa, vehicleSetup.absEnabled,
+                vehicleSetup.tractionControlEnabled,
+                vehicleSetup.stabilityControlEnabled);
+        for (int i = 0; i < CrashChallenges.count(); i++) {
+            challenges.restoreBest(i,
+                    preferences.getFloat("challenge_score_" + i, 0f),
+                    preferences.getFloat("challenge_time_" + i,
+                            Float.POSITIVE_INFINITY));
+        }
+        overlay.setSettings(
+                preferences.getInt("quality", 2),
+                preferences.getInt("paint", 0),
+                preferences.getInt("control_mode", 0),
+                preferences.getInt("control_layout", 1),
+                preferences.getFloat("steering_sensitivity", 0.68f),
+                preferences.getFloat("sound_volume", 0.8f),
+                preferences.getBoolean("manual_gearbox", false),
+                preferences.getBoolean("auto_wipers", true),
+                preferences.getBoolean("menu_clicks", true));
+        int savedVehicleType = clampInt(preferences.getInt("vehicle_type", 0), 0, 2);
+        synchronized (simulation) {
+            simulation.selectVehicle(savedVehicleType);
+            simulation.setManualGearbox(preferences.getBoolean("manual_gearbox", false));
+            vehicleSetup.apply(simulation.car);
+        }
+        overlay.setVehicleType(savedVehicleType);
+        for (int vehicle = 0; vehicle < VehicleUpgradeCatalog.VEHICLE_COUNT; vehicle++) {
+            for (int part = 0; part < VehicleUpgradeCatalog.PART_COUNT; part++) {
+                int legacy = preferences.getInt("upgrade_" + part, 0);
+                int stage = preferences.getInt("upgrade_" + vehicle + "_" + part, legacy);
+                upgradeCatalog.setStage(vehicle, part, stage);
+            }
+        }
+        synchronized (simulation) {
+            upgradeCatalog.applyTo(savedVehicleType, simulation.car);
+        }
+        overlay.setUpgradeLevels(upgradeCatalog.stagesFor(savedVehicleType));
+        replay = new ReplayBuffer(simulation);
+        renderer.setReplayBuffer(replay);
+        overlay.setReplayBuffer(replay);
+        renderer.quality = overlay.getQuality();
+        renderer.autoWipersEnabled = overlay.areAutoWipersEnabled();
+        renderer.paintIndex = overlay.getPaintIndex();
+        if (audio != null) {
+            audio.setVolume(overlay.getSoundVolume());
+            audio.setUiClicksEnabled(overlay.areMenuClicksEnabled());
+            audio.setVehicleType(savedVehicleType);
+            audio.setCockpit(renderer.cameraMode == 2);
+        }
+    }
+
+    private void restorePresets() {
+        for (int vehicle = 0; vehicle < VehicleUpgradeCatalog.VEHICLE_COUNT; vehicle++) {
+            for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
+                String key = presetKey(vehicle, slot);
+                if (!preferences.getBoolean(key + "saved", false)) continue;
+                int[] stages = new int[VehicleUpgradeCatalog.PART_COUNT];
+                for (int part = 0; part < stages.length; part++)
+                    stages[part] = preferences.getInt(key + "part_" + part, 0);
+                GaragePresetCatalog.Preset preset = new GaragePresetCatalog.Preset(
+                        stages,
+                        preferences.getInt(key + "front_kpa", VehicleSetup.STOCK_PRESSURE_KPA),
+                        preferences.getInt(key + "rear_kpa", VehicleSetup.STOCK_PRESSURE_KPA),
+                        preferences.getBoolean(key + "abs", true),
+                        preferences.getBoolean(key + "tc", true),
+                        preferences.getBoolean(key + "esc", true),
+                        preferences.getInt(key + "paint", 0));
+                preset.zeroTo100Seconds = preferences.getFloat(key + "zero_100", -1f);
+                preset.brake100to0Meters = preferences.getFloat(key + "brake_100_0", -1f);
+                preset.skidpadScore = preferences.getFloat(key + "skidpad", -1f);
+                preset.slalomSeconds = preferences.getFloat(key + "slalom", -1f);
+                garagePresets.put(vehicle, slot, preset);
+            }
+        }
+    }
+
+    private void persistPreset(int vehicle, int slot) {
+        GaragePresetCatalog.Preset preset = garagePresets.get(vehicle, slot);
+        if (preset == null) return;
+        String key = presetKey(vehicle, slot);
+        preferences.putBoolean(key + "saved", true);
+        preferences.putInt(key + "front_kpa", preset.frontPressureKpa);
+        preferences.putInt(key + "rear_kpa", preset.rearPressureKpa);
+        preferences.putBoolean(key + "abs", preset.abs);
+        preferences.putBoolean(key + "tc", preset.tractionControl);
+        preferences.putBoolean(key + "esc", preset.stabilityControl);
+        preferences.putInt(key + "paint", preset.paint);
+        preferences.putFloat(key + "zero_100", preset.zeroTo100Seconds);
+        preferences.putFloat(key + "brake_100_0", preset.brake100to0Meters);
+        preferences.putFloat(key + "skidpad", preset.skidpadScore);
+        preferences.putFloat(key + "slalom", preset.slalomSeconds);
+        for (int part = 0; part < preset.upgrades.length; part++)
+            preferences.putInt(key + "part_" + part, preset.upgrades[part]);
+        preferences.flush();
+    }
+
+    private static String presetKey(int vehicle, int slot) {
+        return "preset_" + vehicle + "_" + slot + "_";
+    }
+
+    private void recordHandlingResults() {
+        if (handlingSession == null || activePresetSlot < 0) return;
+        int vehicle = simulation.car.vehicleType;
+        HandlingTestArea.Telemetry result = handlingSession.telemetry();
+        if (!result.complete || !result.valid) return;
+        boolean changed = false;
+        if (result.zeroTo100Seconds > 0f && recordedAcceleration < 0f) {
+            garagePresets.recordAcceleration(vehicle, activePresetSlot,
+                    result.zeroTo100Seconds);
+            recordedAcceleration = result.zeroTo100Seconds;
+            changed = true;
+        }
+        if (result.brake100to0Meters > 0f
+                && (recordedBraking < 0f || result.brake100to0Meters < recordedBraking)) {
+            garagePresets.recordBraking(vehicle, activePresetSlot,
+                    result.brake100to0Meters);
+            recordedBraking = result.brake100to0Meters;
+            changed = true;
+        }
+        if (result.complete && !recordedHandlingFinish) {
+            recordedHandlingFinish = true;
+            if (result.valid && result.mode == HandlingTestArea.SKIDPAD)
+                garagePresets.recordSkidpad(vehicle, activePresetSlot, result.score);
+            if (result.valid && result.mode == HandlingTestArea.SLALOM)
+                garagePresets.recordSlalom(vehicle, activePresetSlot,
+                        result.elapsedSeconds);
+            changed = true;
+        }
+        if (changed) persistPreset(vehicle, activePresetSlot);
+    }
+
+    public void onResume() {
+        if (overlay.isPausedView()) host.requestRender();
+        if (audio != null && overlay.isDriving()) audio.start();
+        active = true;
+        previousFrameNanos = 0L;
+        accumulator = 0f;
+    }
+
+    public void onPause() {
+        pauseForInterruption();
+        active = false;
+    }
+
+    public void onDestroy() {
+        if (audio != null) audio.release();
+    }
+
+    public void releaseTransientControls() {
+        keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
+        overlay.releaseTransientControls();
+        accumulator = 0f;
+        previousFrameNanos = 0L;
+    }
+
+    public void pauseForInterruption() {
+        releaseTransientControls();
+        if (overlay.isDriving()) overlay.showPausedView();
+        if (overlay.isReplaying()) {
+            replayRunning = false;
+            overlay.setReplayRunning(false);
+        }
+        if (audio != null) audio.pause();
+    }
+
+    public boolean isSceneRendering() {
+        return overlay.isDriving() || overlay.isReplaying() || overlay.isPausedView();
+    }
+
+    public void tick(long frameTimeNanos) {
+        if (!active) return;
+        boolean renderScene = overlay.isDriving() || overlay.isReplaying();
+        if (renderScene != sceneRendering) {
+            host.onSceneRenderingChanged(renderScene);
+            if (renderScene) host.requestRender();
+            sceneRendering = renderScene;
+        }
+        if (previousFrameNanos != 0L && overlay.isDriving()) {
+            float elapsed = Math.min(0.10f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f);
+            accumulator += Math.max(0f, elapsed);
+            int steps = 0;
+            while (accumulator >= FIXED_STEP && steps < 6) {
+                overlay.fillControls(controls);
+                if (keyLeft) controls.steer -= 1f;
+                if (keyRight) controls.steer += 1f;
+                controls.steer = clamp(controls.steer, -1f, 1f);
+                if (keyAccelerate) controls.throttle = 1f;
+                if (keyBrake) controls.brake = 1f;
+                if (keyHandbrake) controls.handbrake = 1f;
+                synchronized (simulation) {
+                    simulation.step(FIXED_STEP, controls);
+                    replay.record(simulation, FIXED_STEP);
+                    Simulation.Car car = simulation.car;
+                    session.sample(car, controls, FIXED_STEP);
+                    if (handlingSession != null) {
+                        float tireSlip = Math.max(Math.max(car.tireSlip[0], car.tireSlip[1]),
+                                Math.max(car.tireSlip[2], car.tireSlip[3]));
+                        handlingSession.update(FIXED_STEP, car.x, car.z,
+                                Math.abs(car.speedKmh) / 3.6f, tireSlip,
+                                car.stabilityState.intervening ? 1f : 0f,
+                                controls.brake, car.gear, car.engineTorqueNm);
+                        recordHandlingResults();
+                    }
+                    navigator.update(car.x, car.z, car.y, car.yaw);
+                    int priorChallengeStatus = challenges.status;
+                    challenges.sample(car, controls, FIXED_STEP);
+                    if (priorChallengeStatus != CrashChallenges.COMPLETED
+                            && challenges.status == CrashChallenges.COMPLETED) {
+                        preferences.putFloat("challenge_score_" + challenges.selected,
+                                challenges.bestScore(challenges.selected));
+                        preferences.putFloat("challenge_time_" + challenges.selected,
+                                challenges.bestTime(challenges.selected));
+                        preferences.flush();
+                    }
+                    if (audio != null) {
+                        audio.setSurface(Simulation.offroadBlend(car.x, car.z));
+                        audio.setWeather(simulation.weather.rainIntensity(),
+                                simulation.weather.asphaltWetness());
+                        audio.setTurboLevel(car.upgradeTurbo);
+                        audio.setDynamics(controls.brake,
+                                Math.max(Math.max(car.tireSlip[0], car.tireSlip[1]),
+                                        Math.max(car.tireSlip[2], car.tireSlip[3])));
+                        audio.setVehicle(car.rpm, car.speedKmh,
+                                controls.throttle, controls.handbrake,
+                                car.gear, car.turboSpool);
+                        audio.setTrafficSnapshot(car.x, car.z, car.yaw,
+                                car.speedKmh, simulation.trafficCars);
+                        Simulation.DamageEvent latest = car.damageEvents.isEmpty() ? null
+                                : car.damageEvents.get(car.damageEvents.size() - 1);
+                        if (latest != null && latest != lastSoundImpact) {
+                            audio.impact(clamp(latest.depth / 0.48f, 0.18f, 1f),
+                                    latest.localY > 0.35f ? AudioOutput.IMPACT_GLASS
+                                            : AudioOutput.IMPACT_METAL, latest.localX);
+                        }
+                        lastSoundImpact = latest;
+                    }
+                    accumulator -= FIXED_STEP;
+                    if (steps == 5) accumulator = 0f;
+                    renderer.renderInterpolation = clamp(
+                            accumulator / FIXED_STEP, 0f, 1f);
+                }
+                steps++;
+            }
+        } else if (previousFrameNanos != 0L && overlay.isReplaying()) {
+            float elapsed = Math.min(0.10f,
+                    Math.max(0f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f));
+            if (replayRunning) {
+                synchronized (simulation) {
+                    replayRunning = replay.advance(elapsed);
+                }
+                overlay.setReplayRunning(replayRunning);
+            }
+        } else if (!overlay.isDriving()) {
+            accumulator = 0f;
+        }
+        synchronized (simulation) {
+            renderer.renderInterpolation = overlay.isDriving() && previousFrameNanos != 0L
+                    ? clamp(accumulator / FIXED_STEP, 0f, 1f) : 1f;
+        }
+        previousFrameNanos = frameTimeNanos;
+        if (overlay.isDriving() || overlay.isReplaying()) {
+            host.requestOverlayRedraw();
+        }
+    }
+
+    public boolean onKeyDown(int key, boolean isRepeat) {
+        if (key == KEY_NONE) return false;
+        if (overlay.isReplaying()) {
+            if (isRepeat) return true;
+            switch (key) {
+                case KEY_ESCAPE:
+                case KEY_P: onReplayExitRequested(); return true;
+                case KEY_SPACE: onReplayToggleRequested(); return true;
+                case KEY_LEFT: onReplayNudgeRequested(-5f); return true;
+                case KEY_RIGHT: onReplayNudgeRequested(5f); return true;
+                case KEY_C: onCamera(); return true;
+                case KEY_V: onCameraViewReset(); return true;
+                default: return true;
+            }
+        }
+        if (!overlay.isDriving()) {
+            if (key == KEY_P || key == KEY_ESCAPE) {
+                if (!isRepeat) handleBackNavigation();
+                return true;
+            }
+            return false;
+        }
+        switch (key) {
+            case KEY_LEFT: keyLeft = true; return true;
+            case KEY_RIGHT: keyRight = true; return true;
+            case KEY_UP: keyAccelerate = true; return true;
+            case KEY_DOWN: keyBrake = true; return true;
+            case KEY_SPACE: keyHandbrake = true; return true;
+            case KEY_E:
+                if (!isRepeat) onShiftRequested(1);
+                return true;
+            case KEY_Q:
+                if (!isRepeat) onShiftRequested(-1);
+                return true;
+            case KEY_C:
+                if (!isRepeat) onCamera();
+                return true;
+            case KEY_V:
+                if (!isRepeat) onCameraViewReset();
+                return true;
+            case KEY_R:
+                if (!isRepeat) onReset();
+                return true;
+            case KEY_T:
+                if (!isRepeat) onRepair();
+                return true;
+            case KEY_P:
+            case KEY_ESCAPE:
+                if (!isRepeat) handleBackNavigation();
+                return true;
+            default: return false;
+        }
+    }
+
+    public boolean onKeyUp(int key) {
+        switch (key) {
+            case KEY_LEFT: keyLeft = false; return true;
+            case KEY_RIGHT: keyRight = false; return true;
+            case KEY_UP: keyAccelerate = false; return true;
+            case KEY_DOWN: keyBrake = false; return true;
+            case KEY_SPACE: keyHandbrake = false; return true;
+            default: return false;
+        }
+    }
+
+    public void handleBackNavigation() {
+        if (overlay.isReplaying()) {
+            onReplayExitRequested();
+        } else if (overlay.isOnRouteMenu()) {
+            onRouteMenuClosed();
+        } else if (overlay.isOnDamageMenu()) {
+            onDamageClosed();
+        } else if (overlay.isDriving()) {
+            onPauseRequested();
+        } else if (overlay.isPaused()) {
+            onResumeRequested();
+        } else if (overlay.isOnUpgradeMenu()) {
+            overlay.showGarage();
+        } else if (overlay.isOnSetup() || overlay.isOnPresets()) {
+            overlay.showGarage();
+        } else if (overlay.isOnGarage()) {
+            overlay.closeGarage();
+        } else if (!overlay.isOnMainMenu()) {
+            overlay.showMainMenu();
+        } else {
+            host.onExitRequested();
+        }
+    }
+
+    @Override public void onPlay() { startDrive(0); }
+    @Override public void onPlayAt(int spawnIndex) { startDrive(spawnIndex); }
+
+    private void startDrive(int spawnIndex) {
+        handlingSession = null;
+        overlay.setHandlingSession(null);
+        activeSpawnIndex = clampInt(spawnIndex, 0, HudOverlay.mapSpawnCount() - 1);
+        synchronized (simulation) {
+            replay.clear();
+            simulation.reset();
+            vehicleSetup.apply(simulation.car);
+            positionAtSpawn(activeSpawnIndex);
+            simulation.randomizeTraffic(System.nanoTime());
+            session.reset();
+            challenges.abandon();
+            replay.record(simulation, 0f);
+        }
+        renderer.resetVisualPose();
+        lastSoundImpact = null;
+        navigator.clear();
+        overlay.showGame();
+        if (audio != null) audio.start();
+        previousFrameNanos = 0L;
+        accumulator = 0f;
+    }
+
+    @Override
+    public void onChallengeSelected(int challengeIndex) {
+        if (challengeIndex < 0 || challengeIndex >= CrashChallenges.count()) return;
+        handlingSession = null;
+        overlay.setHandlingSession(null);
+        synchronized (simulation) {
+            replay.clear();
+            simulation.reset();
+            vehicleSetup.apply(simulation.car);
+            positionAtChallenge(challengeIndex);
+            session.reset();
+            challenges.start(challengeIndex, simulation.car);
+            replay.record(simulation, 0f);
+        }
+        renderer.resetVisualPose();
+        lastSoundImpact = null;
+        navigator.clear();
+        overlay.showGame();
+        if (audio != null) audio.start();
+        previousFrameNanos = 0L;
+        accumulator = 0f;
+    }
+
+    @Override
+    public void onHandlingSelected(int mode) {
+        if (mode < HandlingTestArea.DRAG || mode > HandlingTestArea.SLALOM) return;
+        handlingSession = new HandlingTestArea.Session(mode);
+        overlay.setHandlingSession(handlingSession);
+        recordedAcceleration = recordedBraking = -1f;
+        recordedHandlingFinish = false;
+        synchronized (simulation) {
+            replay.clear();
+            simulation.reset();
+            vehicleSetup.apply(simulation.car);
+            positionAtHandling(mode);
+            simulation.randomizeTraffic(System.nanoTime());
+            session.reset();
+            challenges.abandon();
+            replay.record(simulation, 0f);
+        }
+        renderer.resetVisualPose();
+        lastSoundImpact = null;
+        navigator.clear();
+        overlay.showGame();
+        if (audio != null) audio.start();
+        previousFrameNanos = 0L;
+        accumulator = 0f;
+    }
+
+    private void positionAtHandling(int mode) {
+        positionAtWorld(HandlingTestArea.startX(mode),
+                HandlingTestArea.startZ(mode), HandlingTestArea.startYaw(mode));
+    }
+
+    private void positionAtSpawn(int index) {
+        positionAtWorld(HudOverlay.mapSpawnX(index),
+                HudOverlay.mapSpawnZ(index), HudOverlay.mapSpawnYaw(index));
+    }
+
+    private void positionAtChallenge(int index) {
+        CrashChallenges.Challenge challenge = CrashChallenges.challenge(index);
+        positionAtWorld(challenge.spawnX, challenge.spawnZ, challenge.spawnYaw);
+    }
+
+    private void positionAtWorld(float x, float z, float yaw) {
+        Simulation.Car car = simulation.car;
+        car.x = x;
+        car.z = z;
+        car.yaw = yaw;
+        float deck = RoadNetwork.bridgeDeckHeight(car.x, car.z);
+        float heightHint = Float.isNaN(deck)
+                ? RoadNetwork.terrainHeight(car.x, car.z) + 1.075f
+                : deck + 1.075f;
+        car.y = RoadNetwork.drivingSurfaceHeight(car.x, car.z, heightHint) + 1.075f;
+    }
+
+    @Override public void onPauseRequested() {
+        releaseTransientControls();
+        overlay.showPausedView();
+        if (audio != null) audio.pause();
+    }
+    @Override public void onMenuRequested() {
+        releaseTransientControls();
+        overlay.showPauseMenu();
+        if (audio != null) audio.pause();
+    }
+    @Override public void onRouteRequested() {
+        routeReturnToPause = overlay.isPaused();
+        keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
+        overlay.showRouteMenu();
+        if (audio != null) audio.pause();
+        accumulator = 0f;
+        previousFrameNanos = 0L;
+    }
+    @Override public void onDestinationSelected(int destination) {
+        synchronized (simulation) {
+            Simulation.Car car = simulation.car;
+            navigator.plan(car.x, car.z, car.y, destination);
+            navigator.update(car.x, car.z, car.y, car.yaw);
+        }
+        onRouteMenuClosed();
+    }
+    @Override public void onRouteCleared() {
+        navigator.clear();
+        host.requestOverlayRedraw();
+    }
+    @Override public void onRouteMenuClosed() {
+        if (routeReturnToPause) overlay.showPauseMenu();
+        else {
+            overlay.showGame();
+            if (audio != null && active) audio.start();
+        }
+        routeReturnToPause = false;
+        accumulator = 0f;
+        previousFrameNanos = 0L;
+    }
+    @Override public void onDamageRequested() {
+        synchronized (simulation) {
+            damageReport.capture(simulation.car);
+            overlay.captureBrakeInspection(simulation.car.brakes);
+        }
+        overlay.showDamageMenu();
+    }
+    @Override public void onDamageClosed() { overlay.showPauseMenu(); }
+    @Override public void onReplayRequested() {
+        synchronized (simulation) {
+            if (!replay.beginPlayback()) return;
+            replayRunning = replay.durationSeconds() > 0f;
+        }
+        replayReturnToPause = overlay.isPaused();
+        keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
+        overlay.setReplayRunning(replayRunning);
+        overlay.showReplay();
+        if (audio != null) audio.pause();
+        accumulator = 0f;
+        previousFrameNanos = 0L;
+    }
+    @Override public void onReplayExitRequested() {
+        synchronized (simulation) { replay.endPlayback(); }
+        replayRunning = false;
+        overlay.setReplayRunning(false);
+        if (replayReturnToPause) overlay.showPauseMenu();
+        else overlay.showGame();
+        keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
+        accumulator = 0f;
+        previousFrameNanos = 0L;
+        if (audio != null && active && !replayReturnToPause) audio.start();
+        replayReturnToPause = false;
+    }
+    @Override public void onReplayToggleRequested() {
+        if (!overlay.isReplaying()) return;
+        replayRunning = !replayRunning;
+        if (replayRunning && replay.playbackSeconds() >= replay.durationSeconds())
+            replay.seek(0f);
+        overlay.setReplayRunning(replayRunning);
+    }
+    @Override public void onReplaySeekRequested(float fraction) {
+        if (!overlay.isReplaying()) return;
+        synchronized (simulation) {
+            replay.seek(clamp(fraction, 0f, 1f) * replay.durationSeconds());
+        }
+        replayRunning = false;
+        overlay.setReplayRunning(false);
+    }
+    @Override public void onReplayNudgeRequested(float seconds) {
+        if (!overlay.isReplaying()) return;
+        synchronized (simulation) {
+            replay.seek(replay.playbackSeconds() + seconds);
+        }
+        replayRunning = false;
+        overlay.setReplayRunning(false);
+    }
+    @Override public void onResumeRequested() {
+        overlay.showGame();
+        previousFrameNanos = 0L;
+        if (audio != null) audio.start();
+    }
+    @Override public void onMainMenuRequested() {
+        challenges.abandon();
+        handlingSession = null;
+        overlay.setHandlingSession(null);
+        synchronized (simulation) { replay.clear(); }
+        overlay.showMainMenu();
+        if (audio != null) audio.pause();
+    }
+    @Override public void onExitRequested() { host.onExitRequested(); }
+
+    @Override
+    public void onReset() {
+        releaseTransientControls();
+        synchronized (simulation) {
+            replay.clear();
+            if (challenges.selected >= 0 || handlingSession != null) simulation.reset();
+            else simulation.resetCar();
+            vehicleSetup.apply(simulation.car);
+            if (challenges.selected >= 0) {
+                positionAtChallenge(challenges.selected);
+                challenges.start(challenges.selected, simulation.car);
+            } else if (handlingSession != null) {
+                positionAtHandling(handlingSession.telemetry().mode);
+                handlingSession.reset();
+                recordedAcceleration = recordedBraking = -1f;
+                recordedHandlingFinish = false;
+            } else {
+                positionAtSpawn(activeSpawnIndex);
+                simulation.randomizeTraffic(System.nanoTime());
+            }
+            replanRouteFromCar();
+            replay.record(simulation, 0f);
+        }
+        renderer.resetVisualPose();
+        lastSoundImpact = null;
+    }
+
+    @Override
+    public void onRepair() {
+        synchronized (simulation) {
+            simulation.repair();
+            vehicleSetup.apply(simulation.car);
+            challenges.interrupt("Repair ended the scored run");
+            replay.clear();
+            replay.record(simulation, 0f);
+        }
+    }
+
+    @Override public void onCamera() {
+        renderer.nextCamera();
+        if (audio != null) audio.setCockpit(renderer.cameraMode == 2);
+    }
+
+    @Override public void onCameraViewReset() {
+        renderer.resetCameraView();
+        if (overlay.isPausedView()) host.requestRender();
+    }
+
+    @Override public void onMenuClick() {
+        if (audio != null) audio.playUiClick();
+    }
+
+    @Override public void onMenuClicksChanged(boolean enabled) {
+        if (audio != null) audio.setUiClicksEnabled(enabled);
+        preferences.putBoolean("menu_clicks", enabled);
+        preferences.flush();
+    }
+
+    @Override
+    public void onQualityChanged(int quality) {
+        renderer.quality = quality;
+        preferences.putInt("quality", quality);
+        preferences.flush();
+    }
+
+    @Override
+    public void onAutoWipersChanged(boolean enabled) {
+        renderer.autoWipersEnabled = enabled;
+        preferences.putBoolean("auto_wipers", enabled);
+        preferences.flush();
+    }
+
+    @Override
+    public void onPaintChanged(int paint) {
+        setActivePresetSlot(-1);
+        renderer.paintIndex = paint;
+        synchronized (simulation) { replay.clear(); replay.record(simulation, 0f); }
+        preferences.putInt("paint", paint);
+        preferences.flush();
+    }
+
+    @Override
+    public void onControlModeChanged(int mode) {
+        overlay.setTiltSteer(0f);
+        preferences.putInt("control_mode", mode);
+        preferences.flush();
+    }
+
+    @Override
+    public void onControlLayoutChanged(int layout) {
+        preferences.putInt("control_layout", layout);
+        preferences.flush();
+    }
+
+    @Override
+    public void onTransmissionModeChanged(boolean manual) {
+        synchronized (simulation) {
+            simulation.setManualGearbox(manual);
+        }
+        preferences.putBoolean("manual_gearbox", manual);
+        preferences.flush();
+    }
+
+    @Override
+    public void onTirePressureChanged(int axle, int coldPressureKpa) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int pressure = vehicleSetup.setPressure(axle, coldPressureKpa);
+            vehicleSetup.applyPressure(simulation.car, axle);
+            preferences.putInt(axle == 0 ? "front_cold_pressure_kpa"
+                    : "rear_cold_pressure_kpa", pressure);
+            preferences.flush();
+        }
+    }
+
+    @Override
+    public void onAbsChanged(boolean enabled) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            vehicleSetup.absEnabled = enabled;
+            vehicleSetup.applyAssists(simulation.car);
+        }
+        preferences.putBoolean("abs_enabled", enabled);
+        preferences.flush();
+    }
+
+    @Override
+    public void onTractionControlChanged(boolean enabled) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            vehicleSetup.tractionControlEnabled = enabled;
+            vehicleSetup.applyAssists(simulation.car);
+        }
+        preferences.putBoolean("traction_control_enabled", enabled);
+        preferences.flush();
+    }
+
+    @Override
+    public void onStabilityControlChanged(boolean enabled) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            vehicleSetup.stabilityControlEnabled = enabled;
+            vehicleSetup.applyAssists(simulation.car);
+        }
+        preferences.putBoolean("stability_control_enabled", enabled);
+        preferences.flush();
+    }
+
+    @Override
+    public void onShiftRequested(int direction) {
+        synchronized (simulation) {
+            simulation.requestShift(direction);
+        }
+    }
+
+    @Override
+    public void onSteeringSensitivityChanged(float sensitivity) {
+        preferences.putFloat("steering_sensitivity", sensitivity);
+        preferences.flush();
+    }
+
+    @Override
+    public void onSoundVolumeChanged(float volume) {
+        if (audio != null) audio.setVolume(volume);
+        preferences.putFloat("sound_volume", volume);
+        preferences.flush();
+    }
+
+    @Override
+    public void onUpgradeChanged(int part, int level) {
+        if (part < 0 || part >= VehicleUpgradeCatalog.PART_COUNT) return;
+        setActivePresetSlot(-1);
+        int vehicle;
+        synchronized (simulation) {
+            vehicle = simulation.car.vehicleType;
+            upgradeCatalog.setStage(vehicle, part, level);
+            upgradeCatalog.applyTo(vehicle, simulation.car);
+            replay.clear();
+            replay.record(simulation, 0f);
+        }
+        preferences.putInt("upgrade_" + vehicle + "_" + part,
+                upgradeCatalog.stage(vehicle, part));
+        preferences.flush();
+    }
+
+    private void setActivePresetSlot(int slot) {
+        activePresetSlot = slot;
+        overlay.setActivePresetSlot(slot);
+        recordedAcceleration = recordedBraking = -1f;
+        recordedHandlingFinish = false;
+    }
+
+    @Override
+    public void onPresetSave(int slot) {
+        if (slot < 0 || slot >= GaragePresetCatalog.SLOTS_PER_VEHICLE) return;
+        int vehicle = simulation.car.vehicleType;
+        garagePresets.save(vehicle, slot, upgradeCatalog.stagesFor(vehicle),
+                vehicleSetup, overlay.getPaintIndex());
+        persistPreset(vehicle, slot);
+        setActivePresetSlot(slot);
+    }
+
+    @Override
+    public void onPresetLoad(int slot) {
+        if (slot < 0 || slot >= GaragePresetCatalog.SLOTS_PER_VEHICLE) return;
+        int vehicle = simulation.car.vehicleType;
+        GaragePresetCatalog.Preset preset = garagePresets.get(vehicle, slot);
+        if (preset == null) return;
+        synchronized (simulation) {
+            for (int part = 0; part < preset.upgrades.length; part++) {
+                upgradeCatalog.setStage(vehicle, part, preset.upgrades[part]);
+                preferences.putInt("upgrade_" + vehicle + "_" + part,
+                        upgradeCatalog.stage(vehicle, part));
+            }
+            upgradeCatalog.applyTo(vehicle, simulation.car);
+            vehicleSetup.frontColdPressureKpa = preset.frontPressureKpa;
+            vehicleSetup.rearColdPressureKpa = preset.rearPressureKpa;
+            vehicleSetup.absEnabled = preset.abs;
+            vehicleSetup.tractionControlEnabled = preset.tractionControl;
+            vehicleSetup.stabilityControlEnabled = preset.stabilityControl;
+            vehicleSetup.apply(simulation.car);
+            replay.clear();
+            replay.record(simulation, 0f);
+        }
+        renderer.paintIndex = preset.paint;
+        overlay.setPaintIndex(preset.paint);
+        overlay.setUpgradeLevels(preset.upgrades);
+        overlay.setVehicleSetup(preset.frontPressureKpa, preset.rearPressureKpa,
+                preset.abs, preset.tractionControl, preset.stabilityControl);
+        preferences.putInt("paint", preset.paint);
+        preferences.putInt("front_cold_pressure_kpa", preset.frontPressureKpa);
+        preferences.putInt("rear_cold_pressure_kpa", preset.rearPressureKpa);
+        preferences.putBoolean("abs_enabled", preset.abs);
+        preferences.putBoolean("traction_control_enabled", preset.tractionControl);
+        preferences.putBoolean("stability_control_enabled", preset.stabilityControl);
+        preferences.flush();
+        setActivePresetSlot(slot);
+        if (handlingSession != null) onReset();
+    }
+
+    @Override
+    public void onVehicleChanged(int vehicleType) {
+        vehicleType = clampInt(vehicleType, 0, 2);
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            replay.clear();
+            simulation.selectVehicle(vehicleType);
+            upgradeCatalog.applyTo(vehicleType, simulation.car);
+            vehicleSetup.apply(simulation.car);
+            if (challenges.selected >= 0) {
+                positionAtChallenge(challenges.selected);
+                challenges.start(challenges.selected, simulation.car);
+            } else if (handlingSession != null) {
+                positionAtHandling(handlingSession.telemetry().mode);
+                handlingSession.reset();
+            } else {
+                positionAtSpawn(activeSpawnIndex);
+            }
+            replanRouteFromCar();
+            replay.record(simulation, 0f);
+        }
+        renderer.resetVisualPose();
+        lastSoundImpact = null;
+        overlay.setVehicleType(vehicleType);
+        overlay.setUpgradeLevels(upgradeCatalog.stagesFor(vehicleType));
+        if (audio != null) audio.setVehicleType(vehicleType);
+        preferences.putInt("vehicle_type", vehicleType);
+        preferences.flush();
+    }
+
+    private void replanRouteFromCar() {
+        if (!navigator.hasRoute()) return;
+        int destination = navigator.destinationIndex();
+        Simulation.Car car = simulation.car;
+        navigator.plan(car.x, car.z, car.y, destination);
+        navigator.update(car.x, car.z, car.y, car.yaw);
+    }
+
+    private static float clamp(float value, float minimum, float maximum) {
+        return Math.max(minimum, Math.min(maximum, value));
+    }
+
+    private static int clampInt(int value, int minimum, int maximum) {
+        return Math.max(minimum, Math.min(maximum, value));
+    }
+}

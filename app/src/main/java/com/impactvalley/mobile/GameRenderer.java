@@ -1,0 +1,4953 @@
+package com.impactvalley.mobile;
+
+
+import java.util.ArrayList;
+
+
+/** Procedural GLES3 world and a deformable, original four-door sedan. */
+public final class GameRenderer {
+    private static final int STRIDE = 11;
+    private static final int BYTES = STRIDE * 4;
+    private static final float DEG = 57.2957795f;
+    private static final int[] PALETTE = {
+            0xFF26A4AD, 0xFFB9383F, 0xFFDBA546, 0xFFCBD4DD, 0xFF343C52
+    };
+
+    private final Simulation simulation;
+    private final GlApi gl;
+    private volatile ReplayBuffer replayBuffer;
+    private ReplayBuffer.Frame replayFrame;
+    private boolean snapshotIsReplay;
+    private int replayDamageRevision = Integer.MIN_VALUE;
+    public volatile int cameraMode = 0;
+    public volatile float orbitYaw = 0f;
+    public volatile float orbitPitch = 0.24f;
+    private volatile long cinematicOrbitEpochMillis = uptimeMillis();
+    private volatile int cameraResetGeneration;
+    private int appliedCameraResetGeneration;
+    /** UI thread publishes the elapsed fraction of the current 60 Hz physics tick. */
+    public volatile float renderInterpolation = 1f;
+    private float snapshotInterpolation = 1f;
+    private volatile int poseResetGeneration;
+    private int appliedPoseResetGeneration;
+    public volatile int quality = 1;
+    public volatile int paintIndex = 0;
+    /** The controls menu may park the blades even while rain is falling. */
+    public volatile boolean autoWipersEnabled = true;
+    /** Set to a nonzero ARGB value to override paintIndex. */
+    public volatile int paintColor = 0;
+
+    private int program, uMvp, uModel, uCamera, uTint, uFog, uFogColor, uLight, uWetness;
+    private int uHeadlightOrigin, uHeadlightDirection, uHeadlightPower;
+    private int skyProgram, skyVao, uSkyHorizon, uSkyCloud, uSkyRain, uSkyYaw,
+            uSkyPitch, uSkyTime, uSkyLight;
+    private int width = 1, height = 1;
+    private long previousFrameNanos;
+    private final float[] projection = new float[16];
+    private final float[] view = new float[16];
+    private final float[] viewProjection = new float[16];
+    private final float[] model = new float[16];
+    private final float[] effectModel = new float[16];
+    private final float[] mvp = new float[16];
+    private final float[] carModel = new float[16];
+    private final float[] trafficModel = new float[16];
+    private final float[] wheelModel = new float[16];
+    private final float[] instrumentModel = new float[16];
+    private final float[] camera = new float[3];
+    private final float[] target = new float[3];
+    private final float[] desiredCamera = new float[3];
+    private final float[] desiredTarget = new float[3];
+    private final float[] cameraUp = {0f, 1f, 0f};
+    private final float[] desiredUp = {0f, 1f, 0f};
+    private boolean cameraReady;
+    private float continuousSkyYaw;
+    private boolean skyYawReady;
+    private final CameraPoseModel poseModel = new CameraPoseModel();
+    private final CameraPoseModel.Pose renderPose = new CameraPoseModel.Pose();
+    private final float[] cockpitLocalLook = new float[3];
+    private final float[] chaseOrbitOffset = new float[3];
+
+    private static final int TERRAIN_TILE_SIZE = 96;
+    private Mesh[] terrainTiles = new Mesh[0];
+    private int[] terrainTileXs = new int[0], terrainTileZs = new int[0];
+    private int terrainCenterTileX = Integer.MIN_VALUE, terrainCenterTileZ = Integer.MIN_VALUE;
+    private Mesh[] highwayDetailTiles = new Mesh[0];
+    private int[] highwayDetailTileZs = new int[0];
+    private Mesh details, body, cockpitBody, windows, trim, interior, wheel, shadow;
+    private Mesh crate, barrel, trafficCone, breakableBarrier;
+    private Mesh roadSign, woodFence, lightPole, guardrail;
+    private final Mesh[] playerBodies = new Mesh[3];
+    private final Mesh[] playerCockpitBodies = new Mesh[3];
+    // Traffic shells have their own immutable GPU buffers. A player dent can
+    // never bleed into an NPC car that happens to share the same body style.
+    private final Mesh[] trafficBodies = new Mesh[3], trafficScars = new Mesh[3];
+    private final Mesh[] playerWindows = new Mesh[3], playerTrim = new Mesh[3], playerInterior = new Mesh[3];
+    private final Mesh[] playerFrontBumper = new Mesh[3], playerRearBumper = new Mesh[3];
+    private final Mesh[] playerCockpitFrame = new Mesh[3], playerCockpitGlass = new Mesh[3];
+    private final Mesh[] playerInstrumentBacklight = new Mesh[3];
+    private final Mesh[][] playerLitHeadlights = new Mesh[3][2];
+    private final Mesh[] playerRunningTailLights = new Mesh[3];
+    private final Mesh[] playerGlassCracks = new Mesh[3];
+    private final Mesh[][] damagedHeadlights = new Mesh[3][2];
+    private final Mesh[] playerWheels = new Mesh[3];
+    private final Mesh[] playerBrakeLights = new Mesh[3];
+    private final Mesh[] playerWindowFixed = new Mesh[3], playerTrimFixed = new Mesh[3];
+    private final Mesh[][] playerDoorGlass = new Mesh[3][4];
+    private final Mesh[][] playerPanelTrim = new Mesh[3][4];
+    private final Mesh[][] detachedPanels = new Mesh[3][4];
+    private final Mesh[][] detachedPanelGlass = new Mesh[3][4];
+    private final Mesh[][] detachedPanelTrim = new Mesh[3][4];
+    private final Mesh[][] panelScars = new Mesh[3][4];
+    private final Mesh[][] aeroFront = new Mesh[3][6], aeroRear = new Mesh[3][6];
+    private final Mesh[][] turboFront = new Mesh[3][6], turboRear = new Mesh[3][6];
+    private final Mesh[][] wheelUpgradeTrim = new Mesh[3][6], cabinStructure = new Mesh[3][6];
+    private int vehicleType = -1;
+    private int terrainQuality = -1;
+    private int highwayDetailsTileZ = Integer.MIN_VALUE;
+    private int highwayDetailsQuality = -1;
+    private Mesh frontBumper, rearBumper, glassCracks;
+    private Mesh cockpitFrame, cockpitGlass, steeringWheel, gaugeNeedle;
+    private final Mesh[] gaugeDigits = new Mesh[10];
+    private Mesh gaugeReverse, gaugeNeutral;
+    private final ArrayList<Impact> impacts = new ArrayList<>();
+    private Simulation.DamageEvent lastDamageEvent;
+    private Simulation.DamageEvent lastEffectDamageEvent;
+    private Impact pendingEffectImpact;
+    private int renderedImpacts = -1;
+    private int renderedPanelMask = -1;
+    private final float[] suspension = new float[4];
+    private final float[] wheelSpin = new float[4];
+    private final float[] wheelDamage = new float[4];
+    private final float[] tireSlip = new float[4];
+    private boolean brakeLight;
+    private final float[] obstacleX = new float[Simulation.OBSTACLES.length];
+    private final float[] obstacleZ = new float[Simulation.OBSTACLES.length];
+    private final float[] obstacleIntegrity = new float[Simulation.OBSTACLES.length];
+    private final boolean[] obstacleActive = new boolean[Simulation.OBSTACLES.length];
+    private final float[] structuralField = new float[40000];
+    private float[] nodeState = new float[0];
+    private boolean nodeStateValid;
+    private float carX, carY, carZ, carYaw, carPitch, carRoll, speed, rpm, visualSteer;
+    private int gear;
+    private float glassDamage, frontBumperDamage, rearBumperDamage, aeroDamage;
+    private final float[] detachedPartPose =
+            new float[ReplayBuffer.DETACHED_PART_COUNT * ReplayBuffer.DETACHED_PART_STRIDE];
+    private final boolean[] detachedPartActive =
+            new boolean[ReplayBuffer.DETACHED_PART_COUNT];
+    private float roofDamage, leftDoorDamage, rightDoorDamage, trunkDamage;
+    private int aeroLevel, turboLevel, wheelVisualLevel, structureLevel;
+    private float weatherRain, weatherCloud, weatherLight = 1f;
+    private float headlightVisualLevel;
+    private float wiperPhase, wiperAmplitude;
+    private final float[] dropletClearedUntil = new float[96];
+    private final float[] windshieldCorners = new float[12];
+    private final float[] headlightOrigin = new float[3];
+    private float weatherVisibility = 4300f, asphaltWetness, gravelWetness;
+    private float grassWetness, asphaltWaterFilm, weatherVisualTime;
+    private TrafficSnapshot[] traffic = new TrafficSnapshot[0];
+    private static final int MAX_SKIDS = 896, MAX_PARTICLES = 176;
+    private static final int MAX_RAIN_STREAKS = 96, MAX_WEATHER_QUADS = 128;
+    private final SkidSegment[] skidSegments = new SkidSegment[MAX_SKIDS];
+    private final Particle[] particles = new Particle[MAX_PARTICLES];
+    private final float[] wheelPreviousX = new float[4], wheelPreviousZ = new float[4];
+    private final float[] wheelPreviousGroundY = new float[4];
+    private final float[] smokeAccumulator = new float[4];
+    private final boolean[] wheelPreviousValid = new boolean[4];
+    private final float[] effectImpactWorld = new float[3];
+    private int skidCursor, particleCursor, effectRandom = 0x25C6B5D1;
+    private float effectTime, previousEffectCarX, previousEffectCarZ;
+    private boolean previousEffectCarValid;
+    private EffectMesh skidMesh, particleMesh, weatherMesh, windshieldMesh;
+
+    public GameRenderer(Simulation simulation, GlApi gl) {
+        this.gl = gl;
+        this.simulation = simulation;
+        for (int i = 0; i < skidSegments.length; i++) skidSegments[i] = new SkidSegment();
+        for (int i = 0; i < particles.length; i++) particles[i] = new Particle();
+    }
+
+    /** Assign once before the surface starts. The playback frame belongs to the GL thread. */
+    public void setReplayBuffer(ReplayBuffer replay) {
+        replayBuffer = replay;
+        replayFrame = replay == null ? null : replay.newFrame();
+    }
+
+    public void nextCamera() {
+        cameraMode = (cameraMode + 1) % 5;
+        if (cameraMode == 4) cinematicOrbitEpochMillis = uptimeMillis();
+        cameraResetGeneration++;
+    }
+
+    /** Restores the selected camera's forward view without switching cameras. */
+    public void resetCameraView() {
+        orbitYaw = 0f;
+        orbitPitch = .24f;
+        cinematicOrbitEpochMillis = uptimeMillis();
+        cameraResetGeneration++;
+    }
+
+    /** Invalidates GL pose history after a user reset or a new drive starts. */
+    public void resetVisualPose() {
+        poseResetGeneration++;
+    }
+
+    public void onSurfaceCreated() {
+        gl.glClearColor(0.69f, 0.81f, 0.91f, 1f);
+        gl.glEnable(GlApi.GL_DEPTH_TEST);
+        gl.glDepthFunc(GlApi.GL_LEQUAL);
+        gl.glDisable(GlApi.GL_CULL_FACE);
+        gl.glEnable(GlApi.GL_BLEND);
+        gl.glBlendFunc(GlApi.GL_SRC_ALPHA, GlApi.GL_ONE_MINUS_SRC_ALPHA);
+        Mat4.setIdentityM(effectModel, 0);
+        program = createProgram(VERTEX_SHADER, FRAGMENT_SHADER);
+        uMvp = gl.glGetUniformLocation(program, "uMvp");
+        uModel = gl.glGetUniformLocation(program, "uModel");
+        uCamera = gl.glGetUniformLocation(program, "uCamera");
+        uTint = gl.glGetUniformLocation(program, "uTint");
+        uFog = gl.glGetUniformLocation(program, "uFogEnd");
+        uFogColor = gl.glGetUniformLocation(program, "uFogColor");
+        uLight = gl.glGetUniformLocation(program, "uLight");
+        uWetness = gl.glGetUniformLocation(program, "uWetness");
+        uHeadlightOrigin = gl.glGetUniformLocation(program, "uHeadlightOrigin");
+        uHeadlightDirection = gl.glGetUniformLocation(program, "uHeadlightDirection");
+        uHeadlightPower = gl.glGetUniformLocation(program, "uHeadlightPower");
+        skyProgram = createProgram(SKY_VERTEX_SHADER, SKY_FRAGMENT_SHADER);
+        uSkyHorizon = gl.glGetUniformLocation(skyProgram, "uHorizon");
+        uSkyCloud = gl.glGetUniformLocation(skyProgram, "uCloud");
+        uSkyRain = gl.glGetUniformLocation(skyProgram, "uRain");
+        uSkyYaw = gl.glGetUniformLocation(skyProgram, "uYaw");
+        uSkyPitch = gl.glGetUniformLocation(skyProgram, "uPitch");
+        uSkyTime = gl.glGetUniformLocation(skyProgram, "uTime");
+        uSkyLight = gl.glGetUniformLocation(skyProgram, "uLight");
+        skyVao = gl.glGenVertexArray();
+        terrainTiles = new Mesh[0];
+        terrainTileXs = terrainTileZs = new int[0];
+        terrainQuality = -1;
+        terrainCenterTileX = terrainCenterTileZ = Integer.MIN_VALUE;
+        highwayDetailsTileZ = Integer.MIN_VALUE;
+        highwayDetailsQuality = -1;
+        highwayDetailTiles = new Mesh[0];
+        highwayDetailTileZs = new int[0];
+        details = buildDetails().upload(gl, false);
+        Builder[] shellBuilders = {buildBody(), buildPickupBody(), buildCoupeBody()};
+        for (int type = 0; type < shellBuilders.length; type++) {
+            playerBodies[type] = shellBuilders[type].upload(gl, true);
+            playerBodies[type].configurePanelRegions(type);
+            playerCockpitBodies[type] = shellBuilders[type]
+                    .selectCockpitFront(type).upload(gl, true);
+            playerCockpitBodies[type].configurePanelRegions(type);
+            for (int region = 0; region < 4; region++)
+                detachedPanels[type][region] = shellBuilders[type]
+                        .selectPanel(type, region, Builder.BODY, true).upload(gl, false);
+        }
+        body = playerBodies[0];
+        cockpitBody = playerCockpitBodies[0];
+        trafficBodies[0] = buildBody().upload(gl, false);
+        trafficBodies[1] = buildPickupBody().upload(gl, false);
+        trafficBodies[2] = buildCoupeBody().upload(gl, false);
+        Builder sedanWindows = buildWindows();
+        Builder sedanTrim = buildTrim();
+        windows = sedanWindows.upload(gl, false);
+        trim = sedanTrim.upload(gl, false);
+        buildPlayerPanelAccessories(0, sedanWindows, sedanTrim);
+        interior = buildInterior(0).upload(gl, false);
+        cockpitFrame = buildCockpitFrame().upload(gl, false);
+        cockpitGlass = buildCockpitGlass().upload(gl, false);
+        steeringWheel = buildSteeringWheel().upload(gl, false);
+        gaugeNeedle = buildGaugeNeedle().upload(gl, false);
+        for (int digit = 0; digit < gaugeDigits.length; digit++)
+            gaugeDigits[digit] = buildGaugeDigit(digit).upload(gl, false);
+        gaugeReverse = buildGaugeLetter('R', 0xFFF0A56D).upload(gl, false);
+        gaugeNeutral = buildGaugeLetter('N', 0xFF8AE1D9).upload(gl, false);
+        wheel = buildWheel().upload(gl, false);
+        playerWheels[0] = wheel;
+        playerWheels[1] = buildVariantWheel(1).upload(gl, false);
+        playerWheels[2] = buildVariantWheel(2).upload(gl, false);
+        shadow = buildShadow().upload(gl, false);
+        crate = buildCrate().upload(gl, false);
+        barrel = buildBarrel().upload(gl, false);
+        trafficCone = buildTrafficCone().upload(gl, false);
+        breakableBarrier = buildBreakableBarrier().upload(gl, false);
+        roadSign = buildRoadSign().upload(gl, false);
+        woodFence = buildWoodFence().upload(gl, false);
+        lightPole = buildLightPole().upload(gl, false);
+        guardrail = buildGuardrail().upload(gl, false);
+        frontBumper = buildBumper(true).upload(gl, false);
+        rearBumper = buildBumper(false).upload(gl, false);
+        glassCracks = buildGlassCracks().upload(gl, false);
+        playerWindows[0] = windows; playerTrim[0] = trim; playerInterior[0] = interior;
+        playerFrontBumper[0] = frontBumper; playerRearBumper[0] = rearBumper;
+        playerCockpitFrame[0] = cockpitFrame; playerCockpitGlass[0] = cockpitGlass;
+        playerGlassCracks[0] = glassCracks;
+        for (int type = 1; type <= 2; type++) {
+            Builder variantWindows = buildVariantWindows(type);
+            Builder variantTrim = buildVariantTrim(type);
+            playerWindows[type] = variantWindows.upload(gl, false);
+            playerTrim[type] = variantTrim.upload(gl, false);
+            buildPlayerPanelAccessories(type, variantWindows, variantTrim);
+            playerInterior[type] = buildInterior(type).upload(gl, false);
+            playerFrontBumper[type] = buildVariantBumper(type, true).upload(gl, false);
+            playerRearBumper[type] = buildVariantBumper(type, false).upload(gl, false);
+            playerCockpitFrame[type] = buildVariantCockpitFrame(type).upload(gl, false);
+            playerCockpitGlass[type] = buildVariantCockpitGlass(type).upload(gl, false);
+            playerGlassCracks[type] = buildVariantGlassCracks(type).upload(gl, false);
+        }
+        for (int type = 0; type < 3; type++) {
+            playerBrakeLights[type] = buildBrakeLights(type).upload(gl, false);
+            playerRunningTailLights[type] = buildRunningTailLights(type).upload(gl, false);
+            playerInstrumentBacklight[type] = buildInstrumentBacklight(type).upload(gl, false);
+            trafficScars[type] = buildTrafficScars(type).upload(gl, false);
+            for (int side = 0; side < 2; side++) {
+                damagedHeadlights[type][side] =
+                        buildDamagedHeadlight(type, side == 0 ? -1f : 1f).upload(gl, false);
+                playerLitHeadlights[type][side] =
+                        buildLitHeadlight(type, side == 0 ? -1f : 1f).upload(gl, false);
+            }
+            for (int panel = 0; panel < 4; panel++)
+                panelScars[type][panel] = buildPanelScars(type, panel).upload(gl, false);
+            for (int level = 1; level <= 5; level++) {
+                aeroFront[type][level] = buildAeroFront(type, level).upload(gl, false);
+                aeroRear[type][level] = buildAeroRear(type, level).upload(gl, false);
+                turboFront[type][level] = buildTurboFront(type, level).upload(gl, false);
+                turboRear[type][level] = buildTurboRear(type, level).upload(gl, false);
+                wheelUpgradeTrim[type][level] = buildWheelUpgradeTrim(type, level).upload(gl, false);
+                cabinStructure[type][level] = buildCabinStructure(type, level).upload(gl, false);
+            }
+        }
+        skidMesh = new EffectMesh(gl, MAX_SKIDS * 6);
+        particleMesh = new EffectMesh(gl, MAX_PARTICLES * 6);
+        weatherMesh = new EffectMesh(gl, MAX_WEATHER_QUADS * 6);
+        windshieldMesh = new EffectMesh(gl, 96 * 3 * 6);
+        clearEffects();
+        weatherVisualTime = 0f;
+        wiperPhase = wiperAmplitude = 0f;
+        for (int i = 0; i < dropletClearedUntil.length; i++)
+            dropletClearedUntil[i] = 0f;
+        vehicleType = -1;
+        renderedImpacts = -1;
+        renderedPanelMask = -1;
+        nodeStateValid = false;
+        snapshotIsReplay = false;
+        replayDamageRevision = Integer.MIN_VALUE;
+        cameraReady = false;
+        skyYawReady = false;
+        previousFrameNanos = 0;
+        poseModel.reset();
+    }
+
+    /** Keeps the intact vehicle cheap to draw while preparing exact door and trim cutouts. */
+    private void buildPlayerPanelAccessories(int type, Builder glass, Builder trimBuilder) {
+        playerWindowFixed[type] = glass.selectPanel(type, BodyPanelRegion.NONE,
+                Builder.GLASS, false).upload(gl, false);
+        playerTrimFixed[type] = trimBuilder.selectPanel(type, BodyPanelRegion.NONE,
+                Builder.TRIM, false).upload(gl, false);
+        for (int region = 0; region < 4; region++) {
+            playerPanelTrim[type][region] = trimBuilder.selectPanel(type, region,
+                    Builder.TRIM, false).upload(gl, false);
+            detachedPanelTrim[type][region] = trimBuilder.selectPanel(type, region,
+                    Builder.TRIM, true).upload(gl, false);
+            if (region == BodyPanelRegion.LEFT_DOOR || region == BodyPanelRegion.RIGHT_DOOR) {
+                playerDoorGlass[type][region] = glass.selectPanel(type, region,
+                        Builder.GLASS, false).upload(gl, false);
+                detachedPanelGlass[type][region] = glass.selectPanel(type, region,
+                        Builder.GLASS, true).upload(gl, false);
+            }
+        }
+    }
+
+    private static float panelCenterX(int type, int region) {
+        if (region < BodyPanelRegion.LEFT_DOOR) return 0f;
+        float side = region == BodyPanelRegion.LEFT_DOOR ? -1f : 1f;
+        return side * (type == 1 ? .97f : type == 2 ? .93f : .91f);
+    }
+
+    private static float panelCenterY(int type, int region) {
+        if (region == BodyPanelRegion.HOOD)
+            return type == 1 ? 1.05f : type == 2 ? .93f : 1.02f;
+        if (region == BodyPanelRegion.TRUNK)
+            return type == 1 || type == 2 ? .91f : 1.02f;
+        return type == 1 ? .78f : type == 2 ? .70f : .76f;
+    }
+
+    private static float panelCenterZ(int type, int region) {
+        if (region == BodyPanelRegion.HOOD) return type == 1 ? -1.82f : -1.72f;
+        if (region == BodyPanelRegion.TRUNK) return type == 1 ? 2.56f : 1.72f;
+        return type == 1 ? -.16f : 0f;
+    }
+
+    private static int trimPanelRegion(int type, float x, float y, float z) {
+        int region = BodyPanelRegion.at(type, x, y, z);
+        if (region != BodyPanelRegion.NONE) return region;
+        // Mirrors and the upper belt strip follow the doors even when their
+        // centroids sit just above the painted shell's cutout boundary.
+        float rear = type == 1 ? .57f : type == 2 ? .63f : 1.04f;
+        if (Math.abs(x) > .84f && z > -.88f && z < rear
+                && y > .68f && y < 1.29f)
+            return x < 0f ? BodyPanelRegion.LEFT_DOOR : BodyPanelRegion.RIGHT_DOOR;
+        return BodyPanelRegion.NONE;
+    }
+
+    public void onSurfaceChanged(int width, int height) {
+        this.width = Math.max(1, width);
+        this.height = Math.max(1, height);
+        gl.glViewport(0, 0, this.width, this.height);
+    }
+
+    public void onDrawFrame() {
+        long now = System.nanoTime();
+        float dt = previousFrameNanos == 0 ? 0.016f : Math.min(0.08f, (now - previousFrameNanos) * 1e-9f);
+        previousFrameNanos = now;
+        snapshot();
+        int requestedPoseReset = poseResetGeneration;
+        if (requestedPoseReset != appliedPoseResetGeneration) {
+            poseModel.reset();
+            cameraReady = false;
+            appliedPoseResetGeneration = requestedPoseReset;
+        }
+        if (!snapshotIsReplay) {
+            poseModel.capture(carX, carY, carZ, carYaw, carPitch, carRoll, now);
+            poseModel.sample(snapshotInterpolation, renderPose);
+            carX = renderPose.x;
+            carY = renderPose.y;
+            carZ = renderPose.z;
+            carYaw = renderPose.yaw;
+            carPitch = renderPose.pitch;
+            carRoll = renderPose.roll;
+        }
+        streamTerrain(carX, carZ);
+        buildCarModel();
+        if (!snapshotIsReplay) updateEffects(dt);
+        weatherVisualTime += dt;
+        updateCamera(dt);
+        prepareEffectMeshes();
+        prepareWeatherMesh();
+        prepareWindshieldMesh(dt);
+        float storm = clamp(weatherCloud * .56f + weatherRain * .42f, 0f, 1f);
+        float daylight = clamp((weatherLight - .10f) / .58f, 0f, 1f);
+        float horizonR = mix(.018f, .69f - .29f * storm, daylight);
+        float horizonG = mix(.031f, .81f - .31f * storm, daylight);
+        float horizonB = mix(.067f, .91f - .32f * storm, daylight);
+        gl.glClearColor(horizonR, horizonG, horizonB, 1f);
+        gl.glClear(GlApi.GL_COLOR_BUFFER_BIT | GlApi.GL_DEPTH_BUFFER_BIT);
+        if (quality > 0) drawSky(horizonR, horizonG, horizonB);
+        gl.glUseProgram(program);
+        gl.glUniform3f(uCamera, camera[0], camera[1], camera[2]);
+        float baseFog = quality <= 0 ? 105f : quality >= 2 ? 190f : 145f;
+        float visibility = clamp(weatherVisibility / 4300f, 0f, 1f);
+        gl.glUniform1f(uFog, baseFog * (.54f + .46f * visibility)
+                * (1f - .23f * weatherRain));
+        gl.glUniform3f(uFogColor, horizonR, horizonG, horizonB);
+        gl.glUniform1f(uLight, weatherLight);
+        gl.glUniform1f(uWetness, asphaltWetness);
+        transformCarPoint(0f, .82f, -2.40f, headlightOrigin);
+        gl.glUniform3f(uHeadlightOrigin, headlightOrigin[0],
+                headlightOrigin[1], headlightOrigin[2]);
+        float beamX = -carModel[8], beamY = -carModel[9] - .055f;
+        float beamZ = -carModel[10];
+        float beamLength = (float) Math.sqrt(beamX * beamX + beamY * beamY
+                + beamZ * beamZ) + 1e-5f;
+        gl.glUniform3f(uHeadlightDirection, beamX / beamLength,
+                beamY / beamLength, beamZ / beamLength);
+        int workingHeadlights = (frontLampBroken(0) ? 0 : 1)
+                + (frontLampBroken(1) ? 0 : 1);
+        float headlightLevel = clamp((.50f - weatherLight) / .17f, 0f, 1f);
+        headlightVisualLevel = headlightLevel;
+        gl.glUniform1f(uHeadlightPower,
+                headlightLevel * workingHeadlights * .5f);
+        Mat4.setIdentityM(model, 0);
+        for (int i = 0; i < terrainTiles.length; i++) {
+            if (terrainTileVisible(terrainTileXs[i], terrainTileZs[i]))
+                draw(terrainTiles[i], model, 1f, 1f, 1f);
+        }
+        for (Mesh detailTile : highwayDetailTiles)
+            draw(detailTile, model, 1f, 1f, 1f);
+        draw(details, model, 1f, 1f, 1f);
+        drawEffects(skidMesh);
+        for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
+            Simulation.Obstacle obstacle = Simulation.OBSTACLES[i];
+            if (!obstacleActive[i]) continue;
+            Mesh prop = obstacle.kind == Simulation.Obstacle.CRATE ? crate :
+                    obstacle.kind == Simulation.Obstacle.BARREL ? barrel :
+                    obstacle.kind == Simulation.Obstacle.CONE ? trafficCone :
+                    obstacle.kind == Simulation.Obstacle.BREAKABLE_BARRIER
+                            ? breakableBarrier :
+                    obstacle.kind == Simulation.Obstacle.ROAD_SIGN ? roadSign :
+                    obstacle.kind == Simulation.Obstacle.WOOD_FENCE ? woodFence :
+                    obstacle.kind == Simulation.Obstacle.LIGHT_POLE ? lightPole :
+                    obstacle.kind == Simulation.Obstacle.GUARDRAIL ? guardrail : null;
+            if (prop == null) continue;
+            boolean fixture = obstacle.kind >= Simulation.Obstacle.ROAD_SIGN;
+            if (fixture) {
+                float dx=obstacleX[i]-carX,dz=obstacleZ[i]-carZ;
+                float range=quality<=0?150f:quality>=2?340f:230f;
+                if(dx*dx+dz*dz>range*range) continue;
+            }
+            Mat4.setIdentityM(model, 0);
+            Mat4.translateM(model, 0, obstacleX[i],
+                    Simulation.terrainHeight(obstacleX[i], obstacleZ[i]), obstacleZ[i]);
+            float damage=fixture?1f-clamp(obstacleIntegrity[i],0f,1f):0f;
+            if (fixture) {
+                if (obstacleX[i]<0f) Mat4.rotateM(model,0,180f,0f,1f,0f);
+                float tilt=obstacle.kind==Simulation.Obstacle.LIGHT_POLE?31f:
+                        obstacle.kind==Simulation.Obstacle.ROAD_SIGN?23f:11f;
+                Mat4.rotateM(model,0,damage*tilt,0f,0f,1f);
+            }
+            float tint=1f-.30f*damage;
+            draw(prop, model, tint, tint, tint);
+        }
+        drawTraffic();
+        drawDetachedBumpers();
+        drawDetachedWheels();
+
+        // A soft projected silhouette costs one small draw call on tile-based GPUs.
+        if (cameraMode != 2) {
+            Mat4.setIdentityM(model, 0);
+            Mat4.translateM(model, 0, carX,
+                    RoadNetwork.drivingSurfaceHeight(carX, carZ, carY) + .025f,
+                    carZ);
+            Mat4.rotateM(model, 0, -carYaw * DEG, 0, 1, 0);
+            gl.glDepthMask(false);
+            draw(shadow, model, 1f, 1f, 1f);
+            gl.glDepthMask(true);
+        }
+
+        int paint = paintColor != 0 ? paintColor : PALETTE[Math.floorMod(paintIndex, PALETTE.length)];
+        float r = ((paint >>> 16) & 255) / 255f;
+        float g = ((paint >>> 8) & 255) / 255f;
+        float b = (paint & 255) / 255f;
+        drawDetachedPanels(r, g, b);
+        // The cockpit shell keeps the same deformable hood vertices, but omits
+        // the roof and B-pillars that otherwise sit across the driver's eye.
+        draw(cameraMode == 2 ? cockpitBody : body, carModel, r, g, b);
+        if (cameraMode != 2 && roofDamage > .18f)
+            draw(panelScars[vehicleType][0], carModel, 1f, 1f, 1f);
+        if (leftDoorDamage > .18f && !detachedPartActive[Simulation.PART_LEFT_DOOR])
+            draw(panelScars[vehicleType][1], carModel, 1f, 1f, 1f);
+        if (rightDoorDamage > .18f && !detachedPartActive[Simulation.PART_RIGHT_DOOR])
+            draw(panelScars[vehicleType][2], carModel, 1f, 1f, 1f);
+        if (trunkDamage > .18f && !detachedPartActive[Simulation.PART_TRUNK])
+            draw(panelScars[vehicleType][3], carModel, 1f, 1f, 1f);
+        if (renderedPanelMask == 0) {
+            draw(playerTrim[vehicleType], carModel, 1f, 1f, 1f);
+        } else {
+            draw(playerTrimFixed[vehicleType], carModel, 1f, 1f, 1f);
+            for (int region = 0; region < 4; region++)
+                if ((renderedPanelMask & (1 << region)) == 0)
+                    draw(playerPanelTrim[vehicleType][region], carModel, 1f, 1f, 1f);
+        }
+        for (int side = 0; side < 2; side++)
+            if (frontLampBroken(side))
+                draw(damagedHeadlights[vehicleType][side], carModel, 1f, 1f, 1f);
+        if (headlightLevel > .01f) {
+            gl.glUniform1f(uLight, weatherLight + 1.7f * headlightLevel);
+            for (int side = 0; side < 2; side++)
+                if (!frontLampBroken(side))
+                    draw(playerLitHeadlights[vehicleType][side], carModel,
+                            1f, 1f, 1f);
+            draw(playerRunningTailLights[vehicleType], carModel, 1f, 1f, 1f);
+            gl.glUniform1f(uLight, weatherLight);
+        }
+        if (brakeLight) draw(playerBrakeLights[vehicleType], carModel, 1f, 1f, 1f);
+        if (frontBumperDamage < .88f && !detachedPartActive[0]) {
+            System.arraycopy(carModel, 0, model, 0, 16);
+            Mat4.translateM(model, 0, 0f, -.15f * frontBumperDamage, -.02f * frontBumperDamage);
+            Mat4.rotateM(model, 0, frontBumperDamage * 7f, 1, 0, 0);
+            draw(playerFrontBumper[vehicleType], model, 1f, 1f, 1f);
+            if (aeroLevel > 0 && aeroDamage < .88f)
+                draw(aeroFront[vehicleType][aeroLevel], model,
+                        1f - .42f * aeroDamage, 1f - .42f * aeroDamage, 1f - .42f * aeroDamage);
+            if (turboLevel > 0) draw(turboFront[vehicleType][turboLevel], model, 1f, 1f, 1f);
+        }
+        if (rearBumperDamage < .88f && !detachedPartActive[1]) {
+            System.arraycopy(carModel, 0, model, 0, 16);
+            Mat4.translateM(model, 0, 0f, -.15f * rearBumperDamage, .02f * rearBumperDamage);
+            Mat4.rotateM(model, 0, -rearBumperDamage * 7f, 1, 0, 0);
+            draw(playerRearBumper[vehicleType], model, 1f, 1f, 1f);
+            if (aeroLevel > 0 && aeroDamage < .88f)
+                draw(aeroRear[vehicleType][aeroLevel], model,
+                        1f - .42f * aeroDamage, 1f - .42f * aeroDamage, 1f - .42f * aeroDamage);
+            if (turboLevel > 0) draw(turboRear[vehicleType][turboLevel], model, 1f, 1f, 1f);
+        }
+        draw(playerInterior[vehicleType], carModel, 1f, 1f, 1f);
+        if (cameraMode == 2 && headlightLevel > .01f) {
+            gl.glUniform1f(uLight,
+                    mix(weatherLight, 1.15f, headlightLevel));
+            draw(playerInstrumentBacklight[vehicleType], carModel, 1f, 1f, 1f);
+            gl.glUniform1f(uLight, weatherLight);
+        }
+        if (structureLevel > 0) draw(cabinStructure[vehicleType][structureLevel], carModel, 1f, 1f, 1f);
+        if (cameraMode == 2) draw(playerCockpitFrame[vehicleType], carModel, 1f, 1f, 1f);
+        drawPlayerInstruments();
+        if (cameraMode != 2) {
+            gl.glDepthMask(false);
+            if (renderedPanelMask == 0) {
+                draw(playerWindows[vehicleType], carModel, 1f, 1f, 1f);
+            } else {
+                draw(playerWindowFixed[vehicleType], carModel, 1f, 1f, 1f);
+                for (int region = BodyPanelRegion.LEFT_DOOR;
+                     region <= BodyPanelRegion.RIGHT_DOOR; region++)
+                    if ((renderedPanelMask & (1 << region)) == 0)
+                        draw(playerDoorGlass[vehicleType][region], carModel, 1f, 1f, 1f);
+            }
+            if (glassDamage > .18f) draw(playerGlassCracks[vehicleType], carModel, 1f, 1f, 1f);
+            gl.glDepthMask(true);
+        } else {
+            gl.glDepthMask(false);
+            draw(playerCockpitGlass[vehicleType], carModel, 1f, 1f, 1f);
+            if (glassDamage > .18f) draw(playerGlassCracks[vehicleType], carModel, 1f, 1f, 1f);
+            gl.glDepthMask(true);
+        }
+        gl.glDepthMask(false);
+        gl.glUniform1f(uLight, Math.max(weatherLight, .68f));
+        drawEffects(windshieldMesh);
+        gl.glUniform1f(uLight, weatherLight);
+        gl.glDepthMask(true);
+        for (int i = 0; i < 4; i++) drawWheel(i);
+        gl.glDepthMask(false);
+        drawEffects(particleMesh);
+        drawEffects(weatherMesh);
+        gl.glDepthMask(true);
+    }
+
+    private void snapshot() {
+        boolean dirty = false;
+        int panelMask;
+        synchronized (simulation) {
+            snapshotInterpolation = renderInterpolation;
+            Simulation.Car car = simulation.car;
+            WeatherSystem weather = simulation.weather;
+            weatherRain = weather.rainIntensity();
+            weatherCloud = weather.cloudCover();
+            weatherLight = weather.lightLevel();
+            weatherVisibility = weather.visibilityMeters();
+            asphaltWetness = weather.asphaltWetness();
+            gravelWetness = weather.gravelWetness();
+            grassWetness = weather.grassWetness();
+            asphaltWaterFilm = weather.asphaltWaterFilmMm();
+            ReplayBuffer tape = replayBuffer;
+            boolean replaying = tape != null && replayFrame != null
+                    && tape.isPlaying() && tape.sample(replayFrame);
+            if (replaying != snapshotIsReplay) {
+                snapshotIsReplay = replaying;
+                replayDamageRevision = Integer.MIN_VALUE;
+                renderedImpacts = -1;
+                nodeStateValid = false;
+                lastDamageEvent = null;
+                clearEffects();
+                if (!replaying && !car.damageEvents.isEmpty())
+                    lastEffectDamageEvent = car.damageEvents.get(car.damageEvents.size() - 1);
+                cameraReady = false;
+                poseModel.reset();
+            }
+            if (replaying) {
+                dirty = snapshotRecorded(replayFrame);
+            } else {
+            int requestedType = Math.max(0, Math.min(2, car.vehicleType));
+            if (vehicleType != requestedType) {
+                vehicleType = requestedType;
+                body = playerBodies[vehicleType];
+                cockpitBody = playerCockpitBodies[vehicleType];
+                cameraReady = false;
+                dirty = true;
+            }
+            carX = (float) car.x; carY = (float) car.y; carZ = (float) car.z;
+            carYaw = (float) car.yaw; carPitch = (float) car.pitch; carRoll = (float) car.roll;
+            speed = (float) car.speedKmh;
+            rpm = (float) car.rpm;
+            gear = car.gear;
+            visualSteer = car.visualSteerAngle;
+            glassDamage = car.glassDamage;
+            brakeLight = car.brakeLight;
+            frontBumperDamage = car.frontBumperDamage;
+            rearBumperDamage = car.rearBumperDamage;
+            for (int i = 0, j = 0; i < car.detachedParts.length;
+                 i++, j += ReplayBuffer.DETACHED_PART_STRIDE) {
+                Simulation.DetachedPart part = car.detachedParts[i];
+                detachedPartActive[i] = part.active;
+                detachedPartPose[j] = part.x;
+                detachedPartPose[j + 1] = part.y;
+                detachedPartPose[j + 2] = part.z;
+                detachedPartPose[j + 3] = part.yaw;
+                detachedPartPose[j + 4] = part.pitch;
+                detachedPartPose[j + 5] = part.roll;
+            }
+            roofDamage = car.roofDamage;
+            leftDoorDamage = car.leftDoorDamage;
+            rightDoorDamage = car.rightDoorDamage;
+            trunkDamage = car.trunkDamage;
+            aeroDamage = car.aeroDamage;
+            aeroLevel = clampUpgrade(car.upgradeAero);
+            turboLevel = clampUpgrade(car.upgradeTurbo);
+            wheelVisualLevel = Math.max(clampUpgrade(car.upgradeBrakes),
+                    clampUpgrade(car.upgradeTires));
+            structureLevel = clampUpgrade(car.upgradeStructure);
+            for (int i = 0; i < 4; i++) {
+                suspension[i] = (float) car.suspension[i];
+                wheelSpin[i] = (float) car.wheelSpin[i];
+                wheelDamage[i] = (float) car.wheelDamage[i];
+                tireSlip[i] = car.tireSlip[i];
+            }
+            for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
+                Simulation.Obstacle obstacle = Simulation.OBSTACLES[i];
+                obstacleX[i] = obstacle.x; obstacleZ[i] = obstacle.z;
+                obstacleActive[i] = obstacle.active;
+                obstacleIntegrity[i] = obstacle.integrity;
+            }
+            if (traffic.length != simulation.trafficCars.length) {
+                traffic = new TrafficSnapshot[simulation.trafficCars.length];
+                for (int i = 0; i < traffic.length; i++) traffic[i] = new TrafficSnapshot();
+            }
+            for (int i = 0; i < traffic.length; i++) {
+                Simulation.TrafficCar source = simulation.trafficCars[i];
+                TrafficSnapshot destination = traffic[i];
+                destination.x = source.x; destination.y = source.y; destination.z = source.z;
+                destination.yaw = source.yaw; destination.speedKmh = source.speedKmh;
+                destination.wheelSpin = source.wheelSpin; destination.paintIndex = source.paintIndex;
+                destination.damage = source.damage; destination.active = source.active;
+                destination.brakeLight = source.brakeLight;
+            }
+            int damageCount = car.damageEvents.size();
+            Simulation.DamageEvent latest = damageCount == 0 ? null : car.damageEvents.get(damageCount - 1);
+            if (latest != lastEffectDamageEvent) {
+                pendingEffectImpact = latest == null ? null : new Impact(latest);
+                lastEffectDamageEvent = latest;
+            }
+            if (impacts.size() != damageCount || latest != lastDamageEvent) {
+                impacts.clear();
+                for (Simulation.DamageEvent event : car.damageEvents) impacts.add(new Impact(event));
+                lastDamageEvent = latest;
+                dirty = true;
+            }
+            if (nodeState.length != car.structuralNodes.length * 3) {
+                nodeState = new float[car.structuralNodes.length * 3];
+                nodeStateValid = false;
+                dirty = true;
+            }
+            for (int i = 0, j = 0; i < car.structuralNodes.length; i++, j += 3) {
+                Simulation.StructuralNode node = car.structuralNodes[i];
+                if (!nodeStateValid || Math.abs(nodeState[j] - node.x) > .0001f ||
+                        Math.abs(nodeState[j + 1] - node.y) > .0001f ||
+                        Math.abs(nodeState[j + 2] - node.z) > .0001f) dirty = true;
+                nodeState[j] = node.x; nodeState[j + 1] = node.y; nodeState[j + 2] = node.z;
+            }
+            nodeStateValid = true;
+            }
+            panelMask = detachedPanelMask();
+            if (panelMask != renderedPanelMask) dirty = true;
+            if (body != null && (dirty || renderedImpacts != impacts.size())) {
+                for (int i = 0, j = 0; i < body.rest.length; i += STRIDE, j += 3) {
+                    if (replaying) replayFrame.sampleStructuralDisplacement(car,
+                            body.rest[i], body.rest[i + 1] - 1.075f,
+                            body.rest[i + 2], structuralField, j);
+                    else car.sampleStructuralDisplacement(body.rest[i],
+                            body.rest[i + 1] - 1.075f, body.rest[i + 2],
+                            structuralField, j);
+                }
+            }
+        }
+        if (body != null && (dirty || renderedImpacts != impacts.size())) {
+            body.deform(gl, impacts, structuralField, panelMask);
+            cockpitBody.deform(gl, impacts, structuralField, panelMask);
+            renderedImpacts = impacts.size();
+            renderedPanelMask = panelMask;
+        }
+    }
+
+    private int detachedPanelMask() {
+        int mask = 0;
+        for (int region = 0; region < 4; region++)
+            if (detachedPartActive[Simulation.PART_HOOD + region]) mask |= 1 << region;
+        return mask;
+    }
+
+    /** Impact history is recorded in replay, so each lamp breaks at the same frame. */
+    private boolean frontLampBroken(int side) {
+        if (frontBumperDamage < .18f) return false;
+        float lampX = side == 0 ? -.60f : .60f;
+        for (Impact impact : impacts) {
+            if (impact.z < -1.35f && impact.y < .70f && impact.depth > .08f
+                    && Math.abs(impact.x - lampX) < impact.radius + .06f)
+                return true;
+        }
+        return false;
+    }
+
+    /** Copies recorded visual state only; the live car and props remain untouched. */
+    private boolean snapshotRecorded(ReplayBuffer.Frame frame) {
+        boolean dirty = false;
+        weatherRain = frame.rainIntensity;
+        weatherCloud = frame.cloudCover;
+        weatherLight = frame.lightLevel;
+        weatherVisibility = frame.visibilityMeters;
+        asphaltWetness = frame.asphaltWetness;
+        gravelWetness = frame.gravelWetness;
+        grassWetness = frame.grassWetness;
+        asphaltWaterFilm = frame.asphaltWaterFilmMm;
+        int requestedType = Math.max(0, Math.min(2, frame.vehicleType));
+        if (vehicleType != requestedType) {
+            vehicleType = requestedType;
+            body = playerBodies[vehicleType];
+            cockpitBody = playerCockpitBodies[vehicleType];
+            cameraReady = false;
+            dirty = true;
+        }
+        carX = frame.x; carY = frame.y; carZ = frame.z;
+        carYaw = frame.yaw; carPitch = frame.pitch; carRoll = frame.roll;
+        speed = frame.speedKmh;
+        rpm = frame.rpm;
+        gear = frame.gear;
+        visualSteer = frame.visualSteerAngle;
+        glassDamage = frame.glassDamage;
+        brakeLight = frame.brakeLight;
+        frontBumperDamage = frame.frontBumperDamage;
+        rearBumperDamage = frame.rearBumperDamage;
+        System.arraycopy(frame.detachedPartPose, 0, detachedPartPose, 0,
+                detachedPartPose.length);
+        System.arraycopy(frame.detachedPartActive, 0, detachedPartActive, 0,
+                detachedPartActive.length);
+        roofDamage = frame.roofDamage;
+        leftDoorDamage = frame.leftDoorDamage;
+        rightDoorDamage = frame.rightDoorDamage;
+        trunkDamage = frame.trunkDamage;
+        aeroDamage = frame.aeroDamage;
+        aeroLevel = clampUpgrade(frame.upgradeAero);
+        turboLevel = clampUpgrade(frame.upgradeTurbo);
+        wheelVisualLevel = Math.max(clampUpgrade(frame.upgradeBrakes),
+                clampUpgrade(frame.upgradeTires));
+        structureLevel = clampUpgrade(frame.upgradeStructure);
+        System.arraycopy(frame.suspension, 0, suspension, 0, 4);
+        System.arraycopy(frame.wheelSpin, 0, wheelSpin, 0, 4);
+        System.arraycopy(frame.wheelDamage, 0, wheelDamage, 0, 4);
+        System.arraycopy(frame.tireSlip, 0, tireSlip, 0, 4);
+
+        for (int i = 0; i < obstacleX.length; i++) {
+            obstacleActive[i] = i < frame.obstacleCount && frame.obstacleActive[i];
+            if (i < frame.obstacleCount) {
+                obstacleX[i] = frame.obstacleX[i];
+                obstacleZ[i] = frame.obstacleZ[i];
+                obstacleIntegrity[i] = frame.obstacleIntegrity[i];
+            }
+        }
+        if (traffic.length != frame.trafficCount) {
+            traffic = new TrafficSnapshot[frame.trafficCount];
+            for (int i = 0; i < traffic.length; i++) traffic[i] = new TrafficSnapshot();
+        }
+        for (int i = 0, j = 0; i < traffic.length;
+             i++, j += ReplayBuffer.TRAFFIC_STRIDE) {
+            TrafficSnapshot destination = traffic[i];
+            destination.x = frame.traffic[j];
+            destination.y = frame.traffic[j + 1];
+            destination.z = frame.traffic[j + 2];
+            destination.yaw = frame.traffic[j + 3];
+            destination.speedKmh = frame.traffic[j + 4];
+            destination.wheelSpin = frame.traffic[j + 5];
+            destination.damage = frame.traffic[j + 6];
+            destination.paintIndex = frame.trafficPaintIndex[i];
+            destination.active = frame.trafficActive[i];
+            destination.brakeLight = frame.trafficBrakeLight[i];
+        }
+        if (replayDamageRevision != frame.damageEventRevision
+                || impacts.size() != frame.damageEventCount) {
+            impacts.clear();
+            for (int i = 0, j = 0; i < frame.damageEventCount;
+                 i++, j += ReplayBuffer.DAMAGE_EVENT_STRIDE) {
+                impacts.add(new Impact(frame.damageEvents, j));
+            }
+            replayDamageRevision = frame.damageEventRevision;
+            dirty = true;
+        }
+        if (nodeState.length != frame.structuralNodes.length) {
+            nodeState = new float[frame.structuralNodes.length];
+            nodeStateValid = false;
+            dirty = true;
+        }
+        for (int i = 0; i < nodeState.length; i++) {
+            float position = frame.structuralNodes[i];
+            if (!nodeStateValid || Math.abs(nodeState[i] - position) > .0001f)
+                dirty = true;
+            nodeState[i] = position;
+        }
+        nodeStateValid = true;
+        return dirty;
+    }
+
+    private void updateCamera(float dt) {
+        if (appliedCameraResetGeneration != cameraResetGeneration) {
+            cameraReady = false;
+            appliedCameraResetGeneration = cameraResetGeneration;
+        }
+        int mode = cameraMode;
+        float sy = (float) Math.sin(carYaw), cy = (float) Math.cos(carYaw);
+        float ox = 0, oy = 0, oz = 0;
+        float tx = 0, ty = .95f, tz = 0;
+        if (mode == 0) {
+            CameraPoseModel.chaseOrbitOffset(carYaw, orbitYaw, orbitPitch,
+                    chaseOrbitOffset);
+            ox = chaseOrbitOffset[0];
+            oy = chaseOrbitOffset[1];
+            oz = chaseOrbitOffset[2];
+            // Both the camera and sightline orbit the middle of the vehicle.
+            // A forward-shifted target made the body sweep across the screen.
+            ty = 1.02f;
+        } else if (mode == 1) {
+            ox = sy * 1.15f; oz = -cy * 1.15f; oy = 1.31f;
+            float lookYaw = carYaw + clamp(orbitYaw, -1.25f, 1.25f);
+            float lookPitch = clamp(orbitPitch - .24f, -.50f, .55f);
+            float horizontal = 15f * (float) Math.cos(lookPitch);
+            tx = ox + (float) Math.sin(lookYaw) * horizontal;
+            tz = oz - (float) Math.cos(lookYaw) * horizontal;
+            ty = oy + 15f * (float) Math.sin(lookPitch);
+        } else if (mode == 2) {
+            // The eye stays at the driver's seat while swipes turn the head.
+            // Chassis yaw, pitch, and roll still carry both points and up.
+            float eyeY = CockpitSightline.eyeY(vehicleType);
+            float eyeZ = CockpitSightline.eyeZ();
+            transformCarPoint(-.35f, eyeY, eyeZ, desiredCamera);
+            CameraPoseModel.cockpitLocalTarget(-.35f, eyeY, eyeZ,
+                    orbitYaw, orbitPitch, 12f, cockpitLocalLook);
+            transformCarPoint(cockpitLocalLook[0], cockpitLocalLook[1],
+                    cockpitLocalLook[2], desiredTarget);
+            desiredUp[0] = carModel[4]; desiredUp[1] = carModel[5]; desiredUp[2] = carModel[6];
+        } else if (mode == 3) {
+            float a = -carYaw + orbitYaw;
+            float p = clamp(orbitPitch, -.2f, 1.18f);
+            float d = 7.3f * (float) Math.cos(p);
+            ox = (float) Math.sin(a) * d;
+            oz = (float) Math.cos(a) * d;
+            oy = 1.1f + 7.3f * (float) Math.sin(p);
+        } else {
+            float a = -carYaw + orbitYaw
+                    + Math.max(0L, uptimeMillis()
+                    - cinematicOrbitEpochMillis) * .00015f;
+            ox = (float) Math.sin(a) * 10f;
+            oz = (float) Math.cos(a) * 10f;
+            oy = 3.7f + clamp(orbitPitch - .24f, -.5f, .8f) * 2f;
+        }
+        if (mode != 2) {
+            desiredCamera[0] = carX + ox; desiredCamera[1] = carY + oy - 1.075f; desiredCamera[2] = carZ + oz;
+            desiredTarget[0] = carX + tx; desiredTarget[1] = carY + ty - 1.075f; desiredTarget[2] = carZ + tz;
+            float t = mode == 1 ? 1f : 1f - (float) Math.exp(-dt * 7f);
+            if (!cameraReady) t = 1f;
+            for (int i = 0; i < 3; i++) {
+                camera[i] += (desiredCamera[i] - camera[i]) * t;
+                target[i] += (desiredTarget[i] - target[i]) * t;
+            }
+            cameraUp[0] = 0f; cameraUp[1] = 1f; cameraUp[2] = 0f;
+        } else {
+            float lookT = cameraReady ? 1f - (float) Math.exp(-dt * 90f) : 1f;
+            for (int i = 0; i < 3; i++) {
+                camera[i] = desiredCamera[i];
+                target[i] += (desiredTarget[i] - target[i]) * lookT;
+                cameraUp[i] += (desiredUp[i] - cameraUp[i]) * lookT;
+            }
+        }
+        cameraReady = true;
+        Mat4.setLookAtM(view, 0, camera[0], camera[1], camera[2], target[0], target[1], target[2],
+                cameraUp[0], cameraUp[1], cameraUp[2]);
+        float fov = mode == 2 ? 74f : mode == 1 ? 68f : 63f;
+        fov += 6f * clamp((Math.abs(speed)-85f)/150f,0f,1f);
+        Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f, 240f);
+        Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
+    }
+
+    private void buildCarModel() {
+        Mat4.setIdentityM(carModel, 0);
+        Mat4.translateM(carModel, 0, carX, carY, carZ);
+        Mat4.rotateM(carModel, 0, -carYaw * DEG, 0, 1, 0);
+        Mat4.rotateM(carModel, 0, carPitch * DEG, 1, 0, 0);
+        Mat4.rotateM(carModel, 0, carRoll * DEG, 0, 0, 1);
+        Mat4.translateM(carModel, 0, 0f, -1.075f, 0f);
+    }
+
+    private void drawDetachedBumpers() {
+        for (int i = 0, j = 0; i < 2;
+             i++, j += ReplayBuffer.DETACHED_PART_STRIDE) {
+            if (!detachedPartActive[i]) continue;
+            float dx = detachedPartPose[j] - carX;
+            float dz = detachedPartPose[j + 2] - carZ;
+            if (dx * dx + dz * dz > 225f * 225f) continue;
+            boolean front = i == 0;
+            float localZ = vehicleType == 1 ? (front ? -2.56f : 2.64f)
+                    : front ? -2.50f : 2.50f;
+            float localY = vehicleType == 2 ? .34f : .43f;
+            Mat4.setIdentityM(model, 0);
+            Mat4.translateM(model, 0, detachedPartPose[j],
+                    detachedPartPose[j + 1], detachedPartPose[j + 2]);
+            Mat4.rotateM(model, 0, -detachedPartPose[j + 3] * DEG, 0, 1, 0);
+            Mat4.rotateM(model, 0, detachedPartPose[j + 4] * DEG, 1, 0, 0);
+            Mat4.rotateM(model, 0, detachedPartPose[j + 5] * DEG, 0, 0, 1);
+            Mat4.translateM(model, 0, 0f, -localY, -localZ);
+            draw(front ? playerFrontBumper[vehicleType] : playerRearBumper[vehicleType],
+                    model, 1f, 1f, 1f);
+        }
+    }
+
+    private void drawDetachedWheels() {
+        for (int i = 2, j = 2 * ReplayBuffer.DETACHED_PART_STRIDE;
+             i <= Simulation.PART_REAR_RIGHT_WHEEL;
+             i++, j += ReplayBuffer.DETACHED_PART_STRIDE) {
+            if (!detachedPartActive[i]) continue;
+            float dx = detachedPartPose[j] - carX;
+            float dz = detachedPartPose[j + 2] - carZ;
+            if (dx * dx + dz * dz > 225f * 225f) continue;
+            Mat4.setIdentityM(model, 0);
+            Mat4.translateM(model, 0, detachedPartPose[j],
+                    detachedPartPose[j + 1], detachedPartPose[j + 2]);
+            Mat4.rotateM(model, 0, -detachedPartPose[j + 3] * DEG, 0, 1, 0);
+            Mat4.rotateM(model, 0, detachedPartPose[j + 4] * DEG, 1, 0, 0);
+            Mat4.rotateM(model, 0, detachedPartPose[j + 5] * DEG, 0, 0, 1);
+            draw(playerWheels[vehicleType], model, 1f, 1f, 1f);
+            if (wheelVisualLevel > 0)
+                draw(wheelUpgradeTrim[vehicleType][wheelVisualLevel], model, 1f, 1f, 1f);
+        }
+    }
+
+    private void drawDetachedPanels(float r, float g, float b) {
+        for (int region = 0; region < 4; region++) {
+            int slot = Simulation.PART_HOOD + region;
+            if (!detachedPartActive[slot]) continue;
+            int j = slot * ReplayBuffer.DETACHED_PART_STRIDE;
+            float dx = detachedPartPose[j] - carX;
+            float dz = detachedPartPose[j + 2] - carZ;
+            if (dx * dx + dz * dz > 225f * 225f) continue;
+            Mat4.setIdentityM(model, 0);
+            Mat4.translateM(model, 0, detachedPartPose[j],
+                    detachedPartPose[j + 1], detachedPartPose[j + 2]);
+            Mat4.rotateM(model, 0, -detachedPartPose[j + 3] * DEG, 0, 1, 0);
+            Mat4.rotateM(model, 0, detachedPartPose[j + 4] * DEG, 1, 0, 0);
+            Mat4.rotateM(model, 0, detachedPartPose[j + 5] * DEG, 0, 0, 1);
+            draw(detachedPanels[vehicleType][region], model, r, g, b);
+            draw(detachedPanelTrim[vehicleType][region], model, 1f, 1f, 1f);
+            Mesh glass = detachedPanelGlass[vehicleType][region];
+            if (glass != null && glass.count > 0) {
+                gl.glDepthMask(false);
+                draw(glass, model, 1f, 1f, 1f);
+                gl.glDepthMask(true);
+            }
+        }
+    }
+
+    private void transformCarPoint(float x, float y, float z, float[] output) {
+        output[0] = carModel[0] * x + carModel[4] * y + carModel[8] * z + carModel[12];
+        output[1] = carModel[1] * x + carModel[5] * y + carModel[9] * z + carModel[13];
+        output[2] = carModel[2] * x + carModel[6] * y + carModel[10] * z + carModel[14];
+    }
+
+    private void drawTraffic() {
+        float visibleRadius = quality <= 0 ? 130f : quality >= 2 ? 215f : 170f;
+        float visibleRadiusSquared = visibleRadius * visibleRadius;
+        for (TrafficSnapshot npc : traffic) {
+            if (!npc.active) continue;
+            float dx = npc.x - carX, dz = npc.z - carZ;
+            if (dx * dx + dz * dz > visibleRadiusSquared) continue;
+            if (!trafficInsideView(npc)) continue;
+            Mat4.setIdentityM(model, 0);
+            Mat4.translateM(model, 0, npc.x,
+                    RoadNetwork.drivingSurfaceHeight(npc.x, npc.z, npc.y) + .024f,
+                    npc.z);
+            Mat4.rotateM(model, 0, -npc.yaw * DEG, 0, 1, 0);
+            gl.glDepthMask(false);
+            draw(shadow, model, 1f, 1f, 1f);
+            gl.glDepthMask(true);
+
+            Mat4.setIdentityM(trafficModel, 0);
+            Mat4.translateM(trafficModel, 0, npc.x, npc.y, npc.z);
+            Mat4.rotateM(trafficModel, 0, -npc.yaw * DEG, 0, 1, 0);
+            Mat4.translateM(trafficModel, 0, 0f, -1.075f, 0f);
+            int npcType = Math.floorMod(npc.paintIndex, trafficBodies.length);
+            int paint = PALETTE[Math.floorMod(npc.paintIndex, PALETTE.length)];
+            float weathered = 1f - .12f * clamp(npc.damage, 0f, 1f);
+            draw(trafficBodies[npcType], trafficModel,
+                    weathered * ((paint >>> 16) & 255) / 255f,
+                    weathered * ((paint >>> 8) & 255) / 255f,
+                    weathered * (paint & 255) / 255f);
+            draw(playerTrim[npcType], trafficModel, 1f, 1f, 1f);
+            if (headlightVisualLevel > .01f) {
+                gl.glUniform1f(uLight,
+                        weatherLight + 1.7f * headlightVisualLevel);
+                for (int side = 0; side < 2; side++)
+                    draw(playerLitHeadlights[npcType][side], trafficModel, 1f, 1f, 1f);
+                draw(playerRunningTailLights[npcType], trafficModel, 1f, 1f, 1f);
+                gl.glUniform1f(uLight, weatherLight);
+            }
+            if (npc.brakeLight)
+                draw(playerBrakeLights[npcType], trafficModel, 1f, 1f, 1f);
+            if (npc.damage > .23f) draw(trafficScars[npcType], trafficModel, 1f, 1f, 1f);
+            if (npc.damage < .83f) {
+                draw(playerFrontBumper[npcType], trafficModel, 1f, 1f, 1f);
+                draw(playerRearBumper[npcType], trafficModel, 1f, 1f, 1f);
+            }
+            draw(playerInterior[npcType], trafficModel, 1f, 1f, 1f);
+            System.arraycopy(trafficModel, 0, instrumentModel, 0, 16);
+            Mat4.translateM(instrumentModel, 0, -.35f,
+                    steeringWheelY(npcType), -.31f);
+            Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+            draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+            gl.glDepthMask(false);
+            draw(playerWindows[npcType], trafficModel, 1f, 1f, 1f);
+            if (npc.damage > .45f) draw(playerGlassCracks[npcType], trafficModel, 1f, 1f, 1f);
+            gl.glDepthMask(true);
+            for (int i = 0; i < 4; i++) {
+                System.arraycopy(trafficModel, 0, wheelModel, 0, 16);
+                float side = (i & 1) == 0 ? -1f : 1f;
+                Mat4.translateM(wheelModel, 0, side * .88f, .39f, i < 2 ? -1.47f : 1.43f);
+                if (npc.damage > .55f) Mat4.rotateM(wheelModel, 0,
+                        side * (npc.damage - .55f) * 20f, 0, 0, 1);
+                // Forward is local -Z, so a rolling tire turns about -X.
+                Mat4.rotateM(wheelModel, 0,
+                        wheelVisualDegrees(npc.wheelSpin, npcType), 1, 0, 0);
+                draw(playerWheels[npcType], wheelModel, 1f, 1f, 1f);
+            }
+        }
+    }
+
+    /** Conservative clip-space test for a complete car, including wheels and shadow. */
+    private boolean trafficInsideView(TrafficSnapshot car) {
+        float x = car.x, y = car.y + .45f, z = car.z;
+        float clipX = viewProjection[0] * x + viewProjection[4] * y
+                + viewProjection[8] * z + viewProjection[12];
+        float clipY = viewProjection[1] * x + viewProjection[5] * y
+                + viewProjection[9] * z + viewProjection[13];
+        float clipW = viewProjection[3] * x + viewProjection[7] * y
+                + viewProjection[11] * z + viewProjection[15];
+        float edge = clipW + 7f;
+        return clipW > -5f && edge >= 0f
+                && clipX >= -edge && clipX <= edge
+                && clipY >= -edge && clipY <= edge;
+    }
+
+    private void drawPlayerInstruments() {
+        System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+        Mat4.translateM(instrumentModel, 0, -.35f,
+                steeringWheelY(vehicleType), -.31f);
+        Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+        Mat4.rotateM(instrumentModel, 0, -visualSteer * DEG * 2.5f, 0, 0, 1);
+        Mat4.scaleM(instrumentModel, 0, .90f, .90f, .90f);
+        draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+        if (cameraMode != 2) return;
+        float gaugeLight = Math.max(weatherLight,
+                .98f * clamp((.50f - weatherLight) / .17f, 0f, 1f));
+        gl.glUniform1f(uLight, gaugeLight);
+        float gaugeY = 1.265f - dashboardDrop(vehicleType);
+        System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+        Mat4.translateM(instrumentModel, 0, -.49f, gaugeY, -.451f);
+        Mat4.rotateM(instrumentModel, 0,
+                gaugeNeedleAngle(Math.abs(speed), 320f), 0, 0, 1);
+        draw(gaugeNeedle, instrumentModel, 1f, 1f, 1f);
+        System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+        Mat4.translateM(instrumentModel, 0, -.255f, gaugeY, -.451f);
+        Mat4.rotateM(instrumentModel, 0,
+                gaugeNeedleAngle(rpm, tachometerLimit(vehicleType)),
+                0, 0, 1);
+        draw(gaugeNeedle, instrumentModel, 1f, 1f, 1f);
+        int shownSpeed = Math.min(999, Math.round(Math.abs(speed)));
+        int digits = shownSpeed >= 100 ? 3 : shownSpeed >= 10 ? 2 : 1;
+        for (int place = 0; place < digits; place++) {
+            int divisor = place == 0 && digits == 3 ? 100
+                    : place == digits - 1 ? 1 : 10;
+            int digit = shownSpeed / divisor % 10;
+            System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+            Mat4.translateM(instrumentModel, 0,
+                    -.49f + (place - (digits - 1) * .5f) * .0165f,
+                    gaugeY - .035f, -.443f);
+            draw(gaugeDigits[digit], instrumentModel, 1f, 1f, 1f);
+        }
+        System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+        Mat4.translateM(instrumentModel, 0, -.255f,gaugeY-.041f,-.443f);
+        draw(gear < 0 ? gaugeReverse : gear == 0 ? gaugeNeutral
+                : gaugeDigits[Math.min(gear,9)],instrumentModel,1f,1f,1f);
+        gl.glUniform1f(uLight, weatherLight);
+    }
+
+    /** Driver-facing +Z dials advance clockwise from lower left to lower right. */
+    static float gaugeNeedleAngle(float value, float fullScale) {
+        return 120f - clamp(value / fullScale, 0f, 1f) * 240f;
+    }
+
+    /** Each engine's redline plus the ECU upgrade range keeps the needle in scale. */
+    private static float tachometerLimit(int type) {
+        return type==1?6700f:type==2?8100f:7700f;
+    }
+
+    private void drawWheel(int i) {
+        if (detachedPartActive[i + 2]) return;
+        System.arraycopy(carModel, 0, wheelModel, 0, 16);
+        float side = (i & 1) == 0 ? -1f : 1f;
+        float z = i < 2 ? -1.47f : 1.43f;
+        float compression = clamp(suspension[i], 0f, 1f);
+        Mat4.translateM(wheelModel, 0, side * .88f, .43f - .19f * compression, z);
+        if (i < 2) Mat4.rotateM(wheelModel, 0, -visualSteer * DEG, 0, 1, 0);
+        // A bent hub visibly leans and wobbles after suspension or wheel damage.
+        Mat4.rotateM(wheelModel, 0, side * wheelDamage[i] * 15f, 0, 0, 1);
+        Mat4.rotateM(wheelModel, 0,
+                wheelVisualDegrees(wheelSpin[i], vehicleType), 1, 0, 0);
+        draw(playerWheels[vehicleType], wheelModel, 1f, 1f, 1f);
+        if (wheelVisualLevel > 0)
+            draw(wheelUpgradeTrim[vehicleType][wheelVisualLevel], wheelModel, 1f, 1f, 1f);
+    }
+
+    /** The rendered tire radii differ by body; the contact model uses 0.36 m. */
+    private static float wheelVisualDegrees(float physicsRadians, int type) {
+        float visibleRadius = type == 1 ? .435f : type == 2 ? .405f : .41f;
+        // Forward is local -Z, so a rolling tire rotates about local -X.
+        return -physicsRadians * DEG * (.36f / visibleRadius);
+    }
+
+    private void draw(Mesh mesh, float[] modelMatrix, float tintR, float tintG, float tintB) {
+        if (mesh == null || mesh.count == 0) return;
+        Mat4.multiplyMM(mvp, 0, viewProjection, 0, modelMatrix, 0);
+        gl.glUniformMatrix4fv(uMvp, mvp);
+        gl.glUniformMatrix4fv(uModel, modelMatrix);
+        gl.glUniform3f(uTint, tintR, tintG, tintB);
+        gl.glBindVertexArray(mesh.vao);
+        gl.glDrawArrays(GlApi.GL_TRIANGLES, 0, mesh.count);
+        gl.glBindVertexArray(0);
+    }
+
+    /** Rejects a tile only when its entire padded world-space box is outside a clip plane. */
+    private boolean terrainTileVisible(int tileX, int tileZ) {
+        float x = tileX * TERRAIN_TILE_SIZE;
+        float z = tileZ * TERRAIN_TILE_SIZE;
+        float[] p = viewProjection;
+        return !outsideTerrainPlane(p[3] + p[0], p[7] + p[4],
+                p[11] + p[8], p[15] + p[12], x, z)
+                && !outsideTerrainPlane(p[3] - p[0], p[7] - p[4],
+                p[11] - p[8], p[15] - p[12], x, z)
+                && !outsideTerrainPlane(p[3] + p[1], p[7] + p[5],
+                p[11] + p[9], p[15] + p[13], x, z)
+                && !outsideTerrainPlane(p[3] - p[1], p[7] - p[5],
+                p[11] - p[9], p[15] - p[13], x, z)
+                && !outsideTerrainPlane(p[3] + p[2], p[7] + p[6],
+                p[11] + p[10], p[15] + p[14], x, z)
+                && !outsideTerrainPlane(p[3] - p[2], p[7] - p[6],
+                p[11] - p[10], p[15] - p[14], x, z);
+    }
+
+    private static boolean outsideTerrainPlane(float a, float b, float c, float d,
+                                               float x, float z) {
+        // Tiles extend 48 m from centre. RoadNetwork's bounded hills and ramp
+        // stay within -4..28 m; extra horizontal padding protects edge views.
+        float radius = 50f * (Math.abs(a) + Math.abs(c)) + 16f * Math.abs(b);
+        return a * x + b * 12f + c * z + d < -radius;
+    }
+
+    private void clearEffects() {
+        skidCursor = particleCursor = 0;
+        effectTime = 0f;
+        previousEffectCarValid = false;
+        pendingEffectImpact = null;
+        lastEffectDamageEvent = null;
+        for (int i = 0; i < 4; i++) {
+            wheelPreviousValid[i] = false;
+            smokeAccumulator[i] = 0f;
+        }
+        for (SkidSegment skid : skidSegments) skid.born = -1000f;
+        for (Particle particle : particles) particle.life = 0f;
+    }
+
+    private float effectRandom() {
+        effectRandom ^= effectRandom << 13;
+        effectRandom ^= effectRandom >>> 17;
+        effectRandom ^= effectRandom << 5;
+        return (effectRandom & 0x00FFFFFF) * (1f / 16777216f);
+    }
+
+    private Particle nextParticle() {
+        Particle particle = particles[particleCursor];
+        particleCursor = (particleCursor + 1) % particles.length;
+        return particle;
+    }
+
+    private void spawnTireParticle(float x,float groundY,float z,
+                                   boolean onPavement,float slip) {
+        Particle p = nextParticle();
+        p.type = onPavement ? 0 : 1;
+        p.x = x + (effectRandom()-.5f)*.18f;
+        p.y = groundY + .10f;
+        p.z = z + (effectRandom()-.5f)*.18f;
+        p.vx = (effectRandom()-.5f) * (onPavement ? .75f : 1.6f);
+        p.vy = .34f + effectRandom()*.55f;
+        p.vz = (effectRandom()-.5f) * (onPavement ? .75f : 1.6f);
+        p.maxLife = onPavement ? 1.10f : 1.55f;
+        p.life = p.maxLife;
+        p.size = (.23f + slip*.20f) * (.8f + effectRandom()*.4f);
+    }
+
+    private void spawnCrashParticles(Impact impact) {
+        transformCarPoint(impact.x,impact.y+1.075f,impact.z,effectImpactWorld);
+        int sparkCount = Math.min(18,8+(int)(impact.depth*20f));
+        for(int i=0;i<sparkCount+5;i++) {
+            Particle p=nextParticle();
+            p.type=i<sparkCount?2:3;
+            p.x=effectImpactWorld[0];
+            p.y=effectImpactWorld[1];
+            p.z=effectImpactWorld[2];
+            float spread=p.type==2?7f:3.8f;
+            p.vx=(effectRandom()-.5f)*spread;
+            p.vy=1.4f+effectRandom()*(p.type==2?4.8f:2.8f);
+            p.vz=(effectRandom()-.5f)*spread;
+            p.maxLife=p.type==2?.32f+effectRandom()*.45f:1.1f+effectRandom()*.75f;
+            p.life=p.maxLife;
+            p.size=p.type==2?.035f+effectRandom()*.025f:.045f+effectRandom()*.055f;
+            p.bounces=p.type==3?1:0;
+        }
+    }
+
+    private void updateEffects(float dt) {
+        effectTime += dt;
+        if(pendingEffectImpact!=null) {
+            spawnCrashParticles(pendingEffectImpact);
+            pendingEffectImpact=null;
+        }
+        if(previousEffectCarValid) {
+            float dx=carX-previousEffectCarX,dz=carZ-previousEffectCarZ;
+            if(dx*dx+dz*dz>625f)
+                for(int i=0;i<4;i++) wheelPreviousValid[i]=false;
+        }
+        previousEffectCarX=carX;
+        previousEffectCarZ=carZ;
+        previousEffectCarValid=true;
+        for(Particle p:particles) {
+            if(p.life<=0f) continue;
+            p.life-=dt;
+            if(p.life<=0f) continue;
+            p.x+=p.vx*dt;
+            p.y+=p.vy*dt;
+            p.z+=p.vz*dt;
+            if(p.type>=2) {
+                p.vy-=9.8f*dt;
+                float ground=RoadNetwork.drivingSurfaceHeight(p.x,p.z,p.y)+.045f;
+                if(p.y<ground) {
+                    if(p.type==3 && p.bounces>0) {
+                        p.y=ground;
+                        p.vy=Math.abs(p.vy)*.28f;
+                        p.vx*=.63f;
+                        p.vz*=.63f;
+                        p.bounces--;
+                    } else p.life=0f;
+                }
+            } else {
+                p.vx*=1f-.32f*dt;
+                p.vz*=1f-.32f*dt;
+            }
+        }
+        float absoluteSpeed=Math.abs(speed);
+        for(int i=0;i<4;i++) {
+            float side=(i&1)==0?-1f:1f;
+            float localZ=i<2?-1.47f:1.43f;
+            float localY=.43f-.19f*clamp(suspension[i],0f,1f);
+            float wx=carModel[0]*(side*.88f)+carModel[4]*localY
+                    +carModel[8]*localZ+carModel[12];
+            float wz=carModel[2]*(side*.88f)+carModel[6]*localY
+                    +carModel[10]*localZ+carModel[14];
+            float severity=clamp(tireSlip[i],0f,1f);
+            boolean onPavement=RoadNetwork.asphaltBlend(wx,wz,carY)>.52f;
+            float groundY=RoadNetwork.drivingSurfaceHeight(wx,wz,carY);
+            if(wheelPreviousValid[i]) {
+                float dx=wx-wheelPreviousX[i],dz=wz-wheelPreviousZ[i];
+                float travel2=dx*dx+dz*dz;
+                if(severity>.36f && absoluteSpeed>9f && travel2>.018f && travel2<16f) {
+                    SkidSegment mark=skidSegments[skidCursor];
+                    skidCursor=(skidCursor+1)%skidSegments.length;
+                    mark.x0=wheelPreviousX[i];mark.z0=wheelPreviousZ[i];
+                    mark.x1=wx;mark.z1=wz;
+                    mark.y0=wheelPreviousGroundY[i]+.054f;
+                    mark.y1=groundY+.054f;
+                    mark.born=effectTime;
+                    mark.pavement=onPavement;
+                    wheelPreviousX[i]=wx;wheelPreviousZ[i]=wz;
+                    wheelPreviousGroundY[i]=groundY;
+                } else if(severity<=.36f || travel2>=16f) {
+                    wheelPreviousX[i]=wx;wheelPreviousZ[i]=wz;
+                    wheelPreviousGroundY[i]=groundY;
+                }
+            } else {
+                wheelPreviousX[i]=wx;wheelPreviousZ[i]=wz;
+                wheelPreviousGroundY[i]=groundY;
+                wheelPreviousValid[i]=true;
+            }
+            float emissionSeverity=onPavement?severity:
+                    Math.max(severity,clamp((absoluteSpeed-18f)/80f,0f,.65f));
+            if(emissionSeverity>.24f && absoluteSpeed>9f) {
+                smokeAccumulator[i]+=dt*(emissionSeverity-.20f)*(onPavement?17f:21f);
+                int emitted=0;
+                while(smokeAccumulator[i]>=1f && emitted<2) {
+                    spawnTireParticle(wx,groundY,wz,onPavement,emissionSeverity);
+                    smokeAccumulator[i]-=1f;
+                    emitted++;
+                }
+            } else smokeAccumulator[i]=Math.min(.7f,smokeAccumulator[i]);
+        }
+    }
+
+    private void prepareEffectMeshes() {
+        skidMesh.begin();
+        float maxSkidDistance=quality<=0?125f:quality>=2?210f:165f;
+        float maxSkidDistanceSquared=maxSkidDistance*maxSkidDistance;
+        for(SkidSegment mark:skidSegments) {
+            float age=effectTime-mark.born;
+            if(age<0f || age>52f) continue;
+            float cx=(mark.x0+mark.x1)*.5f-carX;
+            float cz=(mark.z0+mark.z1)*.5f-carZ;
+            if(cx*cx+cz*cz>maxSkidDistanceSquared) continue;
+            float dx=mark.x1-mark.x0,dz=mark.z1-mark.z0;
+            float inv=1f/((float)Math.sqrt(dx*dx+dz*dz)+1e-5f);
+            float halfWidth=mark.pavement?.105f:.16f;
+            float nx=-dz*inv*halfWidth,nz=dx*inv*halfWidth;
+            float alpha=(mark.pavement?.69f:.42f)*(1f-age/52f);
+            skidMesh.quad(mark.x0-nx,mark.y0,mark.z0-nz,
+                    mark.x0+nx,mark.y0,mark.z0+nz,
+                    mark.x1+nx,mark.y1,mark.z1+nz,
+                    mark.x1-nx,mark.y1,mark.z1-nz,
+                    mark.pavement?0xFF16191B:0xFF534B39,alpha,.015f);
+        }
+        skidMesh.upload();
+        particleMesh.begin();
+        float dx=target[0]-camera[0],dz=target[2]-camera[2];
+        float inv=1f/((float)Math.sqrt(dx*dx+dz*dz)+1e-5f);
+        float rightX=-dz*inv,rightZ=dx*inv;
+        for(Particle p:particles) {
+            if(p.life<=0f) continue;
+            float cx=p.x-carX,cz=p.z-carZ;
+            if(cx*cx+cz*cz>maxSkidDistanceSquared) continue;
+            float age=1f-p.life/p.maxLife;
+            float size=p.size*(p.type<2?1f+age*1.65f:1f);
+            float rx=rightX*size,rz=rightZ*size;
+            int color;
+            float alpha;
+            if(p.type==0) {color=0xFFC9D1D0;alpha=.33f*(1f-age);}
+            else if(p.type==1) {color=0xFFC0A078;alpha=.30f*(1f-age);}
+            else if(p.type==2) {color=0xFFFFC66E;alpha=.84f*(1f-age);}
+            else {color=0xFF606969;alpha=.88f*(1f-age);}
+            float lowY=p.y-size,highY=p.y+size*(p.type<2?1.25f:1f);
+            particleMesh.quad(p.x-rx,lowY,p.z-rz,p.x+rx,lowY,p.z+rz,
+                    p.x+rx,highY,p.z+rz,p.x-rx,highY,p.z-rz,color,alpha,.02f);
+        }
+        particleMesh.upload();
+    }
+
+    /** Camera-local rain and wheel spray share one bounded dynamic buffer. */
+    private void prepareWeatherMesh() {
+        weatherMesh.begin();
+        if (weatherRain >= .035f) {
+            float dirX = target[0] - camera[0], dirZ = target[2] - camera[2];
+            float inv = 1f / ((float) Math.sqrt(dirX * dirX + dirZ * dirZ) + 1e-5f);
+            dirX *= inv; dirZ *= inv;
+            float rightX = -dirZ, rightZ = dirX;
+            int budget = quality <= 0 ? 42 : quality >= 2 ? MAX_RAIN_STREAKS : 70;
+            int count = Math.min(budget, Math.max(1,
+                    (int) (budget * (.20f + .80f * weatherRain))));
+            float minDepth = cameraMode == 2 ? 2.6f : 2.8f;
+            float fallRate = 8.4f + 4.2f * weatherRain;
+            float opacity = .14f + .09f * weatherRain;
+            for (int i = 0; i < count; i++) {
+                int hash = weatherHash(i * 0x7F4A7C15 + 0x4D2F19A3);
+                float lateral = ((hash & 1023) * (1f / 1023f) - .5f) * 24f;
+                float depth = minDepth + ((hash >>> 10 & 1023) * (1f / 1023f)) * 30f;
+                float phase = (hash >>> 20 & 1023) * (1f / 1023f);
+                float x = camera[0] + rightX * lateral + dirX * depth;
+                float z = camera[2] + rightZ * lateral + dirZ * depth;
+                float fall = (weatherVisualTime * fallRate + phase * 8f) % 8f;
+                float topY = camera[1] + 4.3f - fall;
+                float groundY = RoadNetwork.drivingSurfaceHeight(x, z, camera[1]);
+                if (topY <= groundY + .22f) continue;
+                float length = Math.min(.46f + .48f * weatherRain,
+                        topY - groundY - .18f);
+                if (length < .08f) continue;
+                float half = (.009f + depth * .00043f) * (0.8f + weatherRain * .4f);
+                float slant = .13f + Math.min(.43f, Math.abs(speed) * .0028f);
+                weatherMesh.quad(x - rightX * half, topY, z - rightZ * half,
+                        x + rightX * half, topY, z + rightZ * half,
+                        x + rightX * half - dirX * slant, topY - length,
+                        z + rightZ * half - dirZ * slant,
+                        x - rightX * half - dirX * slant, topY - length,
+                        z - rightZ * half - dirZ * slant,
+                        0xFFD5E0E4, opacity, .015f);
+            }
+        }
+        if (asphaltWetness > .035f || gravelWetness > .035f
+                || grassWetness > .035f) {
+            appendWheelSpray(carX, carY, carZ, carYaw, speed);
+            int nearbyTraffic = 0;
+            int trafficLimit = quality <= 0 ? 2 : 4;
+            for (TrafficSnapshot npc : traffic) {
+                if (!npc.active || Math.abs(npc.speedKmh) < 15f) continue;
+                float dx = npc.x - camera[0], dz = npc.z - camera[2];
+                if (dx * dx + dz * dz > 2500f) continue;
+                appendWheelSpray(npc.x, npc.y, npc.z, npc.yaw, npc.speedKmh);
+                if (++nearbyTraffic >= trafficLimit) break;
+            }
+        }
+        weatherMesh.upload();
+    }
+
+    /** Rain lives on the sloped windshield rather than in the driver's eye. */
+    private void prepareWindshieldMesh(float dt) {
+        windshieldMesh.begin();
+        float targetWiping = autoWipersEnabled && weatherRain > .035f ? 1f : 0f;
+        float response = targetWiping > 0f ? 4.6f : 3.4f;
+        wiperAmplitude += (targetWiping - wiperAmplitude)
+                * clamp(dt * response, 0f, 1f);
+        if (wiperAmplitude > .005f)
+            wiperPhase += dt * (1.10f + .55f * weatherRain);
+        float cycle = wiperPhase - (float) Math.floor(wiperPhase);
+        float sweep = (1f - Math.abs(2f * cycle - 1f))
+                * .86f * wiperAmplitude;
+        float lowerY = vehicleType == 1 ? 1.12f : vehicleType == 2 ? 1.04f : 1.13f;
+        float upperY = vehicleType == 1 ? 1.73f : vehicleType == 2 ? 1.43f : 1.61f;
+        float lowerZ = vehicleType == 1 ? -1.13f : vehicleType == 2 ? -.99f : -.96f;
+        float upperZ = vehicleType == 1 ? -.59f : vehicleType == 2 ? -.25f : -.61f;
+        float lowerHalf = vehicleType == 1 ? .80f : vehicleType == 2 ? .77f : .78f;
+        if (cameraMode == 2 && weatherRain > .03f) {
+            int budget = quality <= 0 ? 38 : quality >= 2 ? 88 : 62;
+            int count = Math.max(12, (int) (budget * (.25f + .75f * weatherRain)));
+            for (int i = 0; i < count; i++) {
+                int hash = weatherHash(i * 0x5F356495 + 0x614F1A5D);
+                float randomX = (hash & 1023) * (1f / 1023f);
+                float randomY = (hash >>> 10 & 1023) * (1f / 1023f);
+                float drift = .060f + (hash >>> 20 & 255) * (1f / 255f) * .085f;
+                float fractionY = randomY - weatherVisualTime * drift;
+                fractionY -= (float) Math.floor(fractionY);
+                fractionY = .08f + .84f * fractionY;
+                float y = mix(lowerY, upperY, fractionY);
+                float halfWidth = mix(lowerHalf, lowerHalf * .79f, fractionY);
+                float x = (randomX * 2f - 1f) * halfWidth * .89f;
+                int side = x < 0f ? -1 : 1;
+                float span = Math.min(.68f, (upperY - lowerY) * 1.19f);
+                float pivotX = side * .62f;
+                float pivotY = lowerY + .035f;
+                float tipX = pivotX - side * span * (float) Math.cos(sweep);
+                float tipY = pivotY + span * (float) Math.sin(sweep);
+                float bladeX = tipX - pivotX, bladeY = tipY - pivotY;
+                float along = ((x - pivotX) * bladeX + (y - pivotY) * bladeY)
+                        / (span * span + 1e-5f);
+                float distance = Math.abs((x - pivotX) * bladeY
+                        - (y - pivotY) * bladeX) / (span + 1e-5f);
+                if (wiperAmplitude > .12f && along >= 0f && along <= 1f
+                        && distance < .025f)
+                    dropletClearedUntil[i] = weatherVisualTime + .48f;
+                if (weatherVisualTime < dropletClearedUntil[i]) continue;
+                float radius = .005f + (hash >>> 28 & 15) * .00062f;
+                float alpha = (.33f + .28f * weatherRain)
+                        * (.65f + (hash >>> 25 & 7) * .05f);
+                appendWindshieldQuad(x - radius, y - radius * 1.4f,
+                        x + radius, y - radius * 1.4f,
+                        x + radius * .55f, y + radius * 1.7f,
+                        x - radius * .55f, y + radius * 1.7f,
+                        lowerY, upperY, lowerZ, upperZ, .026f,
+                        0xFF8DBBC7, alpha, .91f);
+                appendWindshieldQuad(x - radius * .52f, y + radius * .2f,
+                        x + radius * .14f, y + radius * .2f,
+                        x + radius * .12f, y + radius * 1.12f,
+                        x - radius * .27f, y + radius * 1.12f,
+                        lowerY, upperY, lowerZ, upperZ, .030f,
+                        0xFFF2FCFF, alpha * .82f, .99f);
+                if ((i & 7) == 0) {
+                    float trail = .025f + radius * 2f;
+                    appendWindshieldQuad(x - radius * .26f, y - trail,
+                            x + radius * .20f, y - trail,
+                            x + radius * .36f, y - radius,
+                            x - radius * .36f, y - radius,
+                            lowerY, upperY, lowerZ, upperZ, .024f,
+                            0xFF93B7C0, alpha * .34f, .82f);
+                }
+            }
+        }
+        float span = Math.min(.68f, (upperY - lowerY) * 1.19f);
+        for (int side = -1; side <= 1; side += 2) {
+            float pivotX = side * .62f, pivotY = lowerY + .035f;
+            float tipX = pivotX - side * span * (float) Math.cos(sweep);
+            float tipY = pivotY + span * (float) Math.sin(sweep);
+            float dx = tipX - pivotX, dy = tipY - pivotY;
+            float nx = -dy / span * .0055f, ny = dx / span * .0055f;
+            appendWindshieldQuad(pivotX - nx, pivotY - ny,
+                    pivotX + nx, pivotY + ny,
+                    tipX + nx, tipY + ny,
+                    tipX - nx, tipY - ny,
+                    lowerY, upperY, lowerZ, upperZ, .043f,
+                    0xFF101B20, 1f, .16f);
+            appendWindshieldQuad(pivotX, pivotY + .002f,
+                    pivotX + dx * .9f, pivotY + dy * .9f + .002f,
+                    pivotX + dx * .9f, pivotY + dy * .9f + .004f,
+                    pivotX, pivotY + .004f,
+                    lowerY, upperY, lowerZ, upperZ, .047f,
+                    0xFF78888B, .62f, .66f);
+        }
+        windshieldMesh.upload();
+    }
+
+    private void appendWindshieldQuad(float ax, float ay, float bx, float by,
+                                      float cx, float cy, float dx, float dy,
+                                      float lowerY, float upperY,
+                                      float lowerZ, float upperZ, float depth,
+                                      int color, float alpha, float gloss) {
+        windshieldPoint(ax, ay, lowerY, upperY, lowerZ, upperZ, depth, 0);
+        windshieldPoint(bx, by, lowerY, upperY, lowerZ, upperZ, depth, 3);
+        windshieldPoint(cx, cy, lowerY, upperY, lowerZ, upperZ, depth, 6);
+        windshieldPoint(dx, dy, lowerY, upperY, lowerZ, upperZ, depth, 9);
+        windshieldMesh.quad(windshieldCorners[0], windshieldCorners[1],
+                windshieldCorners[2], windshieldCorners[3], windshieldCorners[4],
+                windshieldCorners[5], windshieldCorners[6], windshieldCorners[7],
+                windshieldCorners[8], windshieldCorners[9], windshieldCorners[10],
+                windshieldCorners[11], color, alpha, gloss);
+    }
+
+    private void windshieldPoint(float x, float y, float lowerY, float upperY,
+                                 float lowerZ, float upperZ, float depth,
+                                 int at) {
+        float z = mix(lowerZ, upperZ,
+                clamp((y - lowerY) / (upperY - lowerY), 0f, 1f)) + depth;
+        windshieldCorners[at] = carModel[0] * x + carModel[4] * y
+                + carModel[8] * z + carModel[12];
+        windshieldCorners[at + 1] = carModel[1] * x + carModel[5] * y
+                + carModel[9] * z + carModel[13];
+        windshieldCorners[at + 2] = carModel[2] * x + carModel[6] * y
+                + carModel[10] * z + carModel[14];
+    }
+
+    private void appendWheelSpray(float x, float y, float z, float yaw,
+                                  float speedKmh) {
+        float speedMps = Math.abs(speedKmh) * (1f / 3.6f);
+        float moving = clamp((speedMps - 4f) / 20f, 0f, 1f);
+        if (moving <= .03f) return;
+        float asphalt = RoadNetwork.asphaltBlend(x, z);
+        float gravel = Math.min(1f - asphalt, RoadNetwork.gravelBlend(x, z));
+        float wet = asphalt * clamp(asphaltWetness + asphaltWaterFilm * .12f, 0f, 1f)
+                + gravel * gravelWetness
+                + (1f - asphalt - gravel) * grassWetness;
+        float intensity = wet * moving;
+        if (intensity < .035f) return;
+        float forwardX = (float) Math.sin(yaw);
+        float forwardZ = -(float) Math.cos(yaw);
+        float rightX = -forwardZ, rightZ = forwardX;
+        float trail = .60f + speedMps * .029f;
+        float baseY = y - 1.02f;
+        float opacity = .06f + .19f * intensity;
+        for (int side = -1; side <= 1; side += 2) {
+            float wheelX = x + rightX * side * .88f - forwardX * 1.43f;
+            float wheelZ = z + rightZ * side * .88f - forwardZ * 1.43f;
+            float shiver = (float) Math.sin(weatherVisualTime * 13f
+                    + side * 3.2f + x * .13f + z * .09f) * .10f;
+            float tailX = wheelX - forwardX * trail + rightX * shiver;
+            float tailZ = wheelZ - forwardZ * trail + rightZ * shiver;
+            weatherMesh.quad(
+                    wheelX - rightX * .12f, baseY + .13f, wheelZ - rightZ * .12f,
+                    wheelX + rightX * .12f, baseY + .13f, wheelZ + rightZ * .12f,
+                    tailX + rightX * .40f, baseY + .30f + intensity * .19f,
+                    tailZ + rightZ * .40f,
+                    tailX - rightX * .40f, baseY + .30f + intensity * .19f,
+                    tailZ - rightZ * .40f,
+                    0xFFC7D8DC, opacity, .015f);
+            weatherMesh.quad(
+                    wheelX - rightX * .09f, baseY + .08f, wheelZ - rightZ * .09f,
+                    wheelX + rightX * .09f, baseY + .08f, wheelZ + rightZ * .09f,
+                    tailX + rightX * .25f - forwardX * .34f,
+                    baseY + .50f + intensity * .24f,
+                    tailZ + rightZ * .25f - forwardZ * .34f,
+                    tailX - rightX * .25f - forwardX * .34f,
+                    baseY + .50f + intensity * .24f,
+                    tailZ - rightZ * .25f - forwardZ * .34f,
+                    0xFFD8E2E4, opacity * .48f, .015f);
+        }
+    }
+
+    private static int weatherHash(int value) {
+        value ^= value >>> 16;
+        value *= 0x7FEB352D;
+        value ^= value >>> 15;
+        value *= 0x846CA68B;
+        return value ^ value >>> 16;
+    }
+
+    private void drawEffects(EffectMesh mesh) {
+        if(mesh==null || mesh.count==0) return;
+        Mat4.multiplyMM(mvp,0,viewProjection,0,effectModel,0);
+        gl.glUniformMatrix4fv(uMvp, mvp);
+        gl.glUniformMatrix4fv(uModel, effectModel);
+        gl.glUniform3f(uTint,1f,1f,1f);
+        gl.glBindVertexArray(mesh.vao);
+        gl.glDrawArrays(GlApi.GL_TRIANGLES,0,mesh.count);
+        gl.glBindVertexArray(0);
+    }
+
+    /** A single depth-free sky triangle keeps clouds behind every world mesh. */
+    private void drawSky(float horizonR, float horizonG, float horizonB) {
+        gl.glDepthMask(false);
+        gl.glDisable(GlApi.GL_DEPTH_TEST);
+        gl.glUseProgram(skyProgram);
+        gl.glUniform3f(uSkyHorizon, horizonR, horizonG, horizonB);
+        gl.glUniform1f(uSkyCloud, weatherCloud);
+        gl.glUniform1f(uSkyRain, weatherRain);
+        gl.glUniform1f(uSkyLight, weatherLight);
+        float sightX = target[0] - camera[0];
+        float sightY = target[1] - camera[1];
+        float sightZ = target[2] - camera[2];
+        float wrappedSkyYaw = (float) Math.atan2(sightX, -sightZ);
+        if (skyYawReady)
+            continuousSkyYaw += CameraPoseModel.shortestAngle(
+                    continuousSkyYaw, wrappedSkyYaw);
+        else {
+            continuousSkyYaw = wrappedSkyYaw;
+            skyYawReady = true;
+        }
+        gl.glUniform1f(uSkyYaw, continuousSkyYaw);
+        gl.glUniform1f(uSkyPitch, (float) Math.atan2(sightY,
+                Math.hypot(sightX, sightZ)));
+        gl.glUniform1f(uSkyTime, weatherVisualTime);
+        gl.glBindVertexArray(skyVao);
+        gl.glDrawArrays(GlApi.GL_TRIANGLES, 0, 3);
+        gl.glBindVertexArray(0);
+        gl.glEnable(GlApi.GL_DEPTH_TEST);
+        gl.glDepthMask(true);
+    }
+
+    private static final String SKY_VERTEX_SHADER =
+            "#version 300 es\n" +
+            "out vec2 vUv;\n" +
+            "void main(){vec2 p=vec2(gl_VertexID==1?3.0:-1.0,gl_VertexID==2?3.0:-1.0);" +
+            "vUv=p*0.5+0.5;gl_Position=vec4(p,1.0,1.0);}\n";
+    private static final String SKY_FRAGMENT_SHADER =
+            "#version 300 es\nprecision highp float;\n" +
+            "in vec2 vUv;uniform vec3 uHorizon;uniform float uCloud,uRain,uYaw,uPitch,uTime,uLight;" +
+            "out vec4 fragColor;\n" +
+            "void main(){float h=clamp(vUv.y+uPitch*0.52,0.0,1.0);" +
+            "float day=clamp((uLight-0.10)/0.58,0.0,1.0);" +
+            "vec3 daytime=mix(vec3(0.36,0.58,0.79),vec3(0.34,0.42,0.51),uCloud);" +
+            "vec3 highSky=mix(vec3(0.008,0.018,0.050),daytime,day);" +
+            "vec3 color=mix(uHorizon,highSky,smoothstep(0.0,0.95,h));" +
+            "float x=(vUv.x-0.5)*5.5+uYaw*0.9+uTime*0.012;" +
+            "float y=h*7.0;" +
+            "float billow=0.48+0.22*sin(x*2.1+sin(y*1.3))" +
+            "+0.18*sin(x*3.7-y*1.6)+0.12*sin(x*6.1+y*2.4);" +
+            "float cloud=smoothstep(0.42,0.73,billow)*uCloud" +
+            "*smoothstep(0.20,0.46,h)*0.76;" +
+            "vec3 dayCloud=mix(vec3(0.85,0.88,0.88),vec3(0.48,0.54,0.59),uRain);" +
+            "vec3 cloudColor=mix(vec3(0.055,0.070,0.093),dayCloud,day);" +
+            "fragColor=vec4(mix(color,cloudColor,cloud),1.0);}\n";
+
+    private static final String VERTEX_SHADER =
+            "#version 300 es\n" +
+            "layout(location=0) in vec3 aPosition;\n" +
+            "layout(location=1) in vec3 aNormal;\n" +
+            "layout(location=2) in vec4 aColor;\n" +
+            "layout(location=3) in float aGloss;\n" +
+            "uniform mat4 uMvp; uniform mat4 uModel; uniform vec3 uTint;\n" +
+            "out vec3 vPosition; out vec3 vNormal; out vec4 vColor; out float vGloss;\n" +
+            "void main(){vec4 world=uModel*vec4(aPosition,1.0);vPosition=world.xyz;" +
+            "vNormal=normalize(mat3(uModel)*aNormal);vColor=vec4(aColor.rgb*uTint,aColor.a);" +
+            "vGloss=aGloss;gl_Position=uMvp*vec4(aPosition,1.0);}\n";
+    private static final String FRAGMENT_SHADER =
+            "#version 300 es\nprecision highp float;\n" +
+            "in vec3 vPosition;in vec3 vNormal;in vec4 vColor;in float vGloss;\n" +
+            "uniform vec3 uCamera,uFogColor,uHeadlightOrigin,uHeadlightDirection;" +
+            "uniform float uFogEnd,uLight,uWetness,uHeadlightPower;" +
+            "out vec4 fragColor;\n" +
+            "void main(){vec3 n=normalize(vNormal)*(gl_FrontFacing?1.0:-1.0);" +
+            "vec3 sun=normalize(vec3(-0.45,0.78,0.36));float diffuse=max(dot(n,sun),0.0);" +
+            "vec3 viewDir=normalize(uCamera-vPosition);vec3 halfVec=normalize(viewDir+sun);" +
+            "float road=(1.0-step(0.0,vGloss))*uWetness;" +
+            "float gloss=clamp(abs(vGloss)+road*0.23,0.0,1.0);" +
+            "float spec=pow(max(dot(n,halfVec),0.0),mix(7.0,45.0,gloss))*gloss*0.42;" +
+            "vec3 albedo=vColor.rgb*(1.0-road*0.28);" +
+            "float beam=0.0;" +
+            "if(uHeadlightPower>0.0){vec3 fromLamp=vPosition-uHeadlightOrigin;" +
+            "float distanceToLamp=length(fromLamp);" +
+            "float cone=dot(normalize(fromLamp),uHeadlightDirection);" +
+            "beam=smoothstep(0.86,0.985,cone)" +
+            "*pow(max(0.0,1.0-distanceToLamp/54.0),1.4)*uHeadlightPower;}" +
+            "vec3 lit=albedo*uLight*(0.47+0.66*diffuse)" +
+            "+albedo*vec3(1.0,0.93,0.78)*beam*1.9" +
+            "+vec3(spec*(uLight*0.55+beam));" +
+            "float fog=smoothstep(uFogEnd*0.47,uFogEnd,length(vPosition-uCamera));" +
+            "fragColor=vec4(mix(lit,uFogColor,fog),vColor.a);}\n";
+
+    private int createProgram(String vertex, String fragment) {
+        int vs = compile(GlApi.GL_VERTEX_SHADER, vertex);
+        int fs = compile(GlApi.GL_FRAGMENT_SHADER, fragment);
+        int program = gl.glCreateProgram();
+        gl.glAttachShader(program, vs);
+        gl.glAttachShader(program, fs);
+        gl.glLinkProgram(program);
+        if (!gl.glGetProgramLinkStatus(program))
+            throw new IllegalStateException("OpenGL link: " + gl.glGetProgramInfoLog(program));
+        gl.glDeleteShader(vs); gl.glDeleteShader(fs);
+        return program;
+    }
+
+    private int compile(int kind, String source) {
+        int shader = gl.glCreateShader(kind);
+        gl.glShaderSource(shader, source);
+        gl.glCompileShader(shader);
+        if (!gl.glGetShaderCompileStatus(shader))
+            throw new IllegalStateException("OpenGL shader: " + gl.glGetShaderInfoLog(shader));
+        return shader;
+    }
+
+    private static long uptimeMillis() { return System.nanoTime() / 1_000_000L; }
+    private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
+    private static int clampUpgrade(int level) { return Math.max(0, Math.min(5, level)); }
+    private static float mix(float a, float b, float t) { return a + (b - a) * t; }
+
+    private static final class Impact {
+        final float x, y, z, radius, depth, nx, ny, nz;
+        Impact(Simulation.DamageEvent e) {
+            x = (float) e.localX; y = (float) e.localY; z = (float) e.localZ;
+            radius = (float) e.radius; depth = (float) e.depth;
+            nx = (float) e.normalX; ny = (float) e.normalY; nz = (float) e.normalZ;
+        }
+        Impact(float[] packed, int offset) {
+            x = packed[offset]; y = packed[offset + 1]; z = packed[offset + 2];
+            radius = packed[offset + 3]; depth = packed[offset + 4];
+            nx = packed[offset + 5]; ny = packed[offset + 6]; nz = packed[offset + 7];
+        }
+    }
+
+    /** Immutable for the GL frame after copying mutable physics fields under the sim lock. */
+    private static final class TrafficSnapshot {
+        float x, y, z, yaw, speedKmh, wheelSpin, damage;
+        int paintIndex;
+        boolean active, brakeLight;
+    }
+
+    private static final class SkidSegment {
+        float x0,y0,z0,x1,y1,z1,born;
+        boolean pavement;
+    }
+
+    private static final class Particle {
+        float x,y,z,vx,vy,vz,life,maxLife,size;
+        int type,bounces;
+    }
+
+    /** One reused VBO each for ground marks and camera-facing particles. */
+    private static final class EffectMesh {
+        final GlApi gl;
+        final float[] values;
+        final int capacity;
+        int count,vao,vbo;
+
+        EffectMesh(GlApi gl, int capacity) {
+            this.gl=gl;
+            this.capacity=capacity;
+            values=new float[capacity*STRIDE];
+            vao=gl.glGenVertexArray();
+            gl.glBindVertexArray(vao);
+            vbo=gl.glGenBuffer();
+            gl.glBindBuffer(GlApi.GL_ARRAY_BUFFER,vbo);
+            gl.glBufferDataEmpty(GlApi.GL_ARRAY_BUFFER,values.length*4,GlApi.GL_DYNAMIC_DRAW);
+            gl.glEnableVertexAttribArray(0);
+            gl.glVertexAttribPointer(0,3,GlApi.GL_FLOAT,false,BYTES,0);
+            gl.glEnableVertexAttribArray(1);
+            gl.glVertexAttribPointer(1,3,GlApi.GL_FLOAT,false,BYTES,3*4);
+            gl.glEnableVertexAttribArray(2);
+            gl.glVertexAttribPointer(2,4,GlApi.GL_FLOAT,false,BYTES,6*4);
+            gl.glEnableVertexAttribArray(3);
+            gl.glVertexAttribPointer(3,1,GlApi.GL_FLOAT,false,BYTES,10*4);
+            gl.glBindVertexArray(0);
+        }
+
+        void begin() {count=0;}
+
+        void quad(float ax,float ay,float az,float bx,float by,float bz,
+                  float cx,float cy,float cz,float dx,float dy,float dz,
+                  int color,float alpha,float gloss) {
+            if(count+6>capacity) return;
+            float ux=bx-ax,uy=by-ay,uz=bz-az;
+            float vx=cx-ax,vy=cy-ay,vz=cz-az;
+            float nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+            float inv=1f/((float)Math.sqrt(nx*nx+ny*ny+nz*nz)+1e-6f);
+            nx*=inv;ny*=inv;nz*=inv;
+            vertex(ax,ay,az,nx,ny,nz,color,alpha,gloss);
+            vertex(bx,by,bz,nx,ny,nz,color,alpha,gloss);
+            vertex(cx,cy,cz,nx,ny,nz,color,alpha,gloss);
+            vertex(ax,ay,az,nx,ny,nz,color,alpha,gloss);
+            vertex(cx,cy,cz,nx,ny,nz,color,alpha,gloss);
+            vertex(dx,dy,dz,nx,ny,nz,color,alpha,gloss);
+        }
+
+        private void vertex(float x,float y,float z,float nx,float ny,float nz,
+                            int color,float alpha,float gloss) {
+            int i=count*STRIDE;
+            values[i]=x;values[i+1]=y;values[i+2]=z;
+            values[i+3]=nx;values[i+4]=ny;values[i+5]=nz;
+            values[i+6]=((color>>>16)&255)/255f;
+            values[i+7]=((color>>>8)&255)/255f;
+            values[i+8]=(color&255)/255f;
+            values[i+9]=alpha;values[i+10]=gloss;
+            count++;
+        }
+
+        void upload() {
+            if(count==0) return;
+            int floats=count*STRIDE;
+            gl.glBindBuffer(GlApi.GL_ARRAY_BUFFER,vbo);
+            gl.glBufferSubDataFloats(GlApi.GL_ARRAY_BUFFER,0,values,floats);
+        }
+    }
+
+    private static final class Mesh {
+        final float[] rest;
+        final float[] data;
+        final int count;
+        final boolean dynamic;
+        byte[] panelRegions;
+        int[] sourceVertices;
+        int vao, vbo;
+        Mesh(float[] vertices, boolean dynamic) {
+            // Immutable scenery needs only a GPU buffer after upload. Keeping
+            // CPU copies for 25 streamed terrain tiles multiplies their memory.
+            this.rest = dynamic ? vertices : null;
+            this.data = dynamic ? vertices.clone() : null;
+            this.count = vertices.length / STRIDE;
+            this.dynamic = dynamic;
+        }
+        void configurePanelRegions(int type) {
+            if (!dynamic) return;
+            panelRegions = new byte[count / 3];
+            for (int tri = 0, i = 0; i < rest.length; tri++, i += STRIDE * 3) {
+                float x = (rest[i] + rest[i + STRIDE] + rest[i + STRIDE * 2]) / 3f;
+                float y = (rest[i + 1] + rest[i + STRIDE + 1]
+                        + rest[i + STRIDE * 2 + 1]) / 3f;
+                float z = (rest[i + 2] + rest[i + STRIDE + 2]
+                        + rest[i + STRIDE * 2 + 2]) / 3f;
+                panelRegions[tri] = (byte) BodyPanelRegion.at(type, x, y, z);
+            }
+        }
+        void deform(GlApi gl, ArrayList<Impact> impacts, float[] structural, int hiddenPanelMask) {
+            if (!dynamic) return;
+            System.arraycopy(rest, 0, data, 0, rest.length);
+            for (Impact impact : impacts) {
+                float radius = Math.max(.08f, impact.radius);
+                float inv = 1f / (radius * radius);
+                float inwardX = -Math.signum(impact.x) * Math.min(1f, Math.abs(impact.x) / .8f);
+                float inwardZ = -Math.signum(impact.z) * Math.min(1f, Math.abs(impact.z) / 1.7f);
+                float inwardY = impact.y > 1.25f ? -1f : impact.y < .45f ? .2f : 0f;
+                float nlen = (float) Math.sqrt(inwardX * inwardX + inwardY * inwardY + inwardZ * inwardZ);
+                if (nlen < .1f) {
+                    inwardX = -impact.nx; inwardY = -impact.ny; inwardZ = -impact.nz;
+                    nlen = (float) Math.sqrt(inwardX * inwardX + inwardY * inwardY + inwardZ * inwardZ) + 1e-4f;
+                }
+                inwardX /= nlen; inwardY /= nlen; inwardZ /= nlen;
+                float d = clamp(impact.depth, .012f, .68f) * .48f;
+                for (int i = 0; i < data.length; i += STRIDE) {
+                    float dx = rest[i] - impact.x, dy = rest[i + 1] - 1.075f - impact.y, dz = rest[i + 2] - impact.z;
+                    float q = (dx * dx + dy * dy + dz * dz) * inv;
+                    if (q >= 1f) continue;
+                    float falloff = (1f - q) * (1f - q);
+                    // A narrow, uneven ridge forms around the compressed
+                    // center. Its amplitude is tied to physical dent depth.
+                    float ring = clamp(1f - Math.abs(q - .35f) / .20f, 0f, 1f);
+                    float asymmetry = .45f + .55f
+                            * clamp(Math.abs(dx - dz * .43f) / radius, 0f, 1f);
+                    float compression = d * (falloff - .16f * ring * asymmetry);
+                    data[i] += inwardX * compression;
+                    data[i + 1] += inwardY * compression;
+                    data[i + 2] += inwardZ * compression;
+                    float crease = 1f - .22f * falloff - .11f * ring * asymmetry;
+                    data[i + 6] *= crease; data[i + 7] *= crease; data[i + 8] *= crease;
+                }
+            }
+            for (int i = 0, j = 0; i < data.length; i += STRIDE, j += 3) {
+                int source = sourceVertices == null ? j : sourceVertices[i / STRIDE] * 3;
+                data[i] += structural[source];
+                data[i + 1] += structural[source + 1];
+                data[i + 2] += structural[source + 2];
+            }
+            for (int i = 0; i < data.length; i += STRIDE * 3) {
+                float ax = data[i + STRIDE] - data[i], ay = data[i + STRIDE + 1] - data[i + 1], az = data[i + STRIDE + 2] - data[i + 2];
+                float bx = data[i + STRIDE * 2] - data[i], by = data[i + STRIDE * 2 + 1] - data[i + 1], bz = data[i + STRIDE * 2 + 2] - data[i + 2];
+                float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+                float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+                nx /= length; ny /= length; nz /= length;
+                for (int k = 0; k < 3; k++) {
+                    int j = i + k * STRIDE;
+                    data[j + 3] = nx; data[j + 4] = ny; data[j + 5] = nz;
+                }
+            }
+            if (hiddenPanelMask != 0 && panelRegions != null) {
+                for (int tri = 0, i = 0; tri < panelRegions.length;
+                     tri++, i += STRIDE * 3) {
+                    int region = panelRegions[tri];
+                    if (region < 0 || (hiddenPanelMask & (1 << region)) == 0) continue;
+                    // A degenerate triangle writes no depth and exposes the
+                    // engine bay, bed, or cabin behind the detached panel.
+                    for (int vertex = 1; vertex < 3; vertex++) {
+                        int j = i + vertex * STRIDE;
+                        data[j] = data[i];
+                        data[j + 1] = data[i + 1];
+                        data[j + 2] = data[i + 2];
+                    }
+                }
+            }
+            gl.glBindBuffer(GlApi.GL_ARRAY_BUFFER, vbo);
+            gl.glBufferSubDataFloats(GlApi.GL_ARRAY_BUFFER, 0, data, data.length);
+        }
+        void dispose(GlApi gl) {
+            if (vbo != 0) gl.glDeleteBuffer(vbo);
+            if (vao != 0) gl.glDeleteVertexArray(vao);
+            vbo = vao = 0;
+        }
+    }
+
+    private static final class Builder {
+        static final int BODY = 0, GLASS = 1, TRIM = 2;
+        private float[] values = new float[4096];
+        private int size;
+        private int[] sourceVertices;
+        Builder selectCockpitFront(int type) {
+            Builder selected = new Builder();
+            selected.sourceVertices = new int[size / STRIDE];
+            float frontEdge = type == 1 ? -1.13f : type == 2 ? -.99f : -.96f;
+            for (int i = 0; i < size; i += STRIDE * 3) {
+                float z = (values[i + 2] + values[i + STRIDE + 2]
+                        + values[i + STRIDE * 2 + 2]) / 3f;
+                if (z >= frontEdge) continue;
+                for (int vertex = 0; vertex < 3; vertex++) {
+                    int source = i + vertex * STRIDE;
+                    selected.sourceVertices[selected.size / STRIDE] = source / STRIDE;
+                    for (int component = 0; component < STRIDE; component++)
+                        selected.put(values[source + component]);
+                }
+            }
+            return selected;
+        }
+        Builder selectPanel(int type, int requestedRegion, int kind, boolean centered) {
+            Builder selected = new Builder();
+            float cx = centered ? panelCenterX(type, requestedRegion) : 0f;
+            float cy = centered ? panelCenterY(type, requestedRegion) : 0f;
+            float cz = centered ? panelCenterZ(type, requestedRegion) : 0f;
+            for (int i = 0; i < size; i += STRIDE * 3) {
+                float x = (values[i] + values[i + STRIDE]
+                        + values[i + STRIDE * 2]) / 3f;
+                float y = (values[i + 1] + values[i + STRIDE + 1]
+                        + values[i + STRIDE * 2 + 1]) / 3f;
+                float z = (values[i + 2] + values[i + STRIDE + 2]
+                        + values[i + STRIDE * 2 + 2]) / 3f;
+                int region = kind == BODY ? BodyPanelRegion.at(type, x, y, z)
+                        : kind == GLASS ? BodyPanelRegion.sideGlassAt(type, x, y, z)
+                        : trimPanelRegion(type, x, y, z);
+                if (region != requestedRegion) continue;
+                for (int vertex = 0; vertex < 3; vertex++) {
+                    int source = i + vertex * STRIDE;
+                    for (int component = 0; component < STRIDE; component++) {
+                        float value = values[source + component];
+                        if (centered) {
+                            if (component == 0) value -= cx;
+                            else if (component == 1) value -= cy;
+                            else if (component == 2) value -= cz;
+                        }
+                        selected.put(value);
+                    }
+                }
+            }
+            return selected;
+        }
+        private void put(float f) {
+            if (size == values.length) {
+                float[] grown = new float[values.length * 2];
+                System.arraycopy(values, 0, grown, 0, size);
+                values = grown;
+            }
+            values[size++] = f;
+        }
+        void tri(float[] a, float[] b, float[] c, int color, float alpha, float gloss) {
+            float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+            float vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+            float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            float l = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6f;
+            nx /= l; ny /= l; nz /= l;
+            vertex(a, nx, ny, nz, color, alpha, gloss);
+            vertex(b, nx, ny, nz, color, alpha, gloss);
+            vertex(c, nx, ny, nz, color, alpha, gloss);
+        }
+        void quad(float[] a, float[] b, float[] c, float[] d, int color, float alpha, float gloss) {
+            tri(a, b, c, color, alpha, gloss);
+            tri(a, c, d, color, alpha, gloss);
+        }
+        void vertex(float[] p, float nx, float ny, float nz, int color, float alpha, float gloss) {
+            put(p[0]); put(p[1]); put(p[2]);
+            put(nx); put(ny); put(nz);
+            put((color >>> 16 & 255) / 255f);
+            put((color >>> 8 & 255) / 255f);
+            put((color & 255) / 255f);
+            put(alpha); put(gloss);
+        }
+        void box(float x, float y, float z, float sx, float sy, float sz, int color, float gloss) {
+            float xl = x - sx / 2f, xr = x + sx / 2f;
+            float yb = y - sy / 2f, yt = y + sy / 2f;
+            float zn = z - sz / 2f, zf = z + sz / 2f;
+            quad(p(xl,yb,zn),p(xr,yb,zn),p(xr,yt,zn),p(xl,yt,zn),color,1,gloss);
+            quad(p(xr,yb,zf),p(xl,yb,zf),p(xl,yt,zf),p(xr,yt,zf),color,1,gloss);
+            quad(p(xl,yb,zf),p(xl,yb,zn),p(xl,yt,zn),p(xl,yt,zf),color,1,gloss);
+            quad(p(xr,yb,zn),p(xr,yb,zf),p(xr,yt,zf),p(xr,yt,zn),color,1,gloss);
+            quad(p(xl,yt,zn),p(xr,yt,zn),p(xr,yt,zf),p(xl,yt,zf),color,1,gloss);
+            quad(p(xl,yb,zf),p(xr,yb,zf),p(xr,yb,zn),p(xl,yb,zn),color,1,gloss);
+        }
+        void cylinder(float x, float y, float z, float radius, float length, int segments, int color, boolean xAxis, float gloss) {
+            for (int i = 0; i < segments; i++) {
+                double a = 2 * Math.PI * i / segments, b = 2 * Math.PI * (i + 1) / segments;
+                float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
+                float cb = (float) Math.cos(b), sb = (float) Math.sin(b);
+                if (xAxis) {
+                    float xa = x - length / 2, xb = x + length / 2;
+                    quad(p(xa,y+ca*radius,z+sa*radius),p(xb,y+ca*radius,z+sa*radius),p(xb,y+cb*radius,z+sb*radius),p(xa,y+cb*radius,z+sb*radius),color,1,gloss);
+                    tri(p(xa,y,z),p(xa,y+cb*radius,z+sb*radius),p(xa,y+ca*radius,z+sa*radius),color,1,gloss);
+                    tri(p(xb,y,z),p(xb,y+ca*radius,z+sa*radius),p(xb,y+cb*radius,z+sb*radius),color,1,gloss);
+                } else {
+                    float ya = y - length / 2, yb = y + length / 2;
+                    quad(p(x+ca*radius,ya,z+sa*radius),p(x+cb*radius,ya,z+sb*radius),p(x+cb*radius,yb,z+sb*radius),p(x+ca*radius,yb,z+sa*radius),color,1,gloss);
+                    tri(p(x,ya,z),p(x+ca*radius,ya,z+sa*radius),p(x+cb*radius,ya,z+sb*radius),color,1,gloss);
+                    tri(p(x,yb,z),p(x+cb*radius,yb,z+sb*radius),p(x+ca*radius,yb,z+sa*radius),color,1,gloss);
+                }
+            }
+        }
+        Mesh upload(GlApi gl, boolean dynamic) {
+            float[] out = new float[size];
+            System.arraycopy(values, 0, out, 0, size);
+            Mesh mesh = new Mesh(out, dynamic);
+            mesh.sourceVertices = sourceVertices;
+            if (size == 0) return mesh;
+            mesh.vao = gl.glGenVertexArray();
+            gl.glBindVertexArray(mesh.vao);
+            mesh.vbo = gl.glGenBuffer();
+            gl.glBindBuffer(GlApi.GL_ARRAY_BUFFER, mesh.vbo);
+            gl.glBufferDataFloats(GlApi.GL_ARRAY_BUFFER, out, size,
+                    dynamic ? GlApi.GL_DYNAMIC_DRAW : GlApi.GL_STATIC_DRAW);
+            gl.glEnableVertexAttribArray(0); gl.glVertexAttribPointer(0, 3, GlApi.GL_FLOAT, false, BYTES, 0);
+            gl.glEnableVertexAttribArray(1); gl.glVertexAttribPointer(1, 3, GlApi.GL_FLOAT, false, BYTES, 3 * 4);
+            gl.glEnableVertexAttribArray(2); gl.glVertexAttribPointer(2, 4, GlApi.GL_FLOAT, false, BYTES, 6 * 4);
+            gl.glEnableVertexAttribArray(3); gl.glVertexAttribPointer(3, 1, GlApi.GL_FLOAT, false, BYTES, 10 * 4);
+            gl.glBindVertexArray(0);
+            return mesh;
+        }
+    }
+
+    private static float[] p(float x, float y, float z) { return new float[]{x, y, z}; }
+
+    // A five-by-five tile cache follows the player. Only the entering row or
+    // column is rebuilt, so the highway can continue for kilometres with a
+    // fixed draw distance and without allocating a giant world mesh.
+    private void streamTerrain(float x, float z) {
+        int centerX = Math.round(x / TERRAIN_TILE_SIZE);
+        int centerZ = Math.round(z / TERRAIN_TILE_SIZE);
+        int wantedQuality = Math.max(0, Math.min(2, quality));
+        if (centerX == terrainCenterTileX && centerZ == terrainCenterTileZ
+                && wantedQuality == terrainQuality) return;
+        Mesh[] previous = terrainTiles;
+        int[] previousXs = terrainTileXs, previousZs = terrainTileZs;
+        boolean reuse = wantedQuality == terrainQuality;
+        Mesh[] next = new Mesh[25];
+        int[] nextXs = new int[25], nextZs = new int[25];
+        int index = 0;
+        for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) {
+            int tx = centerX + dx, tz = centerZ + dz;
+            Mesh existing = null;
+            if (reuse) for (int i = 0; i < previous.length; i++) {
+                if (previous[i] != null && previousXs[i] == tx && previousZs[i] == tz) {
+                    existing = previous[i];
+                    previous[i] = null;
+                    break;
+                }
+            }
+            next[index] = existing == null ? buildTerrainTile(tx, tz, wantedQuality).upload(gl, false) : existing;
+            nextXs[index] = tx;
+            nextZs[index] = tz;
+            index++;
+        }
+        for (Mesh old : previous) if (old != null) old.dispose(gl);
+        terrainTiles = next;
+        terrainTileXs = nextXs;
+        terrainTileZs = nextZs;
+        terrainCenterTileX = centerX;
+        terrainCenterTileZ = centerZ;
+        terrainQuality = wantedQuality;
+        if (centerZ != highwayDetailsTileZ || highwayDetailTiles.length == 0
+                || wantedQuality != highwayDetailsQuality) {
+            Mesh[] previousDetails = highwayDetailTiles;
+            int[] previousDetailZs = highwayDetailTileZs;
+            Mesh[] nextDetails = new Mesh[6];
+            int[] nextDetailZs = new int[6];
+            boolean reuseDetails = wantedQuality == highwayDetailsQuality;
+            for (int i = 0; i < nextDetails.length; i++) {
+                int tileZ = centerZ + i - 3;
+                Mesh existing = null;
+                if (reuseDetails) for (int old = 0; old < previousDetails.length; old++) {
+                    if (previousDetails[old] != null && previousDetailZs[old] == tileZ) {
+                        existing = previousDetails[old];
+                        previousDetails[old] = null;
+                        break;
+                    }
+                }
+                nextDetails[i] = existing == null
+                        ? buildHighwayDetails(tileZ, wantedQuality).upload(gl, false)
+                        : existing;
+                nextDetailZs[i] = tileZ;
+            }
+            for (Mesh old : previousDetails) if (old != null) old.dispose(gl);
+            highwayDetailTiles = nextDetails;
+            highwayDetailTileZs = nextDetailZs;
+            highwayDetailsTileZ = centerZ;
+            highwayDetailsQuality = wantedQuality;
+        }
+    }
+
+    // Terrain samples the same analytic height surface used by the wheels.
+    private Builder buildTerrainTile(int tileX, int tileZ, int qualityLevel) {
+        Builder b = new Builder();
+        float step = qualityLevel <= 0 ? 6f : qualityLevel >= 2 ? 3f : 4f;
+        int cells = (int) (TERRAIN_TILE_SIZE / step);
+        float firstX = tileX * TERRAIN_TILE_SIZE - TERRAIN_TILE_SIZE * .5f;
+        float firstZ = tileZ * TERRAIN_TILE_SIZE - TERRAIN_TILE_SIZE * .5f;
+        for (int iz = 0; iz < cells; iz++) for (int ix = 0; ix < cells; ix++) {
+            float tileStartX = firstX + ix * step, tileStartZ = firstZ + iz * step;
+            // The jump ramp has metre-scale edges. Match visible triangles more
+            // closely to the analytic surface used by wheel contact there.
+            boolean ramp = tileStartX < -15f && tileStartX + step > -29f
+                    && tileStartZ < -30f && tileStartZ + step > -53f;
+            int divisions = ramp ? (int) step : 1;
+            float cell = step / divisions;
+            for (int cz = 0; cz < divisions; cz++) for (int cx = 0; cx < divisions; cx++) {
+                float x = tileStartX + cx * cell, z = tileStartZ + cz * cell;
+                float[] a = ground(x,z), c = ground(x+cell,z+cell);
+                float[] q = ground(x+cell,z), d = ground(x,z+cell);
+                int color = terrainColor(x + cell*.5f, z + cell*.5f, qualityLevel);
+                b.tri(a,q,c,color,1,.04f);
+                b.tri(a,c,d,color,1,.04f);
+            }
+        }
+        return b;
+    }
+
+    private static float[] ground(float x, float z) { return p(x, Simulation.terrainHeight(x,z), z); }
+
+    private static float roadHalfWidth(float z) {
+        return Simulation.highwayHalfWidth(z);
+    }
+
+    private static int terrainColor(float x, float z, int qualityLevel) {
+        if (RoadNetwork.asphaltBlend(x, z) > .52f) return 0xFF353E44;
+        if (RoadNetwork.gravelBlend(x, z) > .52f) return 0xFF846D50;
+        if (z < -36 && z > -90 && Math.abs(x) < 43) return 0xFF777F80;
+        if (qualityLevel >= 2) {
+            float field = RoadsideLayout.patchNoise(x * .32f + 37f,
+                    z * .32f - 91f, 67) * .72f
+                    + RoadsideLayout.patchNoise(x, z, 61) * .28f;
+            float dry = clamp((.48f - field) * 3.4f, 0f, 1f);
+            float green = clamp((field - .52f) * 3.4f, 0f, 1f);
+            return blendTerrainColor(blendTerrainColor(0xFF748A64,
+                    0xFFA39871, dry), 0xFF567C56, green);
+        }
+        float noise = (float)(Math.sin(x*.37+z*.12)*Math.cos(z*.29-x*.09));
+        if (noise > .40f) return 0xFF63825C;
+        if (noise < -.45f) return 0xFF9A916C;
+        return 0xFF718F62;
+    }
+
+    private static int blendTerrainColor(int from, int to, float mix) {
+        float t = clamp(mix, 0f, 1f);
+        int red = (int) (((from >>> 16) & 255) * (1f - t)
+                + ((to >>> 16) & 255) * t);
+        int green = (int) (((from >>> 8) & 255) * (1f - t)
+                + ((to >>> 8) & 255) * t);
+        int blue = (int) ((from & 255) * (1f - t) + (to & 255) * t);
+        return 0xFF000000 | red << 16 | green << 8 | blue;
+    }
+
+    private Builder buildHighwayDetails(int tileZ, int qualityLevel) {
+        Builder b = new Builder();
+        int start = tileZ * TERRAIN_TILE_SIZE;
+        int end = start + TERRAIN_TILE_SIZE;
+        for (int z = start; z < end; z += 8) {
+            float nextZ = z + 8f;
+            float half0 = roadHalfWidth(z), half1 = roadHalfWidth(nextZ);
+            // The precise pavement overlay smooths the shoulder transition even
+            // when the low-quality terrain has six-metre triangles.
+            b.quad(
+                    p(-half0, Simulation.terrainHeight(-half0,z)+.027f,z),
+                    p(-half1, Simulation.terrainHeight(-half1,nextZ)+.027f,nextZ),
+                    p(half1, Simulation.terrainHeight(half1,nextZ)+.027f,nextZ),
+                    p(half0, Simulation.terrainHeight(half0,z)+.027f,z),
+                    0xFF343D43,1f,-.035f);
+            float mid = z + 4f;
+            float half = roadHalfWidth(mid);
+            boolean facility = half < 11.3f;
+            for (float side : new float[]{-1f,1f}) {
+                float shoulderX = side * (half - .55f);
+                float shoulderY = Simulation.terrainHeight(shoulderX,mid) + .047f;
+                b.box(shoulderX, shoulderY, mid, 1.05f,.012f,7.97f,0xFF575D5E,.025f);
+                float edgeX = side * (half - 1.20f);
+                b.box(edgeX, Simulation.terrainHeight(edgeX,mid)+.065f, mid,
+                        .12f,.016f,7.94f,0xFFE2E5DD,.025f);
+                if (!facility && Math.floorMod(z, 24) == 0) {
+                    float laneX = side * 5.85f;
+                    b.box(laneX,Simulation.terrainHeight(laneX,mid)+.064f,mid,
+                            .12f,.016f,5.3f,0xFFDEE2DE,.02f);
+                }
+            }
+            if (facility) {
+                if (Math.floorMod(z, 16) == 0)
+                    b.box(0f,Simulation.terrainHeight(0f,mid)+.064f,mid,
+                            .13f,.016f,4.8f,0xFFE4C968,.02f);
+            } else {
+                for (float centerX : new float[]{-.20f,.20f})
+                    b.box(centerX,Simulation.terrainHeight(centerX,mid)+.064f,mid,
+                            .11f,.016f,7.96f,0xFFE9C64D,.025f);
+            }
+        }
+        if (qualityLevel >= 2) appendHighwaySurfaceWear(b, start, end);
+        // Short, breakaway reflectors add speed cues without constructing
+        // non-physical walls alongside the indefinitely long road.
+        for (int z = Math.floorDiv(start, 40) * 40; z < end; z += 40) {
+            if (z < start) continue;
+            float half = roadHalfWidth(z);
+            for (float side : new float[]{-1f,1f}) {
+                float x = side * (half + 1.4f);
+                float y = Simulation.terrainHeight(x,z);
+                b.box(x,y+.33f,z,.09f,.66f,.10f,0xFFCDD0C8,.1f);
+                b.box(x-side*.055f,y+.46f,z,.015f,.15f,.12f,
+                        side < 0 ? 0xFFFFBC46 : 0xFFEDE9D8,.2f);
+            }
+        }
+        appendHighwayVegetation(b, start, end, qualityLevel);
+        appendHighwayLandmarks(b, start, end, qualityLevel);
+        appendHighwayScenery(b, start, end, qualityLevel);
+        appendFrontageDetails(b, start, end);
+        return b;
+    }
+
+    /** Small, irregular repairs break up the flat pavement without hiding markings. */
+    private static void appendHighwaySurfaceWear(Builder b, int start, int end) {
+        int first = Math.floorDiv(start, 92) - 1;
+        int last = Math.floorDiv(end, 92) + 1;
+        for (int cell = first; cell <= last; cell++) {
+            int hash = RoadsideLayout.hash(cell, 0, 79);
+            if ((hash & 3) == 0) continue;
+            float z = cell * 92f + (RoadsideLayout.unit(hash) - .5f) * 34f;
+            if (z < start || z >= end || roadHalfWidth(z) < 11.3f) continue;
+            int side = (hash & 4) == 0 ? -1 : 1;
+            float laneX = (hash & 8) == 0 ? 3.15f : 8.6f;
+            float x = side * laneX;
+            float length = 5f + RoadsideLayout.unit(
+                    RoadsideLayout.hash(cell, side, 83)) * 10f;
+            float width = 1.3f + RoadsideLayout.unit(
+                    RoadsideLayout.hash(cell, side, 89)) * 1.8f;
+            float y = Simulation.terrainHeight(x, z) + .049f;
+            b.box(x, y, z, width, .006f, length,
+                    (hash & 16) == 0 ? 0xFF3B4346 : 0xFF30393E, .025f);
+            b.box(x - side * width * .27f, y + .004f,
+                    z + length * .22f, .025f, .003f, length * .58f,
+                    0xFF565A58, .015f);
+        }
+    }
+
+    private static void appendHighwayVegetation(Builder b, int start, int end,
+                                                int qualityLevel) {
+        int first = Math.floorDiv(start, RoadsideLayout.TREE_SPACING) - 1;
+        int last = Math.floorDiv(end, RoadsideLayout.TREE_SPACING) + 1;
+        for (int cell = first; cell <= last; cell++) {
+            for (int side = -1; side <= 1; side += 2) {
+                if (!RoadsideLayout.treeVisible(cell, side, qualityLevel)) continue;
+                float z = RoadsideLayout.treeZ(cell, side);
+                if (z < start || z >= end) continue;
+                float x = side * RoadsideLayout.treeDistance(cell, side);
+                if (RoadNetwork.roadEdgeDistance(x, z) < 7f) continue;
+                float y = Simulation.terrainHeight(x, z);
+                float height = RoadsideLayout.treeHeight(cell, side);
+                int kind = RoadsideLayout.treeKind(cell, side);
+                appendRoadsidePlant(b, x, y, z, height, kind);
+
+                if (qualityLevel < 2) continue;
+                int cluster = RoadsideLayout.hash(cell, side, 97);
+                if ((cluster & 3) == 0 && kind != 2) {
+                    float branchX = x + side * (3f + RoadsideLayout.unit(cluster) * 5f);
+                    float branchZ = z + ((cluster & 8) == 0 ? -1f : 1f)
+                            * (4f + RoadsideLayout.unit(
+                            RoadsideLayout.hash(cell, side, 101)) * 6f);
+                    if (branchZ >= start && branchZ < end
+                            && RoadNetwork.roadEdgeDistance(branchX, branchZ) > 7f)
+                        appendRoadsidePlant(b, branchX,
+                                Simulation.terrainHeight(branchX, branchZ), branchZ,
+                                height * .70f, kind == 0 ? 1 : 0);
+                }
+                // Low bushes and gravel along the verge give nearby motion cues.
+                float vergeX = side * (roadHalfWidth(z) + 8f
+                        + RoadsideLayout.unit(
+                        RoadsideLayout.hash(cell, side, 103)) * 7f);
+                float vergeZ = z + ((cluster & 16) == 0 ? -7f : 7f);
+                if (vergeZ >= start && vergeZ < end
+                        && RoadNetwork.roadEdgeDistance(vergeX, vergeZ) > 4f) {
+                    float vergeY = Simulation.terrainHeight(vergeX, vergeZ);
+                    cone(b, vergeX, vergeY + .45f, vergeZ,
+                            .55f, .9f, (cluster & 32) == 0
+                                    ? 0xFF5B7250 : 0xFF7A825A, 6);
+                    rock(b, vergeX + side * .75f, vergeY, vergeZ + .38f,
+                            .45f, .28f, .58f);
+                }
+            }
+        }
+    }
+
+    private static void appendRoadsidePlant(Builder b, float x, float y,
+                                            float z, float height, int kind) {
+        if (kind == 2) {
+            cone(b, x, y + height * .18f, z,
+                    height * .31f, height * .36f, 0xFF687950, 7);
+            cone(b, x + height * .15f, y + height * .17f, z - height * .12f,
+                    height * .22f, height * .34f, 0xFF87905D, 6);
+            return;
+        }
+        b.cylinder(x, y + height * .24f, z, height * .034f,
+                height * .48f, 6, 0xFF69533B, false, .05f);
+        if (kind == 0) {
+            cone(b, x, y + height * .43f, z,
+                    height * .27f, height * .43f, 0xFF3F694D, 7);
+            cone(b, x, y + height * .66f, z,
+                    height * .22f, height * .43f, 0xFF4B7654, 7);
+            cone(b, x, y + height * .84f, z,
+                    height * .15f, height * .31f, 0xFF5B805B, 7);
+        } else {
+            // Broad, faceted canopy reads differently from the roadside pines.
+            b.cylinder(x, y + height * .66f, z,
+                    height * .31f, height * .42f, 8,
+                    0xFF507A55, false, .10f);
+            cone(b, x, y + height * .88f, z,
+                    height * .30f, height * .26f, 0xFF638B5E, 8);
+            cone(b, x - height * .20f, y + height * .66f, z + height * .10f,
+                    height * .17f, height * .30f, 0xFF729265, 7);
+        }
+    }
+
+    private static void appendHighwayLandmarks(Builder b, int start, int end,
+                                               int qualityLevel) {
+        int first = Math.floorDiv(start, RoadsideLayout.LANDMARK_SPACING) - 1;
+        int last = Math.floorDiv(end, RoadsideLayout.LANDMARK_SPACING) + 1;
+        for (int cell = first; cell <= last; cell++) {
+            float z = RoadsideLayout.landmarkZ(cell);
+            if (z < start || z >= end || (z > -105f && z < 105f)) continue;
+            if (qualityLevel <= 0 && (RoadsideLayout.hash(cell, 0, 109) & 1) != 0)
+                continue;
+            int side = RoadsideLayout.landmarkSide(cell);
+            int kind = qualityLevel >= 2 ? RoadsideLayout.landmarkKind(cell) : 0;
+            float x = side * (roadHalfWidth(z)
+                    + (kind == 0 ? 8.6f : RoadsideLayout.landmarkDistance(cell)));
+            if (RoadNetwork.roadEdgeDistance(x, z) < (kind == 0 ? 3f : 12f))
+                continue;
+            float y = Simulation.terrainHeight(x, z);
+            if (kind == 0) appendHighwaySign(b, x, y, z, cell);
+            else if (kind == 1) appendFarmhouse(b, x, y, z, side);
+            else if (kind == 2) appendBarnAndSilo(b, x, y, z, side);
+            else appendWaterTower(b, x, y, z);
+        }
+    }
+
+    /** The nearby detail layer sits beyond the shoulder and scales with quality. */
+    private static void appendHighwayScenery(Builder b,int start,int end,
+                                             int qualityLevel) {
+        int first=Math.floorDiv(start,RoadsideLayout.SCENERY_SPACING)-1;
+        int last=Math.floorDiv(end,RoadsideLayout.SCENERY_SPACING)+1;
+        for(int cell=first;cell<=last;cell++) {
+            if(!RoadsideLayout.sceneryVisible(cell,qualityLevel)) continue;
+            float z=RoadsideLayout.sceneryZ(cell);
+            if(z<start||z>=end||Math.abs(z)<118f) continue;
+            int side=RoadsideLayout.scenerySide(cell);
+            float x=side*(roadHalfWidth(z)+RoadsideLayout.sceneryDistance(cell));
+            if(RoadNetwork.roadEdgeDistance(x,z)<8f) continue;
+            int kind=RoadsideLayout.sceneryKind(cell);
+            if(kind==0) appendRoadsidePowerLine(b,x,z,qualityLevel);
+            else if(kind==1) appendRoadsideFence(b,x,z,qualityLevel);
+            else if(kind==2) appendRoadsidePullout(b,x,z,side,qualityLevel);
+            else if(kind==3) appendRoadsideRocks(b,x,z,cell,qualityLevel);
+            else if(kind==4) appendRoadsideBillboard(b,x,z,cell);
+            else appendRoadsideHay(b,x,z,cell,qualityLevel);
+        }
+    }
+
+    private static void appendRoadsidePowerLine(Builder b,float x,float z,
+                                                 int qualityLevel) {
+        int poleCount=qualityLevel<=0?1:3;
+        float previousY=0f;
+        for(int i=0;i<poleCount;i++) {
+            float poleZ=z+(i-(poleCount-1)*.5f)*7.5f;
+            float y=Simulation.terrainHeight(x,poleZ);
+            b.cylinder(x,y+3.05f,poleZ,.095f,6.10f,6,
+                    0xFF796852,false,.08f);
+            b.box(x,y+5.64f,poleZ,1.35f,.12f,.12f,
+                    0xFF5E6260,.30f);
+            for(float side:new float[]{-1f,1f})
+                b.cylinder(x+side*.49f,y+5.75f,poleZ,
+                        .075f,.18f,7,0xFFB6B6A7,false,.48f);
+            if(i>0) {
+                float startZ=poleZ-7.5f;
+                float middleZ=poleZ-3.75f;
+                float middleY=(previousY+y)*.5f+5.60f;
+                int wires=qualityLevel>=2?2:1;
+                for(int wire=0;wire<wires;wire++) {
+                    float lineX=x+(wire==0?-.49f:.49f);
+                    bar(b,lineX,previousY+5.90f,startZ,
+                            lineX,middleY,middleZ,.014f,0xFF555D5E);
+                    bar(b,lineX,middleY,middleZ,
+                            lineX,y+5.90f,poleZ,.014f,0xFF555D5E);
+                }
+            }
+            previousY=y;
+        }
+    }
+
+    private static void appendRoadsideFence(Builder b,float x,float z,
+                                            int qualityLevel) {
+        int posts=qualityLevel<=0?3:5;
+        float spacing=4f;
+        float startZ=z-(posts-1)*spacing*.5f;
+        float previousY=0f;
+        for(int i=0;i<posts;i++) {
+            float postZ=startZ+i*spacing;
+            float y=Simulation.terrainHeight(x,postZ);
+            b.box(x,y+.64f,postZ,.15f,1.28f,.15f,
+                    0xFF816B4E,.10f);
+            if(i>0) {
+                for(int rail=0;rail<(qualityLevel>=2?3:2);rail++) {
+                    float railY=.40f+rail*.34f;
+                    bar(b,x,previousY+railY,postZ-spacing,
+                            x,y+railY,postZ,.035f,0xFF9C8761);
+                }
+            }
+            previousY=y;
+        }
+        if(qualityLevel>=2) {
+            float bushZ=z+2.7f;
+            float bushY=Simulation.terrainHeight(x+2.3f,bushZ);
+            cone(b,x+2.3f,bushY,bushZ,.52f,.87f,
+                    0xFF687B53,6);
+        }
+    }
+
+    private static void appendRoadsidePullout(Builder b,float x,float z,
+                                              int side,int qualityLevel) {
+        float y=Simulation.terrainHeight(x,z);
+        b.box(x,y+.025f,z,6.2f,.05f,9.5f,0xFF928C7A,.025f);
+        b.box(x,y+.76f,z,.94f,.10f,1.55f,0xFF81745B,.12f);
+        for(float sx:new float[]{-1.02f,1.02f})
+            b.box(x+sx,y+.49f,z,.29f,.08f,1.40f,
+                    0xFF71604B,.12f);
+        for(float sx:new float[]{-.37f,.37f})
+            for(float sz:new float[]{-.52f,.52f})
+                b.box(x+sx,y+.39f,z+sz,.09f,.77f,.09f,
+                        0xFF5E665F,.12f);
+        if(qualityLevel<=0) return;
+        float shelterX=x+side*1.1f;
+        for(float sx:new float[]{-1.43f,1.43f})
+            for(float sz:new float[]{-1.32f,1.32f})
+                b.box(shelterX+sx,y+1.32f,z+sz,.12f,2.64f,.12f,
+                        0xFF6B6F62,.17f);
+        b.box(shelterX,y+2.72f,z,3.45f,.18f,3.05f,
+                0xFF696F67,.22f);
+        if(qualityLevel>=2) {
+            float signX=x-side*3.7f;
+            b.box(signX,y+1.30f,z-3.6f,.12f,2.60f,.12f,
+                    0xFF8D9288,.29f);
+            b.box(signX,y+2.31f,z-3.6f,1.35f,.65f,.11f,
+                    0xFF44726C,.25f);
+        }
+    }
+
+    private static void appendRoadsideRocks(Builder b,float x,float z,
+                                             int cell,int qualityLevel) {
+        int hash=RoadsideLayout.hash(cell,0,149);
+        int count=qualityLevel<=0?2:qualityLevel==1?3:5;
+        for(int i=0;i<count;i++) {
+            int value=RoadsideLayout.hash(cell,i,151);
+            float rx=x+(RoadsideLayout.unit(value)-.5f)*5.8f;
+            float rz=z+(RoadsideLayout.unit(value>>>1)-.5f)*7.6f;
+            float y=Simulation.terrainHeight(rx,rz);
+            float scale=.65f+RoadsideLayout.unit(value>>>2)*.9f;
+            rock(b,rx,y,rz,scale*1.3f,scale*.74f,scale);
+        }
+        float bushX=x+((hash&1)==0?-2.8f:2.8f);
+        float bushZ=z+((hash&2)==0?-2f:2f);
+        float bushY=Simulation.terrainHeight(bushX,bushZ);
+        cone(b,bushX,bushY,bushZ,.83f,1.22f,
+                (hash&4)==0?0xFF6A7954:0xFF79825E,7);
+    }
+
+    private static void appendRoadsideBillboard(Builder b,float x,float z,
+                                                 int cell) {
+        float y=Simulation.terrainHeight(x,z);
+        int hash=RoadsideLayout.hash(cell,0,157);
+        int board=(hash&1)==0?0xFF477068:0xFF796A51;
+        for(float side:new float[]{-1f,1f})
+            b.box(x+side*1.35f,y+1.32f,z,.13f,2.64f,.13f,
+                    0xFF929790,.21f);
+        b.box(x,y+2.48f,z,3.55f,1.25f,.13f,board,.20f);
+        b.box(x,y+2.26f,z-.075f,2.85f,.10f,.017f,
+                0xFFD8DFD5,.08f);
+        b.box(x-.73f,y+2.68f,z-.078f,.67f,.10f,.017f,
+                0xFFF3DFC0,.10f);
+        b.box(x+.42f,y+2.66f,z-.078f,1.03f,.08f,.017f,
+                0xFFE7EEE3,.09f);
+    }
+
+    private static void appendRoadsideHay(Builder b,float x,float z,
+                                          int cell,int qualityLevel) {
+        int count=qualityLevel<=0?2:qualityLevel==1?3:5;
+        for(int i=0;i<count;i++) {
+            int hash=RoadsideLayout.hash(cell,i,163);
+            float baleX=x+((i%3)-1)*1.58f;
+            float baleZ=z+((i/3)-.5f)*2.6f;
+            float y=Simulation.terrainHeight(baleX,baleZ);
+            float height=.73f+RoadsideLayout.unit(hash)*.23f;
+            b.box(baleX,y+height*.5f,baleZ,1.20f,height,1.38f,
+                    (hash&1)==0?0xFFB9A06B:0xFFB7A779,.05f);
+            for(float side:new float[]{-.30f,.30f})
+                b.box(baleX+side,y+height+.007f,baleZ,
+                        .025f,.015f,1.39f,0xFF807157,.08f);
+        }
+    }
+
+    private static void appendHighwaySign(Builder b, float x, float y,
+                                          float z, int cell) {
+        int hash = RoadsideLayout.hash(cell, 0, 113);
+        int boardColor = (hash & 1) == 0 ? 0xFF3D6A59 : 0xFF416478;
+        for (float side : new float[]{-1f, 1f})
+            b.box(x + side * 1.45f, y + 1.60f, z,
+                    .13f, 3.20f, .13f, 0xFFAAB3AE, .28f);
+        b.box(x, y + 2.66f, z, 3.85f, 1.23f, .17f, boardColor, .18f);
+        b.box(x, y + 2.40f, z - .10f, 3.05f, .10f, .02f,
+                0xFFE8ECE5, .08f);
+        if ((hash & 2) != 0)
+            b.box(x - .8f, y + 2.82f, z - .105f,
+                    .85f, .09f, .02f, 0xFFE8ECE5, .08f);
+    }
+
+    private static void appendFarmhouse(Builder b, float x, float y,
+                                        float z, int side) {
+        b.box(x, y + 2.0f, z, 9.0f, 4.0f, 7.5f, 0xFFB5A98D, .11f);
+        b.quad(p(x - 5f, y + 4f, z - 4f), p(x, y + 5.65f, z - 4f),
+                p(x, y + 5.65f, z + 4f), p(x - 5f, y + 4f, z + 4f),
+                0xFF704D44, 1f, .10f);
+        b.quad(p(x, y + 5.65f, z - 4f), p(x + 5f, y + 4f, z - 4f),
+                p(x + 5f, y + 4f, z + 4f), p(x, y + 5.65f, z + 4f),
+                0xFF855A49, 1f, .10f);
+        float frontX = x - side * 4.56f;
+        b.box(frontX, y + 1.18f, z, .07f, 2.34f, 1.4f,
+                0xFF53615C, .20f);
+        for (float windowZ : new float[]{z - 2.25f, z + 2.25f}) {
+            b.box(frontX, y + 2.40f, windowZ, .09f, .95f, 1.18f,
+                    0xFF688A99, .42f);
+            b.box(frontX - side * .07f, y + 2.40f, windowZ,
+                    .04f, 1.05f, .08f, 0xFFE4DCC4, .16f);
+        }
+        b.box(x + side * 7.3f, y + 1.15f, z + 2.8f,
+                3.7f, 2.3f, 3.3f, 0xFF777968, .08f);
+    }
+
+    private static void appendBarnAndSilo(Builder b, float x, float y,
+                                          float z, int side) {
+        b.box(x, y + 2.55f, z, 11.5f, 5.1f, 10.5f, 0xFFA05246, .09f);
+        b.quad(p(x - 6.2f, y + 5.1f, z - 5.7f),
+                p(x, y + 7.3f, z - 5.7f),
+                p(x, y + 7.3f, z + 5.7f),
+                p(x - 6.2f, y + 5.1f, z + 5.7f),
+                0xFF62635C, 1f, .18f);
+        b.quad(p(x, y + 7.3f, z - 5.7f),
+                p(x + 6.2f, y + 5.1f, z - 5.7f),
+                p(x + 6.2f, y + 5.1f, z + 5.7f),
+                p(x, y + 7.3f, z + 5.7f),
+                0xFF77766A, 1f, .18f);
+        b.box(x - side * 5.82f, y + 2f, z,
+                .08f, 3.5f, 3.7f, 0xFF654B40, .06f);
+        float siloX = x + side * 9.1f;
+        float siloZ = z + 3.5f;
+        float siloY = Simulation.terrainHeight(siloX, siloZ);
+        b.cylinder(siloX, siloY + 4.4f, siloZ,
+                1.8f, 8.8f, 10, 0xFFA9ACA3, false, .26f);
+        cone(b, siloX, siloY + 9.15f, siloZ,
+                2.05f, 1.5f, 0xFF6D7978, 10);
+    }
+
+    private static void appendWaterTower(Builder b, float x, float y, float z) {
+        for (float sx : new float[]{-2.2f, 2.2f})
+            for (float sz : new float[]{-2.2f, 2.2f})
+                b.box(x + sx, y + 3.85f, z + sz,
+                        .24f, 7.7f, .24f, 0xFF8D9B99, .29f);
+        b.cylinder(x, y + 8.1f, z, 3.1f, 2.7f,
+                12, 0xFF829F9B, false, .29f);
+        cone(b, x, y + 9.8f, z, 3.25f, 1.1f, 0xFF677F7C, 12);
+        b.box(x, y + 6.6f, z, 5.3f, .15f, .17f,
+                0xFF798B87, .23f);
+    }
+
+    /** Roadside scale cues follow only the visible slice of the northern loop. */
+    private static void appendFrontageDetails(Builder b, float startZ, float endZ) {
+        int route = -1;
+        for (int i = 0; i < RoadNetwork.routeCount(); i++) {
+            if (RoadNetwork.routeKind(i) == RoadNetwork.NORTH_FRONTAGE) {
+                route = i;
+                break;
+            }
+        }
+        if (route < 0) return;
+        float half = RoadNetwork.routeHalfWidth(route);
+        float routeEnd = RoadNetwork.routeLength(route);
+        for (int point = 0; point < RoadNetwork.routePointCount(route) - 1; point++) {
+            float x0 = RoadNetwork.routePointX(route, point);
+            float z0 = RoadNetwork.routePointZ(route, point);
+            float x1 = RoadNetwork.routePointX(route, point + 1);
+            float z1 = RoadNetwork.routePointZ(route, point + 1);
+            if (Math.max(z0, z1) < startZ || Math.min(z0, z1) > endZ) continue;
+            float dx = x1 - x0, dz = z1 - z0;
+            float length = (float) Math.hypot(dx, dz);
+            if (length < .1f) continue;
+            float from = RoadNetwork.routeDistanceAtPoint(route, point);
+            float next = RoadNetwork.routeDistanceAtPoint(route, point + 1);
+            float nx = -dz / length, nz = dx / length;
+            int firstMarker = (int) Math.ceil((from + .001f) / 40f);
+            int lastMarker = (int) Math.floor(next / 40f);
+            for (int marker = firstMarker; marker <= lastMarker; marker++) {
+                float distance = marker * 40f;
+                float t = (distance - from) / length;
+                float x = x0 + dx * t, z = z0 + dz * t;
+                if (z < startZ || z >= endZ) continue;
+                for (int side = -1; side <= 1; side += 2) {
+                    float px = x + nx * side * (half + 1.45f);
+                    float pz = z + nz * side * (half + 1.45f);
+                    if (RoadNetwork.roadEdgeDistance(px, pz) > .45f) {
+                        float y = Simulation.terrainHeight(px, pz);
+                        b.box(px, y + .34f, pz, .09f, .68f, .09f,
+                                0xFFC5CECA, .11f);
+                        b.box(px, y + .47f, pz, .12f, .17f, .12f,
+                                side < 0 ? 0xFFFFC46D : 0xFFECEBE1, .22f);
+                    }
+                    if (marker % 4 != 0 || marker % 6 == 0) continue;
+                    float treeX = x + nx * side * (half + 18f);
+                    float treeZ = z + nz * side * (half + 18f);
+                    if (RoadNetwork.roadEdgeDistance(treeX, treeZ) < 7f) continue;
+                    float y = Simulation.terrainHeight(treeX, treeZ);
+                    float h = 3.6f + Math.floorMod(marker + side, 5) * .38f;
+                    b.cylinder(treeX, y + h * .17f, treeZ, .14f,
+                            h * .34f, 5, 0xFF644E38, false, .05f);
+                    cone(b, treeX, y + h * .39f, treeZ,
+                            h * .30f, h * .46f, 0xFF416C51, 6);
+                    cone(b, treeX, y + h * .64f, treeZ,
+                            h * .22f, h * .39f, 0xFF557C60, 6);
+                }
+                if (marker % 6 != 0 || distance < 90f ||
+                        distance > routeEnd - 90f) continue;
+                float sx = x - nx * (half + 8.0f);
+                float sz = z - nz * (half + 8.0f);
+                if (RoadNetwork.roadEdgeDistance(sx, sz) < 3f) continue;
+                float y = Simulation.terrainHeight(sx, sz);
+                b.box(sx, y + 1.52f, sz, .14f, 3.04f, .14f,
+                        0xFFAAB4B0, .33f);
+                b.quad(p(sx - nx * 1.85f, y + 3.30f, sz - nz * 1.85f),
+                        p(sx + nx * 1.85f, y + 3.30f, sz + nz * 1.85f),
+                        p(sx + nx * 1.85f, y + 2.30f, sz + nz * 1.85f),
+                        p(sx - nx * 1.85f, y + 2.30f, sz - nz * 1.85f),
+                        0xFF3E6B5A, 1f, .21f);
+                float faceX = sx - nz * .008f, faceZ = sz + nx * .008f;
+                b.quad(p(faceX - nx * 1.36f, y + 2.54f,
+                                faceZ - nz * 1.36f),
+                        p(faceX + nx * 1.36f, y + 2.54f,
+                                faceZ + nz * 1.36f),
+                        p(faceX + nx * 1.36f, y + 2.44f,
+                                faceZ + nz * 1.36f),
+                        p(faceX - nx * 1.36f, y + 2.44f,
+                                faceZ - nz * 1.36f),
+                        0xFFE9EFE7, 1f, .11f);
+            }
+        }
+    }
+
+    /** Paved and gravel branches share the analytic road geometry used by wheel grip. */
+    private void appendRoadNetwork(Builder b) {
+        for (int route = 0; route < RoadNetwork.routeCount(); route++) {
+            int kind = RoadNetwork.routeKind(route);
+            int surface = RoadNetwork.routeSurface(route);
+            float half = RoadNetwork.routeHalfWidth(route);
+            int asphalt = kind == RoadNetwork.COUNTY_BRIDGE ? 0xFF3D464C : 0xFF394249;
+            int road = surface == RoadNetwork.SURFACE_GRAVEL ? 0xFF937D59 : asphalt;
+            for (int point = 0; point < RoadNetwork.routePointCount(route) - 1; point++) {
+                float x0 = RoadNetwork.routePointX(route, point);
+                float z0 = RoadNetwork.routePointZ(route, point);
+                float y0 = RoadNetwork.routePointHeight(route, point);
+                float x1 = RoadNetwork.routePointX(route, point + 1);
+                float z1 = RoadNetwork.routePointZ(route, point + 1);
+                float y1 = RoadNetwork.routePointHeight(route, point + 1);
+                float dx = x1 - x0, dz = z1 - z0;
+                float len = (float) Math.hypot(dx, dz);
+                if (len < .1f) continue;
+                float nx = -dz / len, nz = dx / len;
+                b.quad(p(x0 - nx * half, y0 + .034f, z0 - nz * half),
+                        p(x1 - nx * half, y1 + .034f, z1 - nz * half),
+                        p(x1 + nx * half, y1 + .034f, z1 + nz * half),
+                        p(x0 + nx * half, y0 + .034f, z0 + nz * half),
+                        road, 1f, surface == RoadNetwork.SURFACE_ASPHALT
+                                ? -.045f : .045f);
+
+                if (kind == RoadNetwork.COUNTY_BRIDGE) {
+                    appendBridgeSegment(b, x0, y0, z0, x1, y1, z1, nx, nz, half);
+                }
+                if (surface != RoadNetwork.SURFACE_ASPHALT) continue;
+                for (float side : new float[]{-1f, 1f}) {
+                    float edge = side * (half - .55f);
+                    roadStripe(b, x0 + nx * edge, y0 + .061f, z0 + nz * edge,
+                            x1 + nx * edge, y1 + .061f, z1 + nz * edge,
+                            nx, nz, .11f, 0xFFE5E8E1);
+                }
+                float from = RoadNetwork.routeDistanceAtPoint(route, point);
+                for (float dash = (float) Math.floor(from / 18f) * 18f;
+                     dash < from + len; dash += 18f) {
+                    float a = Math.max(from, dash);
+                    float end = Math.min(from + len, dash + 7f);
+                    if (end - a < .25f) continue;
+                    float ta = (a - from) / len, tb = (end - from) / len;
+                    roadStripe(b, x0 + dx * ta, y0 + (y1 - y0) * ta + .063f,
+                            z0 + dz * ta,
+                            x0 + dx * tb, y0 + (y1 - y0) * tb + .063f,
+                            z0 + dz * tb, nx, nz, .13f, 0xFFE8C75B);
+                }
+                if (kind == RoadNetwork.SOUTH_BYPASS ||
+                        kind == RoadNetwork.WEST_HILL_CONNECTOR) {
+                    // Narrow shoulder rumble bars distinguish the fast rural
+                    // branches and make their bends visible from cockpit view.
+                    for (float bar = (float) Math.floor(from / 12f) * 12f;
+                         bar < from + len; bar += 12f) {
+                        float a = Math.max(from, bar);
+                        float end = Math.min(from + len, bar + 2.7f);
+                        if (end - a < .25f) continue;
+                        float ta = (a - from) / len, tb = (end - from) / len;
+                        for (float side : new float[]{-1f, 1f}) {
+                            float lateral = side * (half - 1.12f);
+                            roadStripe(b, x0 + dx * ta + nx * lateral,
+                                    y0 + (y1 - y0) * ta + .067f,
+                                    z0 + dz * ta + nz * lateral,
+                                    x0 + dx * tb + nx * lateral,
+                                    y0 + (y1 - y0) * tb + .067f,
+                                    z0 + dz * tb + nz * lateral,
+                                    nx, nz, .38f, 0xFF75807D);
+                        }
+                    }
+                }
+            }
+        }
+        appendRestArea(b);
+        appendHandlingTestArea(b);
+        appendRoadFeatures(b);
+    }
+
+    private static void roadStripe(Builder b, float x0, float y0, float z0,
+                                   float x1, float y1, float z1,
+                                   float nx, float nz, float width, int color) {
+        float half = width * .5f;
+        b.quad(p(x0 - nx * half, y0, z0 - nz * half),
+                p(x1 - nx * half, y1, z1 - nz * half),
+                p(x1 + nx * half, y1, z1 + nz * half),
+                p(x0 + nx * half, y0, z0 + nz * half), color, 1f, .02f);
+    }
+
+    /** The wheel-contact pad and the visible test markings use the same coordinates. */
+    private static void appendHandlingTestArea(Builder b) {
+        float cx=HandlingTestArea.SKIDPAD_X,cz=HandlingTestArea.SKIDPAD_Z;
+        float radius=HandlingTestArea.SKIDPAD_RADIUS;
+        for(int i=0;i<80;i++) {
+            float a=(float)(2*Math.PI*i/80),c=(float)(2*Math.PI*(i+1)/80);
+            float ax=cx+radius*(float)Math.cos(a),az=cz+radius*(float)Math.sin(a);
+            float bx=cx+radius*(float)Math.cos(c),bz=cz+radius*(float)Math.sin(c);
+            b.tri(p(cx,.037f,cz),p(ax,.037f,az),p(bx,.037f,bz),
+                    0xFF353F45,1f,-.035f);
+            appendSkidpadRingSegment(b,cx,cz,radius-.65f,radius-.48f,a,c,
+                    0xFFE6EAE5);
+            if(i%2==0)
+                appendSkidpadRingSegment(b,cx,cz,
+                        HandlingTestArea.SKIDPAD_TARGET_RADIUS-2.0f,
+                        HandlingTestArea.SKIDPAD_TARGET_RADIUS-1.78f,
+                        a,c,0xFF8EC2CD);
+            if(i%2==1)
+                appendSkidpadRingSegment(b,cx,cz,
+                        HandlingTestArea.SKIDPAD_TARGET_RADIUS+1.78f,
+                        HandlingTestArea.SKIDPAD_TARGET_RADIUS+2.0f,
+                        a,c,0xFF8EC2CD);
+        }
+        b.box(cx,.071f,cz-HandlingTestArea.SKIDPAD_TARGET_RADIUS,
+                4.3f,.016f,.17f,0xFFF2E8C8,.03f);
+        b.box(cx,.07f,cz,.20f,.015f,6f,0xFF9ABDC0,.03f);
+        b.box(cx,.07f,cz,6f,.015f,.20f,0xFF9ABDC0,.03f);
+
+        float dragX=HandlingTestArea.DRAG_X;
+        for(int z=(int)HandlingTestArea.DRAG_START_Z;
+            z<HandlingTestArea.DRAG_END_Z;z+=20) {
+            int color=z<HandlingTestArea.DRAG_FINISH_Z
+                    ?0xFFDBE3DF:0xFF94A1A1;
+            for(float side:new float[]{-5.3f,5.3f})
+                b.box(dragX+side,.072f,z+4f,.12f,.016f,8f,color,.03f);
+        }
+        b.box(dragX,.073f,HandlingTestArea.DRAG_START_Z,
+                20.5f,.018f,.40f,0xFFF0EAD3,.035f);
+        for(int row=0;row<2;row++) for(int column=0;column<10;column++) {
+            float tileX=dragX-9f+column*2f;
+            float tileZ=HandlingTestArea.DRAG_FINISH_Z+row*1.7f;
+            b.box(tileX,.074f,tileZ,2f,.018f,1.7f,
+                    (row+column)%2==0?0xFFECEEE7:0xFF263238,.025f);
+        }
+        for(int z=(int)HandlingTestArea.DRAG_START_Z+200;
+            z<HandlingTestArea.DRAG_FINISH_Z;z+=200) {
+            b.box(dragX-14.1f,.85f,z,.10f,1.70f,.10f,
+                    0xFF8C9B9F,.27f);
+            b.box(dragX-14.1f,1.56f,z,1.20f,.60f,.11f,
+                    0xFF284C59,.29f);
+            b.box(dragX+14.1f,.85f,z,.10f,1.70f,.10f,
+                    0xFF8C9B9F,.27f);
+            b.box(dragX+14.1f,1.56f,z,1.20f,.60f,.11f,
+                    0xFF284C59,.29f);
+        }
+
+        float slalomX=HandlingTestArea.SLALOM_X;
+        b.box(slalomX,.075f,HandlingTestArea.SLALOM_START_Z,
+                15.6f,.017f,.23f,0xFFE8E6D6,.02f);
+        b.box(slalomX,.075f,HandlingTestArea.SLALOM_FINISH_Z,
+                15.6f,.017f,.23f,0xFFE8E6D6,.02f);
+        for(int gate=0;gate<HandlingTestArea.SLALOM_GATE_COUNT;gate++) {
+            float z=HandlingTestArea.slalomGateZ(gate);
+            b.box(slalomX,.073f,z,12f,.014f,.09f,
+                    gate%2==0?0xFF89BFC9:0xFFDDC58A,.02f);
+        }
+    }
+
+    private static void appendSkidpadRingSegment(Builder b,float cx,float cz,
+                                                  float inner,float outer,
+                                                  float a,float c,int color) {
+        b.quad(p(cx+inner*(float)Math.cos(a),.071f,
+                        cz+inner*(float)Math.sin(a)),
+                p(cx+outer*(float)Math.cos(a),.071f,
+                        cz+outer*(float)Math.sin(a)),
+                p(cx+outer*(float)Math.cos(c),.071f,
+                        cz+outer*(float)Math.sin(c)),
+                p(cx+inner*(float)Math.cos(c),.071f,
+                        cz+inner*(float)Math.sin(c)),color,1f,.03f);
+    }
+
+    private static void appendBridgeSegment(Builder b, float x0, float y0, float z0,
+                                            float x1, float y1, float z1,
+                                            float nx, float nz, float half) {
+        if (y0 < .20f && y1 < .20f) return;
+        for (float side : new float[]{-1f, 1f}) {
+            float sx0 = x0 + side * nx * half, sz0 = z0 + side * nz * half;
+            float sx1 = x1 + side * nx * half, sz1 = z1 + side * nz * half;
+            b.quad(p(sx0, y0 + .03f, sz0), p(sx1, y1 + .03f, sz1),
+                    p(sx1, y1 - .32f, sz1), p(sx0, y0 - .32f, sz0),
+                    0xFF9DA4A2, 1f, .25f);
+            b.quad(p(sx0, y0 + .12f, sz0), p(sx1, y1 + .12f, sz1),
+                    p(sx1, y1 + .88f, sz1), p(sx0, y0 + .88f, sz0),
+                    0xFF8E9A9A, 1f, .45f);
+            b.quad(p(sx0 + nx * .03f, y0 + .82f, sz0 + nz * .03f),
+                    p(sx1 + nx * .03f, y1 + .82f, sz1 + nz * .03f),
+                    p(sx1 + nx * .03f, y1 + .92f, sz1 + nz * .03f),
+                    p(sx0 + nx * .03f, y0 + .92f, sz0 + nz * .03f),
+                    0xFFD8DBD3, 1f, .42f);
+        }
+    }
+
+    private static void appendRestArea(Builder b) {
+        float x = RoadNetwork.REST_X, z = RoadNetwork.REST_Z;
+        float hx = RoadNetwork.REST_HALF_X, hz = RoadNetwork.REST_HALF_Z;
+        float y = RoadNetwork.terrainHeight(x, z);
+        b.quad(p(x - hx, y + .044f, z - hz), p(x + hx, y + .044f, z - hz),
+                p(x + hx, y + .044f, z + hz), p(x - hx, y + .044f, z + hz),
+                0xFF444D52, 1f, .03f);
+        for (int i = 0; i < RoadNetwork.parkingStallCount(); i++) {
+            float stallX = RoadNetwork.parkingStallX(i);
+            float stallZ = RoadNetwork.parkingStallZ(i);
+            b.box(stallX - 5.4f, y + .067f, stallZ, .10f, .014f, 12.9f,
+                    0xFFE5E8E1, .025f);
+            b.box(stallX + 5.4f, y + .067f, stallZ, .10f, .014f, 12.9f,
+                    0xFFE5E8E1, .025f);
+            b.box(stallX, y + .067f, stallZ - 6.45f, 10.9f, .014f, .10f,
+                    0xFFE5E8E1, .025f);
+        }
+        for (int zz = -118; zz <= -12; zz += 3) {
+            b.box(x, y + .061f, zz, .12f, .014f, 1.5f,
+                    0xFFE9C45B, .02f);
+        }
+    }
+
+    private static void appendRoadFeatures(Builder b) {
+        for (int i = 0; i < RoadNetwork.featureCount(); i++) {
+            int type = RoadNetwork.featureType(i);
+            float x = RoadNetwork.featureX(i), z = RoadNetwork.featureZ(i);
+            float y = RoadNetwork.terrainHeight(x, z);
+            if (type == RoadNetwork.FEATURE_FUEL_CANOPY) {
+                for (float sx : new float[]{-6.8f, 6.8f})
+                    for (float sz : new float[]{-4f, 4f})
+                        b.box(x + sx, y + 2.3f, z + sz, .33f, 4.6f, .33f,
+                                0xFFCDD2CD, .32f);
+                b.box(x, y + 4.77f, z, 17.4f, .48f, 11.2f,
+                        0xFFE8EBE4, .34f);
+                b.box(x, y + 4.93f, z - 5.57f, 17.6f, .25f, .17f,
+                        0xFFDF5B4F, .34f);
+                for (float sx : new float[]{-3.2f, 3.2f}) {
+                    b.box(x + sx, y + .82f, z, 1.35f, 1.65f, 1.2f,
+                            0xFF495D67, .35f);
+                    b.box(x + sx, y + 1.35f, z - .61f, 1.10f, .46f, .07f,
+                            0xFF263941, .35f);
+                }
+            } else if (type == RoadNetwork.FEATURE_REST_BUILDING) {
+                b.box(x, y + 2.75f, z, 20f, 5.5f, 15f,
+                        0xFFB4B6AB, .14f);
+                b.box(x, y + 5.7f, z, 21f, .40f, 16f,
+                        0xFF50616C, .30f);
+                for (int q = -1; q <= 1; q++) {
+                    b.box(x + q * 5.3f, y + 2.7f, z - 7.55f,
+                            3.3f, 2.4f, .05f, 0xFF425E6B, .50f);
+                }
+            } else if (type == RoadNetwork.FEATURE_LOOKOUT) {
+                b.box(x, y + .27f, z, 18f, .38f, 9f,
+                        0xFF9C8061, .13f);
+                for (float sx : new float[]{-8f, 8f})
+                    for (float sz : new float[]{-4f, 4f})
+                        b.box(x + sx, y + .91f, z + sz, .16f, 1.2f, .16f,
+                                0xFF796551, .10f);
+            } else if (type == RoadNetwork.FEATURE_BRIDGE_PIER) {
+                float deck = RoadNetwork.bridgeDeckHeight(x, z);
+                if (Float.isNaN(deck)) deck = RoadNetwork.BRIDGE_CLEARANCE;
+                b.box(x, y + deck * .5f, z, 1.25f, deck, 1.25f,
+                        0xFFB8BBB4, .15f);
+                b.box(x, y + deck - .18f, z, 2.0f, .36f, 2.0f,
+                        0xFF8F9998, .18f);
+            } else if (type == RoadNetwork.FEATURE_TRAIL_SIGN) {
+                b.box(x, y + 1.45f, z, .14f, 2.9f, .14f,
+                        0xFF816247, .10f);
+                b.box(x, y + 2.35f, z, 2.45f, .82f, .15f,
+                        0xFF557758, .22f);
+            }
+        }
+    }
+
+    private Builder buildDetails() {
+        Builder b = new Builder();
+        appendRoadNetwork(b);
+        // The proving ground remains connected to the streamed highway.
+        for (int x = -41; x < 45; x += 9) {
+            float y = Simulation.terrainHeight(x,-20)+.05f;
+            b.box(x,y,-20,4f,.018f,.13f,0xFFE5D7A5,.02f);
+        }
+        for (int z = -64; z < -22; z += 7) {
+            float y = Simulation.terrainHeight(-22,z)+.06f;
+            b.box(-22,y,z,.10f,.018f,3.4f,0xFFD2B96B,.02f);
+        }
+        // Proving-ground lane stripes outside the high-speed corridor.
+        for (int x = -36; x <= 36; x += 6) {
+            if (Math.abs(x) < 12) continue;
+            float y = Simulation.terrainHeight(x,-42)+.055f;
+            b.box(x,y,-42,3f,.02f,.16f,0xFFE8ECE6,.02f);
+        }
+        // Facility buildings, garage bays, and elevated steel crossbars.
+        float buildingY = Simulation.terrainHeight(31,-56);
+        b.box(31,buildingY+3.8f,-56,17f,7.6f,23f,0xFFB5B8B0,.15f);
+        b.box(31,buildingY+7.75f,-56,18.4f,.35f,24.4f,0xFF58656E,.35f);
+        for (int i=0;i<3;i++) {
+            float z=-64+i*7.6f;
+            b.box(22.39f,buildingY+2.1f,z,.05f,4.05f,5.9f,0xFF303C45,.3f);
+            b.box(22.34f,buildingY+3.65f,z,.07f,.13f,5.6f,0xFFE5AA42,.45f);
+        }
+        b.box(22.25f,buildingY+6.35f,-56,.12f,.7f,16.5f,0xFF244753,.35f);
+        // Roadside barriers where the asphalt leaves the test facility.
+        for (int z=-31;z<38;z+=6) for (float x:new float[]{-8.8f,8.8f}) {
+            if (z >= -31 && z <= -13) continue; // Cross-road entrance is drivable.
+            float y=Simulation.terrainHeight(x,z);
+            b.box(x,y+.55f,z,.16f,1.1f,.16f,0xFF969FA0,.5f);
+            b.box(x,y+.72f,z,.19f,.2f,5.9f,0xFFAFB7B7,.55f);
+        }
+        // Sparse low-poly pines and boulders frame the drivable ground.
+        for (int i=0;i<88;i++) {
+            float x=(float)Math.sin(i*81.23)*142f;
+            float z=(float)Math.cos(i*36.77)*142f;
+            if (Math.abs(x)<14f || (z<-32 && z>-95 && Math.abs(x)<48f)
+                    || RoadNetwork.roadEdgeDistance(x,z) < 2f) continue;
+            float y=Simulation.terrainHeight(x,z);
+            float h=2.5f+(i%5)*.57f;
+            b.cylinder(x,y+h*.16f,z,.13f,h*.32f,5,0xFF634B35,false,.05f);
+            cone(b,x,y+h*.36f,z, h*.30f,h*.43f, 0xFF385F4B,6);
+            cone(b,x,y+h*.56f,z, h*.24f,h*.42f, 0xFF426D52,6);
+            cone(b,x,y+h*.76f,z, h*.18f,h*.36f, 0xFF527C59,6);
+        }
+        for (Simulation.Obstacle o : Simulation.OBSTACLES) {
+            float x=(float)o.x, z=(float)o.z, w=(float)o.width, d=(float)o.depth, h=(float)o.height;
+            float y=Simulation.terrainHeight(x,z);
+            if (o.kind == 0) {
+                b.box(x,y+h*.5f,z,w,h,d,0xFFB3B8B5,.05f);
+                b.box(x,y+h*.72f,z-d*.505f,w*.9f,.10f,.03f,0xFFEAC84B,.08f);
+                b.box(x,y+h*.40f,z-d*.506f,w*.9f,.11f,.03f,0xFF30383C,.08f);
+            } else if (o.kind == 1) {
+                b.box(x,y+h*.5f,z,w,h,d,0xFF7D898B,.65f);
+                b.box(x,y+h*.8f,z,w*1.07f,.10f,d*.9f,0xFFE7AF49,.30f);
+            } else if (o.kind == Simulation.Obstacle.ROCK) {
+                rock(b,x,y,z,w,h,d);
+            }
+        }
+        return b;
+    }
+
+    private Builder buildCrate() {
+        Builder b = new Builder();
+        b.box(0,.425f,0,1.1f,.85f,1.1f,0xFF9E7650,.1f);
+        for (float s : new float[]{-1f,1f}) {
+            b.box(s*.43f,.425f,-.56f,.09f,.82f,.025f,0xFF69482F,.05f);
+            b.box(s*.43f,.425f,.56f,.09f,.82f,.025f,0xFF69482F,.05f);
+        }
+        return b;
+    }
+
+    private Builder buildBarrel() {
+        Builder b = new Builder();
+        b.cylinder(0,.475f,0,.35f,.95f,12,0xFFD47C38,false,.35f);
+        b.cylinder(0,.26f,0,.36f,.06f,12,0xFFCDD1CB,false,.55f);
+        b.cylinder(0,.72f,0,.36f,.06f,12,0xFFCDD1CB,false,.55f);
+        return b;
+    }
+
+    /** An eight-sided, tapered cone with two reflective bands and a rubber foot. */
+    private static Builder buildTrafficCone() {
+        Builder b = new Builder();
+        b.box(0f, .04f, 0f, .42f, .08f, .42f, 0xFF292D2D, .06f);
+        taperedConeBand(b, .08f, .165f, .24f, .133f, 0xFFE26B31);
+        taperedConeBand(b, .24f, .133f, .32f, .116f, 0xFFE9EDE5);
+        taperedConeBand(b, .32f, .116f, .42f, .094f, 0xFFE26B31);
+        taperedConeBand(b, .42f, .094f, .50f, .076f, 0xFFE9EDE5);
+        taperedConeBand(b, .50f, .076f, .74f, .024f, 0xFFE26B31);
+        b.cylinder(0f, .745f, 0f, .024f, .03f, 8,
+                0xFFD9622C, false, .16f);
+        return b;
+    }
+
+    private static void taperedConeBand(Builder b, float lowerY, float lowerRadius,
+                                        float upperY, float upperRadius, int color) {
+        for (int segment = 0; segment < 8; segment++) {
+            float a = (float) (segment * Math.PI / 4);
+            float next = (float) ((segment + 1) * Math.PI / 4);
+            float ax = (float) Math.cos(a), az = (float) Math.sin(a);
+            float bx = (float) Math.cos(next), bz = (float) Math.sin(next);
+            b.quad(p(ax * lowerRadius, lowerY, az * lowerRadius),
+                    p(ax * upperRadius, upperY, az * upperRadius),
+                    p(bx * upperRadius, upperY, bz * upperRadius),
+                    p(bx * lowerRadius, lowerY, bz * lowerRadius),
+                    color, 1f, .14f);
+        }
+    }
+
+    /** A short modular impact rail with visible end joints and hazard stripes. */
+    private static Builder buildBreakableBarrier() {
+        Builder b = new Builder();
+        b.box(0f, .10f, 0f, 2.35f, .20f, .45f, 0xFF737C7A, .09f);
+        b.box(0f, .55f, 0f, 2.35f, .28f, .26f, 0xFF34464D, .31f);
+        for (float side : new float[] {-1f, 1f}) {
+            b.box(side * 1.04f, .44f, 0f, .18f, .76f, .23f,
+                    0xFF9CA9A8, .27f);
+            b.box(side * 1.04f, .08f, 0f, .36f, .16f, .55f,
+                    0xFF424C4D, .08f);
+            b.box(side * 1.18f, .55f, 0f, .065f, .33f, .29f,
+                    0xFFBAC3BD, .36f);
+        }
+        for (float face : new float[] {-1f, 1f}) {
+            float z = face * .146f;
+            for (int stripe = 0; stripe < 6; stripe++) {
+                float x = -1.10f + stripe * .37f;
+                b.quad(p(x, .425f, z), p(x + .14f, .425f, z),
+                        p(x + .23f, .685f, z), p(x + .09f, .685f, z),
+                        0xFFF0B94D, 1f, .13f);
+            }
+        }
+        return b;
+    }
+
+    private static Builder buildRoadSign() {
+        Builder b=new Builder();
+        b.box(0f,1.13f,0f,.12f,2.26f,.12f,0xFF8D9EA0,.34f);
+        b.box(0f,.09f,0f,.35f,.18f,.30f,0xFF6B7778,.22f);
+        b.box(0f,2.30f,0f,1.72f,.75f,.10f,0xFF234D65,.24f);
+        b.box(0f,2.30f,-.058f,1.57f,.60f,.008f,0xFF32627A,.28f);
+        for(float x:new float[]{-.53f,.53f})
+            b.box(x,2.41f,-.067f,.12f,.18f,.009f,
+                    0xFFE7ECDD,.10f);
+        b.box(0f,2.16f,-.067f,1.17f,.075f,.009f,0xFFE7ECDD,.10f);
+        b.box(0f,2.59f,-.067f,.57f,.045f,.009f,0xFFD4E1D9,.10f);
+        return b;
+    }
+
+    private static Builder buildWoodFence() {
+        Builder b=new Builder();
+        for(float z:new float[]{-4.5f,-2.25f,0f,2.25f,4.5f}) {
+            b.box(0f,.67f,z,.18f,1.34f,.20f,0xFF846C4D,.08f);
+            b.box(0f,1.39f,z,.22f,.12f,.24f,0xFF9D8059,.11f);
+        }
+        for(float y:new float[]{.48f,1.04f}) {
+            b.box(-.09f,y,0f,.065f,.13f,9.4f,0xFF9C805E,.10f);
+            b.box(.09f,y,0f,.065f,.13f,9.4f,0xFF71593F,.08f);
+        }
+        return b;
+    }
+
+    private static Builder buildLightPole() {
+        Builder b=new Builder();
+        b.box(0f,.24f,0f,.39f,.48f,.39f,0xFF646F72,.22f);
+        b.cylinder(0f,2.70f,0f,.105f,4.85f,10,0xFF87979B,false,.46f);
+        b.cylinder(0f,4.98f,0f,.13f,.25f,10,0xFF65767B,false,.36f);
+        b.box(-.59f,5.10f,0f,1.22f,.12f,.12f,0xFF72868A,.37f);
+        b.box(-1.11f,5.04f,0f,.55f,.16f,.37f,0xFF53646A,.44f);
+        b.box(-1.11f,4.945f,0f,.47f,.032f,.32f,0xFFE6E6CE,.49f);
+        return b;
+    }
+
+    private static Builder buildGuardrail() {
+        Builder b=new Builder();
+        for(float z:new float[]{-4.2f,-2.1f,0f,2.1f,4.2f}) {
+            b.box(.05f,.41f,z,.13f,.82f,.14f,0xFF657276,.36f);
+            b.box(.05f,.08f,z,.28f,.16f,.29f,0xFF737C7C,.15f);
+        }
+        b.box(-.09f,.65f,0f,.12f,.28f,8.74f,0xFFA3AEAC,.58f);
+        b.box(-.155f,.78f,0f,.025f,.043f,8.74f,0xFFD2D9D4,.65f);
+        b.box(-.155f,.54f,0f,.026f,.037f,8.74f,0xFF536369,.47f);
+        for(float z:new float[]{-2.1f,0f,2.1f})
+            b.box(-.165f,.65f,z,.030f,.28f,.055f,0xFF77878A,.22f);
+        return b;
+    }
+
+    private static void cone(Builder b,float x,float y,float z,float radius,float height,int color,int sectors) {
+        for(int i=0;i<sectors;i++) {
+            float a=(float)(2*Math.PI*i/sectors), c=(float)(2*Math.PI*(i+1)/sectors);
+            b.tri(p(x+radius*(float)Math.cos(a),y,z+radius*(float)Math.sin(a)),
+                    p(x+radius*(float)Math.cos(c),y,z+radius*(float)Math.sin(c)),
+                    p(x,y+height,z),color,1,.05f);
+        }
+    }
+
+    private static void rock(Builder b,float x,float y,float z,float w,float h,float d) {
+        float[] top=p(x,y+h,z), bottom=p(x,y,z);
+        for(int i=0;i<8;i++) {
+            float a=(float)(i*Math.PI/4), c=(float)((i+1)*Math.PI/4);
+            float[] p1=p(x+w*.48f*(float)Math.cos(a),y+h*.37f,z+d*.5f*(float)Math.sin(a));
+            float[] p2=p(x+w*.48f*(float)Math.cos(c),y+h*.37f,z+d*.5f*(float)Math.sin(c));
+            b.tri(p1,p2,top,i%2==0?0xFF80877F:0xFF646F68,1,.04f);
+            b.tri(bottom,p2,p1,0xFF5D655E,1,.02f);
+        }
+    }
+
+    private Builder buildBody() {
+        Builder b = new Builder();
+        // Continuous curved hood, fenders, doors, trunk, and four sculpted wheel arches.
+        final float minZ=-2.43f, maxZ=2.42f, step=.075f;
+        int slices=(int)Math.ceil((maxZ-minZ)/step);
+        float[] cross={-1f,-.94f,-.86f,-.76f,-.64f,-.48f,-.25f,0f,
+                .25f,.48f,.64f,.76f,.86f,.94f,1f};
+        for(int iz=0;iz<slices;iz++) {
+            float za=mix(minZ,maxZ,iz/(float)slices), zb=mix(minZ,maxZ,(iz+1f)/slices);
+            for(int ix=0;ix<cross.length-1;ix++) {
+                // The glazing covers an actual passenger opening. A solid
+                // hood-height sheet here used to bury the cockpit and wheel.
+                if (cabTopOpening(za, zb, ix, cross.length, -.96f, 1.06f)) continue;
+                float xa=cross[ix], xb=cross[ix+1];
+                b.quad(bodyTop(xa,za),bodyTop(xb,za),bodyTop(xb,zb),bodyTop(xa,zb),
+                        ix==0||ix==cross.length-2?0xFFB7B7B7:0xFFE7E9E6,1,.82f);
+            }
+            for(float side:new float[]{-1,1}) {
+                float[] bands={0f,.24f,.49f,.76f,1f};
+                for(int band=0;band<bands.length-1;band++)
+                    b.quad(bodySide(side,za,bands[band]),
+                            bodySide(side,zb,bands[band]),
+                            bodySide(side,zb,bands[band+1]),
+                            bodySide(side,za,bands[band+1]),
+                            band<2?0xFFBAC3C0:band==2?0xFFD1DAD7:0xFFE0E8E5,
+                            1,band<2?.72f:.84f);
+            }
+        }
+        // Rounded nose and tail, layered bumpers and the painted cabin roof.
+        b.quad(p(-.72f,.43f,-2.43f),p(.72f,.43f,-2.43f),p(.74f,.81f,-2.43f),p(-.74f,.81f,-2.43f),0xFFD5DBD8,1,.8f);
+        b.quad(p(.74f,.43f,2.42f),p(-.74f,.43f,2.42f),p(-.74f,.81f,2.42f),p(.74f,.81f,2.42f),0xFFC7D0CD,1,.8f);
+        for(int i=0;i<9;i++) {
+            float za=mix(-.62f,.62f,i/9f), zb=mix(-.62f,.62f,(i+1f)/9f);
+            b.quad(p(-.67f,1.64f,za),p(.67f,1.64f,za),p(.67f,1.64f,zb),p(-.67f,1.64f,zb),0xFFDDE2DF,1,.82f);
+        }
+        // A, B, and C pillars are part of the damageable painted shell.
+        for(float side:new float[]{-1,1}) {
+            b.quad(p(side*.82f,1.12f,-.98f),p(side*.91f,1.12f,-.98f),p(side*.70f,1.64f,-.62f),p(side*.61f,1.64f,-.62f),0xFFDAE0DD,1,.77f);
+            b.quad(p(side*.76f,1.13f,.05f),p(side*.83f,1.13f,.05f),p(side*.71f,1.64f,.08f),p(side*.62f,1.64f,.08f),0xFFD1DAD7,1,.73f);
+            b.quad(p(side*.90f,1.10f,1.08f),p(side*.81f,1.10f,1.08f),p(side*.60f,1.64f,.62f),p(side*.69f,1.64f,.62f),0xFFCCD5D1,1,.75f);
+            // Lower rocker panel, front bumper wing, and rear bumper wing.
+            b.quad(p(side*.90f,.33f,-1.03f),p(side*.90f,.33f,1.02f),p(side*.92f,.44f,1.02f),p(side*.92f,.44f,-1.03f),0xFF9CA8A5,1,.58f);
+        }
+        appendStampedBodyDetails(b,0);
+        return b;
+    }
+
+    private Builder buildPickupBody() {
+        Builder b = new Builder();
+        float[] cross={-1f,-.94f,-.86f,-.76f,-.64f,-.48f,-.25f,0f,
+                .25f,.48f,.64f,.76f,.86f,.94f,1f};
+        int slices=76;
+        for (int iz=0; iz<slices; iz++) {
+            float za=mix(-2.48f,2.58f,iz/(float)slices);
+            float zb=mix(-2.48f,2.58f,(iz+1f)/slices);
+            for (int ix=0; ix<cross.length-1; ix++) {
+                if (cabTopOpening(za, zb, ix, cross.length, -1.13f, .67f)) continue;
+                float nx0=cross[ix], nx1=cross[ix+1];
+                int color=za>.67f && Math.abs((nx0+nx1)*.5f)<.68f
+                        ? 0xFF495354 : ix==0 || ix==cross.length-2 ? 0xFFD4DAD8 : 0xFFE7ECE8;
+                b.quad(pickupTop(nx0,za),pickupTop(nx1,za),
+                        pickupTop(nx1,zb),pickupTop(nx0,zb),color,1,.68f);
+            }
+            for (float side:new float[]{-1f,1f}) {
+                float[] bands={0f,.23f,.48f,.78f,1f};
+                for(int band=0;band<bands.length-1;band++)
+                    b.quad(pickupSide(side,za,bands[band]),
+                            pickupSide(side,zb,bands[band]),
+                            pickupSide(side,zb,bands[band+1]),
+                            pickupSide(side,za,bands[band+1]),
+                            band<2?0xFFB9C6C3:band==2?0xFFD1DAD6:0xFFE4EAE6,
+                            1,band<2?.60f:.76f);
+            }
+        }
+        // A real open bed has a depressed corrugated floor, inner sidewalls,
+        // a raised front bulkhead, and a full-width tailgate.
+        for (int iz=0; iz<26; iz++) {
+            float za=mix(.67f,2.56f,iz/26f), zb=mix(.67f,2.56f,(iz+1f)/26f);
+            for (float side:new float[]{-1f,1f})
+                b.quad(p(side*.72f,.69f,za),p(side*.72f,.69f,zb),
+                        p(side*.87f,1.18f,zb),p(side*.87f,1.18f,za),0xFFACB8B3,1,.53f);
+        }
+        b.quad(p(-.73f,.67f,.67f),p(.73f,.67f,.67f),p(.79f,1.20f,.67f),
+                p(-.79f,1.20f,.67f),0xFFB8C3BF,1,.63f);
+        b.quad(p(.78f,.69f,2.58f),p(-.78f,.69f,2.58f),p(-.84f,1.16f,2.58f),
+                p(.84f,1.16f,2.58f),0xFFCBD5D0,1,.71f);
+        // High cab: curved roof strips and wide front/rear pillars are part of
+        // the same deformable shell as the hood, doors, and bed.
+        float[] roofCross={-1f,-.82f,-.48f,0f,.48f,.82f,1f};
+        for (int iz=0;iz<18;iz++) {
+            float za=mix(-.58f,.46f,iz/18f), zb=mix(-.58f,.46f,(iz+1f)/18f);
+            for (int ix=0;ix<roofCross.length-1;ix++) {
+                float xa=roofCross[ix], xb=roofCross[ix+1];
+                b.quad(pickupRoof(xa,za),pickupRoof(xb,za),
+                        pickupRoof(xb,zb),pickupRoof(xa,zb),0xFFE4E9E5,1,.82f);
+            }
+        }
+        for(float side:new float[]{-1f,1f}) {
+            b.quad(p(side*.86f,1.11f,-1.14f),p(side*.97f,1.11f,-1.14f),
+                    p(side*.73f,1.73f,-.58f),p(side*.64f,1.73f,-.58f),0xFFDEE5E0,1,.78f);
+            b.quad(p(side*.92f,1.14f,-.05f),p(side*.98f,1.14f,-.05f),
+                    p(side*.73f,1.73f,-.05f),p(side*.67f,1.73f,-.05f),0xFFD9E2DC,1,.73f);
+            b.quad(p(side*.94f,1.14f,.67f),p(side*.82f,1.14f,.67f),
+                    p(side*.64f,1.73f,.46f),p(side*.73f,1.73f,.46f),0xFFD5DFD9,1,.76f);
+            b.quad(p(side*.98f,.35f,-.88f),p(side*.98f,.35f,.58f),
+                    p(side*.99f,.47f,.58f),p(side*.99f,.47f,-.88f),0xFF9AA7A4,1,.42f);
+        }
+        // Faceted but rounded truck nose and tail, below the separate bumpers.
+        b.quad(p(-.73f,.48f,-2.48f),p(.73f,.48f,-2.48f),
+                p(.76f,.95f,-2.48f),p(-.76f,.95f,-2.48f),0xFFD4DDD8,1,.64f);
+        b.quad(p(.81f,.42f,2.58f),p(-.81f,.42f,2.58f),
+                p(-.84f,1.13f,2.58f),p(.84f,1.13f,2.58f),0xFFC8D4CD,1,.63f);
+        appendStampedBodyDetails(b,1);
+        return b;
+    }
+
+    private static float pickupHalf(float z) {
+        float end=clamp((2.56f-Math.abs(z))/.39f,0f,1f);
+        return mix(.77f,.98f,end);
+    }
+
+    private static float pickupHeight(float z) {
+        if (z < -1.12f) return mix(.91f,1.14f,clamp((z+2.48f)/1.36f,0f,1f));
+        if (z < .67f) return 1.14f;
+        return mix(1.19f,1.12f,clamp((z-2.15f)/.43f,0f,1f));
+    }
+
+    private static float[] pickupTop(float nx,float z) {
+        float x=pickupHalf(z)*nx;
+        if (z>.67f) {
+            float wall=clamp((Math.abs(nx)-.67f)/.24f,0f,1f);
+            wall=wall*wall*(3f-2f*wall);
+            float rib=.007f*(float)Math.cos(nx*44f);
+            return p(x,.68f+rib+.50f*wall,z);
+        }
+        float hood=clamp((-z-1.06f)/.45f,0f,1f)
+                *clamp((z+2.48f)/.31f,0f,1f);
+        float shoulder=clamp(1f-Math.abs(Math.abs(nx)-.72f)/.20f,0f,1f);
+        return p(x,pickupHeight(z)+.032f*(1f-nx*nx)
+                +hood*(.033f*shoulder-.011f*clamp(1f-Math.abs(nx)/.22f,0f,1f)),z);
+    }
+
+    private static float[] pickupSide(float side,float z,float t) {
+        float bottom=wheelArchBottom(z,.37f,.52f);
+        float y=mix(bottom,pickupHeight(z),t);
+        float shoulder=clamp(1f-Math.abs(t-.78f)/.22f,0f,1f);
+        float flare=0f;
+        for(float wheelZ:new float[]{-1.47f,1.43f})
+            flare=Math.max(flare,clamp(1f-Math.abs(z-wheelZ)/.72f,0f,1f));
+        float x=side*(pickupHalf(z)*(.96f+.04f*clamp(t/.40f,0f,1f))
+                +.026f*shoulder+.035f*flare*clamp(1f-t/.45f,0f,1f));
+        return p(x,y,z);
+    }
+
+    private static float[] pickupRoof(float nx,float z) {
+        float taper=.68f+.055f*(1f-(float)Math.pow(z/.58f,2));
+        return p(nx*taper,1.73f+.045f*(1f-nx*nx),z);
+    }
+
+    private Builder buildCoupeBody() {
+        Builder b=new Builder();
+        float[] cross={-1f,-.94f,-.86f,-.76f,-.64f,-.48f,-.25f,0f,
+                .25f,.48f,.64f,.76f,.86f,.94f,1f};
+        int slices=78;
+        for(int iz=0;iz<slices;iz++) {
+            float za=mix(-2.46f,2.44f,iz/(float)slices);
+            float zb=mix(-2.46f,2.44f,(iz+1f)/slices);
+            for(int ix=0;ix<cross.length-1;ix++) {
+                if (cabTopOpening(za, zb, ix, cross.length, -.99f, 1.49f)) continue;
+                float xa=cross[ix], xb=cross[ix+1];
+                b.quad(coupeTop(xa,za),coupeTop(xb,za),coupeTop(xb,zb),coupeTop(xa,zb),
+                        ix==0||ix==cross.length-2?0xFFCCD1D2:0xFFE6E8E8,1,.9f);
+            }
+            for(float side:new float[]{-1f,1f}) {
+                float[] bands={0f,.22f,.49f,.78f,1f};
+                for(int band=0;band<bands.length-1;band++)
+                    b.quad(coupeSide(side,za,bands[band]),
+                            coupeSide(side,zb,bands[band]),
+                            coupeSide(side,zb,bands[band+1]),
+                            coupeSide(side,za,bands[band+1]),
+                            band<2?0xFFB7C2C5:band==2?0xFFCCD8DA:0xFFDFE6E7,
+                            1,band<2?.77f:.89f);
+            }
+        }
+        // Low, tapered roof with a rear glass sweep. The deck and haunches
+        // remain one continuous dense shell around the wheel openings.
+        float[] roofCross={-1f,-.8f,-.48f,0f,.48f,.8f,1f};
+        for(int iz=0;iz<16;iz++) {
+            float za=mix(-.24f,.47f,iz/16f),zb=mix(-.24f,.47f,(iz+1f)/16f);
+            for(int ix=0;ix<roofCross.length-1;ix++) {
+                float xa=roofCross[ix],xb=roofCross[ix+1];
+                b.quad(coupeRoof(xa,za),coupeRoof(xb,za),
+                        coupeRoof(xb,zb),coupeRoof(xa,zb),0xFFE3E9E9,1,.92f);
+            }
+        }
+        for(float side:new float[]{-1f,1f}) {
+            b.quad(p(side*.79f,1.04f,-1.00f),p(side*.90f,1.04f,-1.00f),
+                    p(side*.65f,1.43f,-.24f),p(side*.57f,1.43f,-.24f),0xFFDFE6E7,1,.88f);
+            b.quad(p(side*.95f,1.04f,1.50f),p(side*.82f,1.04f,1.50f),
+                    p(side*.58f,1.43f,.47f),p(side*.67f,1.43f,.47f),0xFFD5DFE0,1,.85f);
+            b.quad(p(side*.90f,.28f,-.94f),p(side*.94f,.28f,1.06f),
+                    p(side*.96f,.40f,1.06f),p(side*.92f,.40f,-.94f),0xFF778D94,1,.68f);
+        }
+        b.quad(p(-.68f,.38f,-2.46f),p(.68f,.38f,-2.46f),
+                p(.72f,.74f,-2.46f),p(-.72f,.74f,-2.46f),0xFFD7E0DF,1,.83f);
+        b.quad(p(.72f,.36f,2.44f),p(-.72f,.36f,2.44f),
+                p(-.75f,.79f,2.44f),p(.75f,.79f,2.44f),0xFFCCD6D6,1,.84f);
+        appendStampedBodyDetails(b,2);
+        return b;
+    }
+
+    /** Leave the inner top strips open between the windshield and rear glass. */
+    private static boolean cabTopOpening(float za, float zb, int ix, int crossCount,
+                                         float frontZ, float rearZ) {
+        float centerZ = (za + zb) * .5f;
+        return ix >= 3 && ix < crossCount - 4
+                && centerZ > frontZ && centerZ < rearZ;
+    }
+
+    private static float coupeHalf(float z) {
+        float edge=clamp((2.45f-Math.abs(z))/.57f,0f,1f);
+        float rearHaunch=.045f*clamp(1f-Math.abs(z-1.3f)/.75f,0f,1f);
+        return mix(.70f,.93f,edge)+rearHaunch;
+    }
+
+    private static float coupeHeight(float z) {
+        if(z<-.85f) return mix(.74f,1.08f,clamp((z+2.46f)/1.61f,0f,1f));
+        if(z<.73f) return 1.07f;
+        return mix(1.05f,.78f,clamp((z-.73f)/1.71f,0f,1f));
+    }
+
+    private static float[] coupeTop(float nx,float z) {
+        float crown=.042f*(1f-nx*nx);
+        float haunch=.060f*clamp(1f-Math.abs(z-1.35f)/.8f,0f,1f)*Math.abs(nx);
+        float hood=clamp((-z-.99f)/.35f,0f,1f)
+                *clamp((z+2.46f)/.28f,0f,1f);
+        float powerLine=clamp(1f-Math.abs(Math.abs(nx)-.53f)/.19f,0f,1f);
+        float centerChannel=clamp(1f-Math.abs(nx)/.22f,0f,1f);
+        return p(nx*coupeHalf(z),coupeHeight(z)+crown+haunch
+                +hood*(.027f*powerLine-.012f*centerChannel),z);
+    }
+
+    private static float[] coupeSide(float side,float z,float t) {
+        float bottom=wheelArchBottom(z,.30f,.55f);
+        float haunch=.060f*clamp(1f-Math.abs(z-1.35f)/.8f,0f,1f);
+        float y=mix(bottom,coupeHeight(z)+haunch,t);
+        float shoulder=clamp(1f-Math.abs(t-.76f)/.24f,0f,1f);
+        float rearFlare=clamp(1f-Math.abs(z-1.43f)/.75f,0f,1f);
+        float waist=.020f*clamp(1f-Math.abs(t-.49f)/.20f,0f,1f);
+        return p(side*(coupeHalf(z)*(.965f+.035f*clamp(t/.44f,0f,1f))
+                +.029f*shoulder+.036f*rearFlare*clamp(1f-t/.65f,0f,1f)+waist),y,z);
+    }
+
+    private static float[] coupeRoof(float nx,float z) {
+        float taper=.62f+.030f*(1f-Math.abs(z-.10f)/.38f);
+        return p(nx*taper,1.43f+.028f*(1f-nx*nx),z);
+    }
+
+    private static float wheelArchBottom(float z,float baseline,float radius) {
+        float arch=0f;
+        for(float wheelZ:new float[]{-1.47f,1.43f}) {
+            float dz=(z-wheelZ)/.65f;
+            if(Math.abs(dz)<1f)
+                arch=Math.max(arch,(float)Math.sqrt(1f-dz*dz)*radius);
+        }
+        return baseline+arch;
+    }
+
+    private static float bodyHalf(float z) {
+        float edge=clamp((2.44f-Math.abs(z))/.45f,0,1);
+        return mix(.74f,.92f,edge);
+    }
+    private static float bodyHeight(float z) {
+        float edge=clamp((2.44f-Math.abs(z))/.68f,0,1);
+        float center= z < -1f ? 1.08f : z > 1f ? 1.05f : 1.12f;
+        return mix(.79f,center,edge);
+    }
+    private static float[] bodyTop(float nx,float z) {
+        float x=nx*bodyHalf(z);
+        float crown=(1f-nx*nx)*.035f;
+        float hood=clamp((-z-.96f)/.34f,0f,1f)
+                *clamp((z+2.43f)/.30f,0f,1f);
+        float deck=clamp((z-1.07f)/.28f,0f,1f)
+                *clamp((2.42f-z)/.27f,0f,1f);
+        float ridge=clamp(1f-Math.abs(Math.abs(nx)-.65f)/.21f,0f,1f);
+        return p(x,bodyHeight(z)+crown+.018f*hood*ridge
+                +.012f*deck*ridge,z);
+    }
+    private static float[] bodySide(float side,float z,float t) {
+        float arch=0;
+        for(float wz:new float[]{-1.47f,1.43f}) {
+            float dz=(z-wz)/.64f;
+            if(Math.abs(dz)<1) arch=Math.max(arch,(float)Math.sqrt(1-dz*dz)*.49f);
+        }
+        float bottom=.34f+arch;
+        float y=mix(bottom,bodyHeight(z),t);
+        float shoulder=clamp(1f-Math.abs(t-.76f)/.22f,0f,1f);
+        float x=side*(bodyHalf(z)*(.94f+.06f*clamp(t/.45f,0f,1f))
+                +.021f*shoulder);
+        return p(x,y,z);
+    }
+
+    /** Stamped hood louvers and shoulder beads share the dentable body VBO. */
+    private static void appendStampedBodyDetails(Builder b,int type) {
+        for(float side:new float[]{-1f,1f}) {
+            if(type==0) {
+                for(int segment=0;segment<12;segment++) {
+                    float za=mix(-2.17f,-1.08f,segment/12f);
+                    float zb=mix(-2.17f,-1.08f,(segment+1f)/12f);
+                    float[] a=raisedTop(0,side*.66f,za,.006f);
+                    float[] c=raisedTop(0,side*.69f,za,.006f);
+                    float[] d=raisedTop(0,side*.69f,zb,.006f);
+                    float[] e=raisedTop(0,side*.66f,zb,.006f);
+                    b.quad(a,c,d,e,0xFFCAD3CF,1f,.69f);
+                }
+            } else {
+                int louvers=type==1?5:7;
+                float front=type==1?-1.93f:-1.94f;
+                float spacing=type==1?.095f:.075f;
+                float inner=type==1?.36f:.33f;
+                float outer=type==1?.57f:.59f;
+                for(int i=0;i<louvers;i++) {
+                    float z=front+i*spacing;
+                    b.quad(raisedTop(type,side*inner,z,.009f),
+                            raisedTop(type,side*outer,z,.009f),
+                            raisedTop(type,side*outer,z+.020f,.009f),
+                            raisedTop(type,side*inner,z+.020f,.009f),
+                            0xFF263238,1f,.14f);
+                    b.quad(raisedTop(type,side*inner,z+.023f,.010f),
+                            raisedTop(type,side*outer,z+.023f,.010f),
+                            raisedTop(type,side*outer,z+.030f,.010f),
+                            raisedTop(type,side*inner,z+.030f,.010f),
+                            0xFF97A6A5,1f,.72f);
+                }
+            }
+            float rear=type==1?.57f:type==2?1.43f:.98f;
+            for(float za=-.82f;za<rear;za+=.12f) {
+                float zb=Math.min(rear,za+.12f);
+                float[] a=bodySideForType(type,side,za,.72f);
+                float[] c=bodySideForType(type,side,zb,.72f);
+                float[] d=bodySideForType(type,side,zb,.737f);
+                float[] e=bodySideForType(type,side,za,.737f);
+                for(float[] point:new float[][]{a,c,d,e}) point[0]+=side*.007f;
+                b.quad(a,c,d,e,0xFFB9C7C6,1f,.69f);
+            }
+        }
+    }
+
+    private static float[] raisedTop(int type,float normalizedX,float z,float lift) {
+        float[] point=type==1?pickupTop(normalizedX,z)
+                :type==2?coupeTop(normalizedX,z):bodyTop(normalizedX,z);
+        point[1]+=lift;
+        return point;
+    }
+
+    private static float[] bodySideForType(int type,float side,float z,float t) {
+        return type==1?pickupSide(side,z,t)
+                :type==2?coupeSide(side,z,t):bodySide(side,z,t);
+    }
+
+    private Builder buildWindows() {
+        Builder b=new Builder();
+        int glass=0xFF86ADBC;
+        float rearDeckHalf=CabinSeatLayout.rearGlassDeckHalfWidth(0);
+        float rearRoofHalf=CabinSeatLayout.rearGlassRoofHalfWidth(0);
+        b.quad(p(-.78f,1.13f,-.96f),p(.78f,1.13f,-.96f),p(.60f,1.61f,-.61f),p(-.60f,1.61f,-.61f),glass,.72f,.85f);
+        b.quad(p(rearDeckHalf,CabinSeatLayout.rearGlassDeckY(0),CabinSeatLayout.rearGlassDeckZ(0)),
+                p(-rearDeckHalf,CabinSeatLayout.rearGlassDeckY(0),CabinSeatLayout.rearGlassDeckZ(0)),
+                p(-rearRoofHalf,CabinSeatLayout.rearGlassRoofY(0),CabinSeatLayout.rearGlassRoofZ(0)),
+                p(rearRoofHalf,CabinSeatLayout.rearGlassRoofY(0),CabinSeatLayout.rearGlassRoofZ(0)),
+                0xFF729BAA,.68f,.85f);
+        for(float side:new float[]{-1,1}) {
+            b.quad(p(side*.83f,1.16f,-.86f),p(side*.70f,1.61f,-.57f),p(side*.70f,1.61f,.02f),p(side*.83f,1.16f,.02f),glass,.67f,.86f);
+            b.quad(p(side*.83f,1.16f,.13f),p(side*.70f,1.61f,.13f),p(side*.70f,1.61f,.56f),p(side*.83f,1.16f,.96f),glass,.67f,.86f);
+        }
+        return b;
+    }
+
+    private Builder buildVariantWindows(int type) {
+        Builder b=new Builder();
+        int windscreen=0xFF89B4C5, darkGlass=0xFF658C9D;
+        if(type==1) {
+            float rearDeckHalf=CabinSeatLayout.rearGlassDeckHalfWidth(1);
+            float rearRoofHalf=CabinSeatLayout.rearGlassRoofHalfWidth(1);
+            b.quad(p(-.80f,1.14f,-1.13f),p(.80f,1.14f,-1.13f),
+                    p(.62f,1.72f,-.59f),p(-.62f,1.72f,-.59f),windscreen,.68f,.88f);
+            b.quad(p(rearDeckHalf,CabinSeatLayout.rearGlassDeckY(1),CabinSeatLayout.rearGlassDeckZ(1)),
+                    p(-rearDeckHalf,CabinSeatLayout.rearGlassDeckY(1),CabinSeatLayout.rearGlassDeckZ(1)),
+                    p(-rearRoofHalf,CabinSeatLayout.rearGlassRoofY(1),CabinSeatLayout.rearGlassRoofZ(1)),
+                    p(rearRoofHalf,CabinSeatLayout.rearGlassRoofY(1),CabinSeatLayout.rearGlassRoofZ(1)),
+                    darkGlass,.62f,.80f);
+            for(float side:new float[]{-1f,1f}) {
+                b.quad(p(side*.90f,1.16f,-.99f),p(side*.70f,1.71f,-.55f),
+                        p(side*.70f,1.71f,-.08f),p(side*.93f,1.16f,-.08f),windscreen,.63f,.85f);
+                b.quad(p(side*.93f,1.16f,.02f),p(side*.70f,1.71f,.02f),
+                        p(side*.68f,1.71f,.43f),p(side*.88f,1.16f,.56f),darkGlass,.61f,.83f);
+            }
+        } else {
+            float rearDeckHalf=CabinSeatLayout.rearGlassDeckHalfWidth(2);
+            float rearRoofHalf=CabinSeatLayout.rearGlassRoofHalfWidth(2);
+            b.quad(p(-.77f,1.05f,-.99f),p(.77f,1.05f,-.99f),
+                    p(.57f,1.42f,-.25f),p(-.57f,1.42f,-.25f),windscreen,.62f,.91f);
+            b.quad(p(rearDeckHalf,CabinSeatLayout.rearGlassDeckY(2),CabinSeatLayout.rearGlassDeckZ(2)),
+                    p(-rearDeckHalf,CabinSeatLayout.rearGlassDeckY(2),CabinSeatLayout.rearGlassDeckZ(2)),
+                    p(-rearRoofHalf,CabinSeatLayout.rearGlassRoofY(2),CabinSeatLayout.rearGlassRoofZ(2)),
+                    p(rearRoofHalf,CabinSeatLayout.rearGlassRoofY(2),CabinSeatLayout.rearGlassRoofZ(2)),
+                    darkGlass,.65f,.88f);
+            for(float side:new float[]{-1f,1f}) {
+                b.quad(p(side*.86f,1.07f,-.85f),p(side*.65f,1.41f,-.22f),
+                        p(side*.64f,1.41f,.40f),p(side*.89f,1.07f,.56f),windscreen,.58f,.9f);
+                b.quad(p(side*.90f,1.06f,.64f),p(side*.63f,1.41f,.48f),
+                        p(side*.79f,.98f,1.33f),p(side*.85f,.98f,1.36f),darkGlass,.54f,.86f);
+            }
+        }
+        return b;
+    }
+
+    private static void variantArchTrim(Builder b,float side,float wheelZ,
+                                        float x,float baseY,float rise,int color) {
+        for(int i=0;i<20;i++) {
+            float a=(float)(Math.PI*i/20),c=(float)(Math.PI*(i+1)/20);
+            float[] p1=p(side*x,baseY+rise*(float)Math.sin(a),
+                    wheelZ-.65f*(float)Math.cos(a));
+            float[] p2=p(side*x,baseY+rise*(float)Math.sin(c),
+                    wheelZ-.65f*(float)Math.cos(c));
+            b.quad(p1,p2,p(p2[0]+side*.016f,p2[1]-.024f,p2[2]),
+                    p(p1[0]+side*.016f,p1[1]-.024f,p1[2]),color,1,.25f);
+        }
+    }
+
+    private Builder buildVariantTrim(int type) {
+        Builder b=new Builder();
+        int dark=0xFF17262D, silver=0xFFC3D0D0;
+        if(type==1) {
+            // Truck's deep grille, split lamps, capped bed rails and tailgate.
+            b.box(0,.72f,-2.53f,1.43f,.34f,.05f,dark,.28f);
+            for(int i=-2;i<=2;i++)
+                b.box(0,.64f+i*.067f,-2.568f,1.34f,.019f,.016f,
+                        i==0?0xFF81969A:silver,.55f);
+            for(float side:new float[]{-1f,1f}) {
+                b.quad(p(side*.43f,.81f,-2.518f),p(side*.77f,.81f,-2.50f),
+                        p(side*.78f,1.02f,-2.40f),p(side*.40f,1.02f,-2.43f),
+                        0xFFE8F3EA,1,.92f);
+                b.box(side*.62f,.54f,-2.56f,.25f,.055f,.02f,0xFFF0B867,.67f);
+                b.box(side*.78f,.78f,2.595f,.22f,.39f,.04f,0xFFB84240,.71f);
+                b.box(side*.83f,1.19f,1.60f,.14f,.055f,1.92f,silver,.58f);
+                b.box(side*.92f,1.15f,-.70f,.22f,.10f,.31f,dark,.46f);
+                b.box(side*.98f,.84f,-.05f,.018f,.61f,.016f,dark,.12f);
+                b.box(side*.99f,1.16f,-.05f,.018f,.016f,1.18f,dark,.12f);
+                for(float wz:new float[]{-1.47f,1.43f})
+                    variantArchTrim(b,side,wz,.995f,.41f,.57f,dark);
+                // Ribbed bed deck and wheel-well bulges are visible from above.
+                b.box(side*.68f,.73f,1.49f,.16f,.09f,.62f,0xFF586462,.17f);
+            }
+            for(int i=-5;i<=5;i++)
+                b.box(i*.126f,.703f,1.63f,.025f,.027f,1.73f,0xFF7D8D88,.25f);
+            b.box(0,1.17f,2.61f,1.53f,.045f,.055f,silver,.59f);
+            b.box(0,1.03f,2.625f,.34f,.055f,.025f,dark,.35f);
+            b.box(0,.40f,0f,1.50f,.13f,4.15f,0xFF303A3C,.10f);
+        } else {
+            // Coupe's thin lamps, ventilated fascia, sculpted side skirts,
+            // rear diffuser, and floating lip spoiler read distinctly at speed.
+            b.box(0,.50f,-2.50f,1.39f,.18f,.055f,dark,.25f);
+            for(float side:new float[]{-1f,1f}) {
+                b.quad(p(side*.33f,.79f,-2.47f),p(side*.79f,.76f,-2.41f),
+                        p(side*.79f,.86f,-2.35f),p(side*.34f,.86f,-2.43f),
+                        0xFFE8F2EE,1,.94f);
+                b.box(side*.59f,.66f,-2.49f,.31f,.027f,.015f,0xFFDCEAEA,.80f);
+                b.quad(p(side*.34f,.75f,2.45f),p(side*.78f,.76f,2.41f),
+                        p(side*.77f,.86f,2.36f),p(side*.34f,.85f,2.44f),
+                        0xFFB43138,1,.87f);
+                b.box(side*.85f,.38f,2.47f,.22f,.08f,.065f,dark,.15f);
+                b.box(side*.94f,.31f,.03f,.075f,.09f,1.87f,dark,.21f);
+                b.box(side*.91f,1.07f,-.66f,.18f,.07f,.30f,dark,.68f);
+                b.box(side*.96f,.81f,.06f,.018f,.015f,1.58f,0xFF7A9AA5,.60f);
+                b.box(side*.97f,.71f,.02f,.014f,.58f,.014f,dark,.09f);
+                for(float wz:new float[]{-1.47f,1.43f})
+                    variantArchTrim(b,side,wz,.975f,.36f,.52f,dark);
+                for(int i=0;i<3;i++)
+                    b.box(side*(.45f+i*.11f),1.04f,-1.45f,.058f,.018f,.35f,dark,.14f);
+                b.box(side*.56f,.42f,2.51f,.25f,.065f,.06f,0xFFB5BCBA,.65f);
+            }
+            b.box(0,.40f,2.50f,1.36f,.20f,.05f,dark,.14f);
+            for(int i=-3;i<=3;i++)
+                b.box(i*.18f,.35f,2.53f,.09f,.17f,.03f,0xFF516168,.31f);
+            b.box(0,.87f,2.34f,1.50f,.045f,.15f,0xFF2B3941,.54f);
+            b.box(0,.39f,0,1.31f,.085f,3.67f,0xFF30393E,.12f);
+        }
+        return b;
+    }
+
+    private Builder buildVariantBumper(int type,boolean front) {
+        Builder b=new Builder();
+        float z=type==1?(front?-2.56f:2.64f):(front?-2.50f:2.50f);
+        if(type==1) {
+            b.box(0,.42f,z,1.66f,.13f,.14f,0xFF28383D,.22f);
+            b.box(0,.49f,z+(front?-.05f:.05f),1.47f,.04f,.035f,
+                    0xFFBBC9CA,.69f);
+            for(float side:new float[]{-1f,1f})
+                b.box(side*.78f,.46f,z,.13f,.19f,.17f,0xFF394B4E,.24f);
+        } else {
+            b.box(0,.31f,z,1.53f,.075f,.11f,0xFF1A292E,.22f);
+            for(float side:new float[]{-1f,1f})
+                b.box(side*.58f,.40f,z+(front?-.05f:.05f),.29f,.06f,.052f,
+                        0xFF50616A,.55f);
+        }
+        return b;
+    }
+
+    /** Individual level meshes make each garage stage visible without GPU uploads per frame. */
+    private Builder buildAeroFront(int type,int level) {
+        Builder b=new Builder();
+        float nose=type==1?-2.60f:type==2?-2.54f:-2.52f;
+        float width=type==1?1.72f:level>=4?1.66f:1.54f;
+        float y=type==1?.27f:type==2?.19f:.25f;
+        float projection=.17f+.035f*level;
+        int dark=0xFF19262B, accent=0xFF455C63;
+        // The splitter is a plate below the fascia, with a visible leading edge.
+        b.box(0,y,nose-projection*.45f,width,.035f,projection,dark,.28f);
+        b.box(0,y+.022f,nose-projection*.9f,width*.86f,.016f,.027f,
+                level>=4?0xFF819B9E:accent,.58f);
+        for(float side:new float[]{-1f,1f}) {
+            b.box(side*(width*.43f),y+.033f,nose-.07f,.07f,.12f,.23f,
+                    dark,.22f);
+            if(level>=2) {
+                // Corner canards direct air away from the front tires.
+                float x=side*(type==1?.78f:.72f);
+                b.quad(p(x,y+.07f,nose+.05f),p(x+side*.20f,y+.09f,nose+.05f),
+                        p(x+side*.23f,y+.07f,nose-.25f),p(x,y+.05f,nose-.16f),
+                        dark,1,.43f);
+            }
+            if(level>=4) {
+                float x=side*(type==1?.87f:.78f);
+                b.box(x,y+.10f,nose-.08f,.018f,.16f,.22f,
+                        0xFF71898D,.42f);
+            }
+        }
+        if(level>=3) {
+            for(int i=-2;i<=2;i++)
+                b.box(i*.22f,y-.035f,nose+.03f,.024f,.08f,.28f,
+                        0xFF31434A,.19f);
+        }
+        return b;
+    }
+
+    private Builder buildAeroRear(int type,int level) {
+        Builder b=new Builder();
+        float tail=type==1?2.62f:type==2?2.45f:2.44f;
+        float mountY=type==1?1.18f:type==2?.89f:.85f;
+        float span=type==1?1.42f:type==2?1.38f:1.31f;
+        int dark=0xFF1B2A30;
+        // A small factory-style lip grows into a raised, braced wing.
+        if(level==1) {
+            b.box(0,mountY+.025f,tail-.22f,span,.045f,.17f,
+                    dark,.42f);
+        } else {
+            float rise=.12f+.045f*level;
+            float wingY=mountY+rise;
+            float wingZ=tail-.17f;
+            for(float side:new float[]{-1f,1f}) {
+                float x=side*span*.35f;
+                bar(b,x,mountY,wingZ+.10f,x,wingY,wingZ,
+                        .025f,0xFF6C8289);
+                b.box(side*span*.49f,wingY+.025f,wingZ,
+                        .022f,.13f,.21f,dark,.25f);
+            }
+            b.box(0,wingY,wingZ,span+.08f,.035f,.27f,dark,.48f);
+            b.box(0,wingY+.024f,wingZ-.085f,span*.82f,.012f,.035f,
+                    0xFF677F87,.68f);
+            if(level>=4)
+                b.box(0,wingY+.083f,wingZ+.045f,span*.82f,.025f,.16f,
+                        0xFF263941,.51f);
+        }
+        float diffuserY=type==1?.30f:.24f;
+        b.box(0,diffuserY,tail+.045f,span*.85f,.035f,.18f,dark,.19f);
+        for(int i=-2;i<=2;i++) {
+            if(Math.abs(i)>1 && level<3) continue;
+            b.box(i*.23f,diffuserY+.04f,tail+.06f,.025f,.11f,
+                    .27f+level*.013f,0xFF42565D,.36f);
+        }
+        return b;
+    }
+
+    private Builder buildTurboFront(int type,int level) {
+        Builder b=new Builder();
+        float nose=type==1?-2.61f:type==2?-2.54f:-2.53f;
+        float y=type==1?.70f:type==2?.55f:.64f;
+        float width=.60f+.087f*level;
+        float height=.16f+.015f*level;
+        int core=0xFF84969A;
+        b.box(0,y,nose,width,height,.042f,core,.56f);
+        b.box(-width*.49f,y,nose-.025f,.041f,height+.05f,.065f,
+                0xFF576D73,.62f);
+        b.box(width*.49f,y,nose-.025f,.041f,height+.05f,.065f,
+                0xFF576D73,.62f);
+        // Horizontal intercooler fins and progressively larger pressure pipes.
+        for(int i=0;i<3+level;i++) {
+            float finY=y-height*.43f+i*height*.86f/(2+level);
+            b.box(0,finY,nose-.027f,width*.87f,.009f,.025f,
+                    i%2==0?0xFFC7D0CC:0xFF455C64,.57f);
+        }
+        for(float side:new float[]{-1f,1f}) {
+            float x=side*(width*.5f+.07f);
+            bar(b,side*width*.5f,y,nose+.005f,
+                    x,y+.095f,nose+.18f,.018f+.004f*level,
+                    0xFF9DAEAA);
+            if(level>=3)
+                b.box(x,y+.11f,nose+.18f,.09f,.035f,.12f,
+                        0xFF526B74,.45f);
+        }
+        return b;
+    }
+
+    private Builder buildTurboRear(int type,int level) {
+        Builder b=new Builder();
+        float tail=type==1?2.72f:type==2?2.57f:2.55f;
+        float y=type==1?.35f:type==2?.27f:.34f;
+        float spread=type==1?.56f:type==2?.56f:.52f;
+        float radius=.047f+.004f*level;
+        for(float side:new float[]{-1f,1f}) {
+            appendExhaustTip(b,side*spread,y,tail,radius,level);
+            if(level>=4)
+                appendExhaustTip(b,side*(spread-.17f),y,tail,radius*.87f,level);
+        }
+        if(level>=3)
+            b.box(0,y+.08f,tail-.17f,spread*1.8f,.026f,.08f,
+                    0xFF364A4E,.40f);
+        return b;
+    }
+
+    private static void appendExhaustTip(Builder b,float x,float y,float tail,
+                                         float radius,int level) {
+        float end=tail+.055f+.008f*level;
+        for(int i=0;i<12;i++) {
+            float a=(float)(Math.PI*i/6),c=(float)(Math.PI*(i+1)/6);
+            float ay=(float)Math.cos(a),az=(float)Math.sin(a);
+            float cy=(float)Math.cos(c),cz=(float)Math.sin(c);
+            b.quad(p(x+radius*ay,y+radius*az,tail-.09f),
+                    p(x+radius*cy,y+radius*cz,tail-.09f),
+                    p(x+radius*cy,y+radius*cz,end),
+                    p(x+radius*ay,y+radius*az,end),
+                    0xFFA9BAB9,1,.76f);
+            b.quad(p(x+radius*ay,y+radius*az,end),
+                    p(x+radius*cy,y+radius*cz,end),
+                    p(x+radius*.71f*cy,y+radius*.71f*cz,end+.002f),
+                    p(x+radius*.71f*ay,y+radius*.71f*az,end+.002f),
+                    0xFF33454B,1,.31f);
+        }
+    }
+
+    private Builder buildWheelUpgradeTrim(int type,int level) {
+        Builder b=new Builder();
+        float x=type==1?.174f:type==2?.160f:.166f;
+        float radius=type==1?.251f:type==2?.298f:.265f;
+        int ringColor=level>=4?0xFFBFCED0:0xFF7D999E;
+        for(float side:new float[]{-1f,1f}) {
+            float face=side*x;
+            for(int i=0;i<24;i++) {
+                float a=(float)(2*Math.PI*i/24);
+                float c=(float)(2*Math.PI*(i+1)/24);
+                float ca=(float)Math.cos(a),sa=(float)Math.sin(a);
+                float cb=(float)Math.cos(c),sb=(float)Math.sin(c);
+                b.quad(p(face,radius*.91f*ca,radius*.91f*sa),
+                        p(face,radius*ca,radius*sa),
+                        p(face,radius*cb,radius*sb),
+                        p(face,radius*.91f*cb,radius*.91f*sb),
+                        ringColor,1,.75f);
+            }
+            // Staged lug and rotor detailing tracks the brake/tire hardware.
+            for(int i=0;i<5+level;i++) {
+                float a=(float)(2*Math.PI*i/(5+level));
+                b.box(face+side*.006f,.135f*(float)Math.cos(a),
+                        .135f*(float)Math.sin(a),.009f,.022f,.022f,
+                        level>=4?0xFFD69B65:0xFF9AADB0,.61f);
+            }
+            if(level>=3)
+                b.cylinder(face+side*.012f,0,0,.056f,.016f,14,
+                        level>=5?0xFFE1BA71:0xFFAFBCC0,true,.81f);
+        }
+        return b;
+    }
+
+    private Builder buildCabinStructure(int type,int level) {
+        Builder b=new Builder();
+        float roof=type==1?1.68f:type==2?1.38f:1.59f;
+        float rearZ=type==1?.39f:type==2?.43f:.63f;
+        float frontZ=type==1?-.57f:type==2?-.23f:-.57f;
+        float half=type==1?.65f:type==2?.58f:.62f;
+        int steel=level>=4?0xFF84979A:0xFF586C73;
+        for(float side:new float[]{-1f,1f}) {
+            float x=side*half;
+            bar(b,x,.79f,rearZ+.12f,x,roof,rearZ,.029f,steel);
+            if(level>=2)
+                bar(b,x,roof,rearZ,x*.9f,roof,frontZ,.023f,steel);
+            if(level>=3)
+                bar(b,x,.83f,frontZ+.06f,x,roof,frontZ,.023f,steel);
+            if(level>=4)
+                bar(b,x,.86f,rearZ+.14f,x,1.12f,frontZ,.019f,steel);
+        }
+        bar(b,-half,roof,rearZ,half,roof,rearZ,.025f,steel);
+        if(level>=3)
+            bar(b,-half,roof,frontZ,half,roof,frontZ,.021f,steel);
+        if(level>=5) {
+            bar(b,-half,.83f,rearZ+.15f,half,roof,rearZ,.022f,steel);
+            bar(b,half,.83f,rearZ+.15f,-half,roof,rearZ,.022f,steel);
+        }
+        return b;
+    }
+
+    private Builder buildTrafficScars(int type) {
+        Builder b=new Builder();
+        float side=type==1?1.004f:type==2?.971f:.948f;
+        float hoodZ=type==1?-1.64f:type==2?-1.70f:-1.70f;
+        float hoodY=type==1?pickupTop(0,hoodZ)[1]
+                :type==2?coupeTop(0,hoodZ)[1]:bodyTop(0,hoodZ)[1];
+        for(float sign:new float[]{-1f,1f}) {
+            // Narrow, uneven scrape ribbons are shared safely by damaged NPCs.
+            b.quad(p(sign*side,.72f,-.27f),p(sign*(side+.005f),.735f,-.27f),
+                    p(sign*(side+.006f),.84f,.43f),p(sign*side,.825f,.43f),
+                    0xFF495354,.85f,.08f);
+            b.quad(p(sign*side,.69f,.04f),p(sign*(side+.006f),.703f,.04f),
+                    p(sign*(side+.006f),.77f,.62f),p(sign*side,.755f,.62f),
+                    0xFF8A9290,.78f,.26f);
+            b.quad(p(sign*.19f,hoodY+.038f,hoodZ-.31f),
+                    p(sign*.205f,hoodY+.039f,hoodZ-.31f),
+                    p(sign*.43f,hoodY+.044f,hoodZ+.19f),
+                    p(sign*.41f,hoodY+.044f,hoodZ+.19f),
+                    0xFF4A5557,.80f,.13f);
+        }
+        return b;
+    }
+
+    private Builder buildPanelScars(int type,int panel) {
+        Builder b=new Builder();
+        int crease=0xFF495659, highlight=0xFF9AA5A1;
+        if(panel==0) {
+            float y=type==1?1.800f:type==2?1.480f:1.664f;
+            float z0=type==1?-.43f:type==2?-.13f:-.39f;
+            float z1=type==1?.34f:type==2?.34f:.36f;
+            b.quad(p(-.32f,y,z0),p(-.301f,y+.001f,z0),
+                    p(.16f,y+.002f,z1),p(.14f,y+.001f,z1),crease,.82f,.12f);
+            b.quad(p(.08f,y,z0+.13f),p(.095f,y+.001f,z0+.13f),
+                    p(.39f,y+.003f,z1-.10f),p(.372f,y+.002f,z1-.10f),
+                    highlight,.66f,.28f);
+            b.quad(p(.14f,y,z1),p(.16f,y,z1),
+                    p(.36f,y+.002f,z1+.055f),p(.35f,y+.001f,z1+.055f),
+                    crease,.75f,.12f);
+        } else if(panel==1 || panel==2) {
+            float sign=panel==1?-1f:1f;
+            float x=type==1?1.003f:type==2?.971f:.951f;
+            b.quad(p(sign*x,.74f,-.40f),p(sign*(x+.006f),.754f,-.40f),
+                    p(sign*(x+.009f),1.01f,.35f),p(sign*x,.994f,.35f),
+                    crease,.88f,.11f);
+            b.quad(p(sign*x,.89f,-.51f),p(sign*(x+.008f),.904f,-.51f),
+                    p(sign*(x+.010f),.80f,.52f),p(sign*x,.786f,.52f),
+                    highlight,.70f,.22f);
+            b.quad(p(sign*x,.77f,.04f),p(sign*(x+.008f),.78f,.04f),
+                    p(sign*(x+.010f),.86f,.58f),p(sign*x,.85f,.58f),
+                    crease,.69f,.13f);
+        } else if(type==1) {
+            float z=2.641f;
+            for(float side:new float[]{-1f,1f}) {
+                b.quad(p(side*.20f,.82f,z),p(side*.22f,.82f,z),
+                        p(side*.54f,.92f,z),p(side*.52f,.92f,z),
+                        crease,.87f,.11f);
+            }
+        } else {
+            float z=type==2?1.91f:1.83f;
+            float y=type==2?coupeTop(0,z)[1]+.024f:bodyTop(0,z)[1]+.023f;
+            b.quad(p(-.48f,y,z-.22f),p(-.463f,y,z-.22f),
+                    p(.21f,y+.003f,z+.22f),p(.19f,y+.003f,z+.22f),
+                    crease,.84f,.11f);
+            b.quad(p(.03f,y,z-.20f),p(.043f,y,z-.20f),
+                    p(.47f,y+.003f,z+.12f),p(.456f,y+.003f,z+.12f),
+                    highlight,.69f,.28f);
+        }
+        return b;
+    }
+
+    /** A short square-section tube used for installed bracing and pressure plumbing. */
+    private static void bar(Builder b,float ax,float ay,float az,
+                            float bx,float by,float bz,float radius,int color) {
+        float dx=bx-ax,dy=by-ay,dz=bz-az;
+        float length=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
+        if(length<1e-5f) return;
+        dx/=length;dy/=length;dz/=length;
+        float ux,uy,uz;
+        if(Math.abs(dy)>.88f) { ux=0f;uy=dz;uz=-dy; }
+        else { ux=-dz;uy=0f;uz=dx; }
+        float ul=(float)Math.sqrt(ux*ux+uy*uy+uz*uz);
+        ux=ux/ul*radius;uy=uy/ul*radius;uz=uz/ul*radius;
+        float vx=(dy*uz-dz*uy),vy=(dz*ux-dx*uz),vz=(dx*uy-dy*ux);
+        float[][] front={p(ax+ux+vx,ay+uy+vy,az+uz+vz),
+                p(ax-ux+vx,ay-uy+vy,az-uz+vz),
+                p(ax-ux-vx,ay-uy-vy,az-uz-vz),
+                p(ax+ux-vx,ay+uy-vy,az+uz-vz)};
+        float[][] back={p(bx+ux+vx,by+uy+vy,bz+uz+vz),
+                p(bx-ux+vx,by-uy+vy,bz-uz+vz),
+                p(bx-ux-vx,by-uy-vy,bz-uz-vz),
+                p(bx+ux-vx,by+uy-vy,bz+uz-vz)};
+        for(int i=0;i<4;i++) b.quad(front[i],front[(i+1)&3],
+                back[(i+1)&3],back[i],color,1,.63f);
+        b.quad(front[3],front[2],front[1],front[0],color,1,.45f);
+        b.quad(back[0],back[1],back[2],back[3],color,1,.45f);
+    }
+
+    private Builder buildBrakeLights(int type) {
+        Builder b=new Builder();
+        for(float side:new float[]{-1f,1f}) {
+            if(type==1) {
+                b.box(side*.78f,.78f,2.626f,.22f,.38f,.026f,
+                        0xFFFF5750,.72f);
+                b.box(side*.78f,.88f,2.644f,.13f,.13f,.013f,
+                        0xFFFFA66D,.86f);
+            } else if(type==2) {
+                b.box(side*.58f,.805f,2.463f,.42f,.08f,.026f,
+                        0xFFFF4946,.77f);
+                b.box(side*.58f,.805f,2.480f,.30f,.025f,.014f,
+                        0xFFFF9A79,.89f);
+            } else {
+                b.box(side*.63f,.82f,2.449f,.32f,.16f,.026f,
+                        0xFFFF4D4A,.73f);
+                b.box(side*.63f,.82f,2.466f,.23f,.035f,.014f,
+                        0xFFFFA377,.87f);
+            }
+        }
+        return b;
+    }
+
+    private Builder buildRunningTailLights(int type) {
+        Builder b = new Builder();
+        for (float side : new float[]{-1f, 1f}) {
+            float x = type == 2 ? .58f : type == 1 ? .78f : .63f;
+            float y = type == 2 ? .805f : type == 1 ? .79f : .82f;
+            float z = type == 2 ? 2.487f : type == 1 ? 2.653f : 2.475f;
+            float width = type == 2 ? .28f : .18f;
+            b.box(side * x, y, z, width, .035f, .009f,
+                    0xFFFF5A52, .76f);
+            b.box(side * x, y + .017f, z + .007f,
+                    width * .78f, .010f, .005f,
+                    0xFFFFA47F, .84f);
+        }
+        return b;
+    }
+
+    private Builder buildLitHeadlight(int type, float side) {
+        Builder b = new Builder();
+        if (type == 1) {
+            b.quad(p(side * .43f, .81f, -2.542f),
+                    p(side * .77f, .81f, -2.524f),
+                    p(side * .78f, 1.02f, -2.424f),
+                    p(side * .40f, 1.02f, -2.454f),
+                    0xFFFFF8DC, 1f, .98f);
+        } else if (type == 2) {
+            b.quad(p(side * .33f, .79f, -2.492f),
+                    p(side * .79f, .76f, -2.434f),
+                    p(side * .79f, .86f, -2.374f),
+                    p(side * .34f, .86f, -2.454f),
+                    0xFFFFF8DC, 1f, .98f);
+        } else {
+            b.quad(p(side * .49f, .78f, -2.469f),
+                    p(side * .81f, .76f, -2.432f),
+                    p(side * .78f, .96f, -2.332f),
+                    p(side * .43f, .94f, -2.392f),
+                    0xFFFFF8DC, 1f, .98f);
+        }
+        return b;
+    }
+
+    private Builder buildInstrumentBacklight(int type) {
+        Builder b = new Builder();
+        float drop = dashboardDrop(type);
+        float gaugeY = 1.265f - drop;
+        gaugeDial(b, -.49f, gaugeY, -.455f,
+                320f, 10f, 80f, Float.POSITIVE_INFINITY);
+        gaugeDial(b, -.255f, gaugeY, -.455f,
+                tachometerLimit(type) / 1000f, .25f, 2f,
+                (type == 1 ? 6200f : type == 2 ? 7600f : 7200f) / 1000f);
+        int accent = type == 2 ? 0xFF78C6DE
+                : type == 1 ? 0xFFE2BD81 : 0xFF89E2D7;
+        b.box(.285f, 1.17f - drop, -.450f,
+                .114f, .048f, .004f, 0xFF347686, .42f);
+        for (int i = 0; i < 4; i++)
+            b.box(.25f, 1.185f - drop - i * .010f, -.443f,
+                    .040f, .0017f, .001f,
+                    i == 0 ? accent : 0xFFB6E4E1, .64f);
+        b.box(.51f, 1.127f - drop, -.448f,
+                .28f, .006f, .003f, accent, .50f);
+        return b;
+    }
+
+    private Builder buildVariantGlassCracks(int type) {
+        Builder b=new Builder();
+        float lowY=type==1?1.14f:1.05f, highY=type==1?1.72f:1.42f;
+        float lowZ=type==1?-1.13f:-.99f, highZ=type==1?-.59f:-.25f;
+        float cx=.12f,cy=mix(lowY,highY,.52f);
+        float[][] endpoints={{-.52f,.88f},{-.66f,.45f},{-.25f,.13f},
+                {.36f,.12f},{.65f,.45f},{.53f,.90f},{-.12f,.91f}};
+        for(float[] end:endpoints) {
+            float y=mix(lowY,highY,end[1]);
+            float mx=mix(cx,end[0],.55f)+.022f;
+            float my=mix(cy,y,.55f)+.015f;
+            variantGlassLine(b,cx,cy,mx,my,lowY,highY,lowZ,highZ);
+            variantGlassLine(b,mx,my,end[0],y,lowY,highY,lowZ,highZ);
+        }
+        return b;
+    }
+
+    private static void variantGlassLine(Builder b,float x0,float y0,float x1,float y1,
+                                         float lowY,float highY,float lowZ,float highZ) {
+        float dx=x1-x0,dy=y1-y0;
+        float length=(float)Math.sqrt(dx*dx+dy*dy)+1e-5f;
+        float ox=-dy/length*.0038f,oy=dx/length*.0038f;
+        float z0=mix(lowZ,highZ,clamp((y0-lowY)/(highY-lowY),0f,1f))-.011f;
+        float z1=mix(lowZ,highZ,clamp((y1-lowY)/(highY-lowY),0f,1f))-.011f;
+        b.quad(p(x0-ox,y0-oy,z0),p(x0+ox,y0+oy,z0),
+                p(x1+ox,y1+oy,z1),p(x1-ox,y1-oy,z1),0xFFDDEDEF,.78f,.31f);
+    }
+
+    private Builder buildTrim() {
+        Builder b=new Builder();
+        int dark=0xFF182832, rubber=0xFF202426, silver=0xFFBBC6C5;
+        // LED running lamps, faceted headlight housings, grille, fog lights.
+        for(float s:new float[]{-1,1}) {
+            b.quad(p(s*.49f,.78f,-2.447f),p(s*.81f,.76f,-2.41f),p(s*.78f,.96f,-2.31f),p(s*.43f,.94f,-2.37f),0xFFE9F2E3,1,.95f);
+            b.box(s*.65f,.55f,-2.445f,.22f,.10f,.04f,0xFFE5C875,.8f);
+            b.quad(p(s*.48f,.77f,2.43f),p(s*.82f,.75f,2.40f),p(s*.78f,.95f,2.31f),p(s*.44f,.94f,2.38f),0xFFBE3F42,1,.85f);
+            b.box(s*.89f,1.11f,-.65f,.18f,.08f,.34f,dark,.6f);
+            b.box(s*.40f,.89f,2.441f,.26f,.045f,.028f,0xFFE1E1D1,.5f);
+            for(float z:new float[]{-.55f,.66f}) b.box(s*.928f,.94f,z,.035f,.034f,.24f,silver,.7f);
+            // Door grooves, belt trim and wheel-arch dark liners.
+            b.box(s*.931f,1.125f,.02f,.020f,.012f,1.99f,dark,.1f);
+            b.box(s*.935f,.72f,.05f,.020f,.012f,1.55f,0xFF75898C,.3f);
+            b.box(s*.937f,.76f,.08f,.017f,.71f,.014f,dark,.08f);
+            for(float wz:new float[]{-1.47f,1.43f}) {
+                for(int i=0;i<12;i++) {
+                    float a=(float)(Math.PI*i/11), c=(float)(Math.PI*(i+1)/11);
+                    float[] p1=p(s*.942f,.43f+.55f*(float)Math.sin(a),wz-.61f*(float)Math.cos(a));
+                    float[] p2=p(s*.942f,.43f+.55f*(float)Math.sin(c),wz-.61f*(float)Math.cos(c));
+                    b.quad(p1,p2,p(p2[0]+s*.012f,p2[1]-.035f,p2[2]),p(p1[0]+s*.012f,p1[1]-.035f,p1[2]),dark,1,.15f);
+                }
+            }
+        }
+        b.box(0,.64f,-2.467f,.96f,.23f,.045f,dark,.25f);
+        for(int i=-4;i<=4;i++) b.box(i*.095f,.64f,-2.495f,.012f,.21f,.012f,0xFF789194,.45f);
+        b.box(0,.65f,2.465f,.52f,.16f,.02f,0xFFDCDFD5,.1f);
+        b.box(0,.97f,-1.70f,.015f,.015f,.92f,0xFF8DA4AA,.6f);
+        b.box(0,.98f,1.70f,.018f,.018f,.90f,0xFF8DA4AA,.6f);
+        // Brake discs and the underbody are visible through wheel gaps.
+        b.box(0,.45f,0,1.34f,.10f,3.78f,0xFF303735,.08f);
+        return b;
+    }
+
+    /** Opaque fractured lens overlays the existing lamp after a nearby hit. */
+    private static Builder buildDamagedHeadlight(int type, float side) {
+        float[][] outline;
+        if (type == 1) {
+            outline = new float[][] {
+                    {side * .43f, .81f, -2.518f},
+                    {side * .77f, .81f, -2.50f},
+                    {side * .78f, 1.02f, -2.40f},
+                    {side * .40f, 1.02f, -2.43f}
+            };
+        } else if (type == 2) {
+            outline = new float[][] {
+                    {side * .33f, .79f, -2.47f},
+                    {side * .79f, .76f, -2.41f},
+                    {side * .79f, .86f, -2.35f},
+                    {side * .34f, .86f, -2.43f}
+            };
+        } else {
+            outline = new float[][] {
+                    {side * .49f, .78f, -2.447f},
+                    {side * .81f, .76f, -2.41f},
+                    {side * .78f, .96f, -2.31f},
+                    {side * .43f, .94f, -2.37f}
+            };
+        }
+        for (float[] corner : outline) corner[2] -= .016f;
+        float[] a = outline[0], b = outline[1], c = outline[2], d = outline[3];
+        Builder broken = new Builder();
+        broken.quad(p(a[0], a[1], a[2]), p(b[0], b[1], b[2]),
+                p(c[0], c[1], c[2]), p(d[0], d[1], d[2]),
+                0xFF263238, 1f, .13f);
+        broken.tri(p(a[0], a[1], a[2] - .006f),
+                p(mix(a[0], b[0], .29f), mix(a[1], b[1], .29f),
+                        mix(a[2], b[2], .29f) - .006f),
+                p(mix(a[0], d[0], .35f), mix(a[1], d[1], .35f),
+                        mix(a[2], d[2], .35f) - .006f),
+                0xFF87999A, 1f, .24f);
+        broken.tri(p(c[0], c[1], c[2] - .006f),
+                p(mix(c[0], b[0], .24f), mix(c[1], b[1], .24f),
+                        mix(c[2], b[2], .24f) - .006f),
+                p(mix(c[0], d[0], .28f), mix(c[1], d[1], .28f),
+                        mix(c[2], d[2], .28f) - .006f),
+                0xFF667B7E, 1f, .15f);
+        return broken;
+    }
+
+    private Builder buildBumper(boolean front) {
+        Builder b = new Builder();
+        float z = front ? -2.49f : 2.49f;
+        b.box(0,.41f,z,1.48f,.09f,.16f,0xFF303B40,.25f);
+        b.box(0,.51f,z + (front ? -.032f : .032f),1.23f,.045f,.045f,0xFF879A9D,.55f);
+        for (float side : new float[]{-1f,1f})
+            b.box(side*.66f,.43f,z + (front ? -.07f : .07f),.13f,.17f,.055f,0xFF1C282E,.15f);
+        return b;
+    }
+
+    private Builder buildGlassCracks() {
+        Builder b = new Builder();
+        // Small opaque hairline facets lie just ahead of the windshield surface.
+        float cx=.16f, cy=1.38f;
+        float[][] ends={{-.52f,1.58f},{-.70f,1.29f},{-.26f,1.14f},{.38f,1.15f},{.66f,1.28f},{.55f,1.56f},{-.15f,1.59f}};
+        for (float[] end : ends) {
+            float mx=mix(cx,end[0],.53f)+.035f;
+            float my=mix(cy,end[1],.53f)+.02f;
+            glassLine(b,cx,cy,mx,my);
+            glassLine(b,mx,my,end[0],end[1]);
+        }
+        glassLine(b,-.22f,1.33f,.29f,1.44f);
+        glassLine(b,.29f,1.44f,.50f,1.37f);
+        return b;
+    }
+
+    private static void glassLine(Builder b,float x0,float y0,float x1,float y1) {
+        float dx=x1-x0,dy=y1-y0;
+        float len=(float)Math.sqrt(dx*dx+dy*dy)+1e-5f;
+        float ox=-dy/len*.0037f, oy=dx/len*.0037f;
+        float z0=-.96f+(y0-1.13f)*(.35f/.48f)-.009f;
+        float z1=-.96f+(y1-1.13f)*(.35f/.48f)-.009f;
+        b.quad(p(x0-ox,y0-oy,z0),p(x0+ox,y0+oy,z0),
+                p(x1+ox,y1+oy,z1),p(x1-ox,y1-oy,z1),0xFFDDEDEF,.74f,.34f);
+    }
+
+    private Builder buildInterior(int type) {
+        Builder b=new Builder();
+        int charcoal=0xFF263237, leather=0xFF354449;
+        int accent=type==2?0xFF74B5C4:type==1?0xFFC9A879:0xFF80C8C7;
+        float drop=dashboardDrop(type);
+        float floorFront=type==1?-1.13f:type==2?-.99f:-.96f;
+        float floorRear=type==1?.67f:type==2?1.49f:1.06f;
+        // The passenger aperture needs a real floor and footwell. These sit
+        // below the sill and leave the hood and road visible through the glass.
+        b.box(0,.56f,(floorFront+floorRear)*.5f,1.47f,.07f,
+                floorRear-floorFront,0xFF171E22,.06f);
+        b.box(0,.605f,floorFront+.32f,1.32f,.026f,.55f,
+                0xFF242D31,.035f);
+        for(float x:new float[]{-.51f,-.26f}) {
+            b.box(x,.64f,floorFront+.18f,.12f,.09f,.025f,
+                    0xFF6C797B,.52f);
+            b.box(x,.645f,floorFront+.162f,.095f,.013f,.006f,
+                    0xFF20292D,.07f);
+        }
+        b.box(0,1.07f-drop,-.66f,1.43f,.16f,.36f,charcoal,.13f);
+        b.box(0,1.19f-drop,-.70f,1.41f,.10f,.29f,0xFF1A252B,.10f);
+        b.quad(p(-.70f,1.16f-drop,-.48f),p(.70f,1.16f-drop,-.48f),
+                p(.70f,1.23f-drop,-.86f),p(-.70f,1.23f-drop,-.86f),
+                0xFF333F43,1,.19f);
+        b.quad(p(-.67f,1.178f-drop,-.48f),p(.67f,1.178f-drop,-.48f),
+                p(.67f,1.182f-drop,-.485f),p(-.67f,1.182f-drop,-.485f),
+                accent,1,.34f);
+        b.box(-.38f,1.235f-drop,-.52f,.51f,.285f,.11f,0xFF142127,.25f);
+        b.box(.28f,1.17f-drop,-.52f,.31f,.19f,.09f,0xFF1B2529,.2f);
+        b.box(0,1.26f-drop,-.72f,1.40f,.035f,.30f,0xFF2F3A3D,.12f);
+        // Gauges face the driver at the rear of the dash. Their old plane was
+        // on the windshield side of the opaque fascia and could not be seen.
+        b.box(-.38f,1.35f-drop,-.51f,.51f,.026f,.10f,0xFF151F24,.12f);
+        b.box(-.35f,1.18f-drop,-.70f,.09f,.10f,.25f,0xFF172329,.12f);
+        b.box(0,1.00f-drop,-.457f,1.38f,.11f,.030f,0xFF4D5758,.07f);
+        float gaugeY=1.265f-drop;
+        gaugeDial(b,-.49f,gaugeY,-.457f,320f,10f,80f,Float.POSITIVE_INFINITY);
+        gaugeDial(b,-.255f,gaugeY,-.457f,
+                tachometerLimit(type)/1000f,.25f,2f,
+                (type==1?6200f:type==2?7600f:7200f)/1000f);
+        // The readout sits within the speed dial and remains readable when
+        // the separate HUD speedometer is hidden in cockpit view.
+        b.box(-.49f,gaugeY-.035f,-.449f,.056f,.030f,.003f,0xFF07161B,.14f);
+        b.box(-.49f,gaugeY-.018f,-.450f,.051f,.0013f,.002f,accent,.58f);
+        gaugeText(b,"KM/H",-.49f,gaugeY-.012f,-.451f,.00125f,0xFFA9D2D0);
+        b.box(-.255f,gaugeY-.041f,-.449f,.040f,.031f,.003f,
+                0xFF07161B,.14f);
+        gaugeText(b,"RPM",-.255f,gaugeY-.008f,-.452f,.00155f,0xFFA9D2D0);
+        gaugeText(b,"X1000",-.255f,gaugeY-.021f,-.452f,.00112f,0xFF91AFB4);
+        // The column reaches the wheel hub without swallowing its lower rim.
+        bar(b,-.35f,1.08f-drop,-.49f,-.35f,steeringWheelY(type),-.31f,
+                .027f,0xFF3B494F);
+        for(float side:new float[]{-1f,1f})
+            bar(b,-.35f,steeringWheelY(type)+.015f,-.36f,
+                    -.35f+side*.15f,steeringWheelY(type)+.015f,-.35f,
+                    .009f,0xFF77898C);
+        // Center vents, audio/climate stack and tactile console controls.
+        for(float x:new float[]{-.03f,.08f}) for(int i=0;i<4;i++)
+            b.box(x,1.225f-drop-i*.018f,-.468f,.085f,.008f,.012f,0xFF728388,.28f);
+        for(int i=0;i<3;i++) b.box(.27f,1.04f-drop-i*.045f,-.464f,.11f,.013f,.012f,0xFF59696B,.32f);
+        b.box(.285f,1.17f-drop,-.472f,.14f,.075f,.008f,
+                0xFF1C343A,.27f);
+        b.box(.285f,1.17f-drop,-.461f,.116f,.050f,.006f,
+                0xFF366572,.54f);
+        for(int i=0;i<4;i++)
+            b.box(.25f,1.187f-drop-i*.010f,-.457f,.041f,.002f,.001f,
+                    i==0?accent:0xFFB0D0CE,.66f);
+        b.box(.28f,.985f-drop,-.460f,.29f,.016f,.015f,0xFF566467,.26f);
+        for(float x:new float[]{.20f,.28f,.36f})
+            b.cylinder(x,.962f-drop,-.453f,.014f,.009f,12,
+                    0xFF77878A,false,.54f);
+        // The passenger fascia is a separate padded volume, not a flat
+        // continuation of the instrument panel.
+        b.box(.51f,1.08f-drop,-.481f,.33f,.11f,.036f,0xFF202D33,.18f);
+        b.box(.51f,1.127f-drop,-.458f,.29f,.008f,.006f,accent,.28f);
+        b.box(.51f,1.02f-drop,-.459f,.12f,.018f,.007f,0xFF788688,.49f);
+        for(float x:new float[]{-.62f,.58f}) {
+            b.box(x,1.185f-drop,-.463f,.10f,.065f,.010f,0xFF111D22,.10f);
+            for(int slit=0;slit<3;slit++)
+                b.box(x,1.205f-drop-slit*.018f,-.456f,.08f,.003f,.004f,
+                        0xFF7B9297,.34f);
+        }
+        b.box(.05f,.85f,-.35f,.27f,.13f,.64f,0xFF222D31,.09f);
+        b.box(.05f,.928f,-.35f,.215f,.014f,.55f,0xFF59686B,.34f);
+        b.cylinder(.05f,.98f,-.39f,.029f,.16f,10,0xFF707B7D,false,.55f);
+        b.cylinder(.05f,1.08f,-.39f,.052f,.055f,10,0xFF2B353A,false,.26f);
+        for(float z:new float[]{-.17f,-.06f})
+            b.cylinder(.05f,.939f,z,.028f,.007f,10,0xFF131C20,false,.10f);
+        b.box(0,.82f,.31f,.23f,.29f,type==1?.78f:type==2?1.12f:1.37f,
+                0xFF1B272C,.08f);
+        appendCabinModelDetails(b,type,drop,accent);
+        for(float x:new float[]{-.40f,.40f}) {
+            appendCabinSeat(b,type,x,false,leather,charcoal);
+            if(type!=1) appendCabinSeat(b,type,x,true,leather,charcoal);
+        }
+        // Low side trim and armrests frame the driver without filling the windshield.
+        for(float side:new float[]{-1f,1f}) {
+            b.box(side*.79f,1.03f,.05f,.085f,.26f,type==1?1.30f:1.56f,
+                    0xFF26343A,.08f);
+            b.box(side*.73f,1.08f,-.06f,.12f,.055f,.51f,0xFF4D5D60,.17f);
+            b.box(side*.80f,1.17f,.44f,.045f,.065f,.18f,0xFF9CAEB0,.52f);
+            b.box(side*.762f,1.28f,-.31f,.07f,.075f,.76f,
+                    0xFF34454A,.12f);
+            b.box(side*.735f,1.15f,-.12f,.018f,.028f,.23f,
+                    0xFF9AA9AA,.43f);
+            b.box(side*.725f,1.12f,.14f,.018f,.024f,.08f,
+                    0xFF1B252A,.14f);
+            b.box(side*.745f,.965f,-.24f,.028f,.18f,.46f,
+                    0xFF334249,.10f);
+            b.box(side*.730f,1.10f,-.26f,.022f,.018f,.23f,
+                    accent,.30f);
+            b.cylinder(side*.725f,.86f,.25f,.083f,.012f,18,
+                    0xFF1A252A,true,.15f);
+            b.cylinder(side*.713f,.86f,.25f,.055f,.014f,18,
+                    0xFF56686D,true,.37f);
+            for(int notch=0;notch<8;notch++) {
+                float angle=(float)(notch*Math.PI/4);
+                b.box(side*.704f,.86f+(float)Math.sin(angle)*.04f,
+                        .25f+(float)Math.cos(angle)*.04f,
+                        .003f,.005f,.005f,0xFF24363D,.04f);
+            }
+        }
+        bar(b,.64f,type==2?1.31f:1.44f,.32f,
+                .29f,type==2?.83f:.91f,.045f,.015f,0xFF9EADB0);
+        b.box(.29f,type==2?.83f:.91f,.045f,.07f,.045f,.035f,
+                0xFF263138,.17f);
+        float roofY=type==1?1.696f:type==2?1.400f:1.608f;
+        float roofFront=type==1?-.54f:type==2?-.20f:-.57f;
+        float roofRear=type==1?.41f:type==2?.42f:.57f;
+        float roofHalf=type==2?.53f:.59f;
+        // Thin header and perimeter rails keep the roof structure legible
+        // without a ceiling sheet projecting across most of the windshield.
+        b.box(0,roofY-.010f,roofFront+.026f,roofHalf*2f,.040f,.072f,
+                0xFF202A2F,.10f);
+        b.box(0,roofY-.010f,roofRear-.030f,roofHalf*2f,.043f,.078f,
+                0xFF202A2F,.08f);
+        for(float side:new float[]{-1f,1f})
+            b.box(side*(roofHalf-.018f),roofY-.012f,
+                    (roofFront+roofRear)*.5f,.047f,.043f,
+                    roofRear-roofFront,0xFF27343A,.12f);
+        b.box(0,roofY-.008f,.13f,.17f,.012f,.10f,0xFF545F61,.17f);
+        return b;
+    }
+
+    private static void appendCabinModelDetails(Builder b,int type,
+                                                 float drop,int accent) {
+        float dash=1.12f-drop;
+        if(type==0) {
+            // Sedan: a recessed landscape screen and tactile climate dials.
+            b.box(.27f,dash+.005f,-.458f,.30f,.125f,.008f,
+                    0xFF0E1A20,.18f);
+            b.box(.27f,dash+.008f,-.452f,.258f,.087f,.004f,
+                    0xFF34515B,.34f);
+            b.box(.27f,dash+.042f,-.447f,.205f,.003f,.003f,
+                    accent,.64f);
+            for(float x:new float[]{.20f,.34f}) {
+                b.cylinder(x,dash-.118f,-.442f,.032f,.012f,16,
+                        0xFF899799,false,.66f);
+                b.cylinder(x,dash-.118f,-.435f,.018f,.012f,14,
+                        0xFF25343B,false,.18f);
+            }
+            b.box(.50f,dash-.012f,-.443f,.28f,.012f,.006f,
+                    0xFFB2AB8C,.38f);
+        } else if(type==1) {
+            // Pickup: blocky vent bezels, a broad center display and grab rail.
+            b.box(.23f,dash+.022f,-.458f,.32f,.16f,.012f,
+                    0xFF111F24,.19f);
+            b.box(.23f,dash+.022f,-.450f,.27f,.12f,.006f,
+                    0xFF345F69,.43f);
+            for(int row=0;row<3;row++)
+                b.box(.23f,dash+.046f-row*.028f,-.443f,.18f,.004f,.002f,
+                        row==0?accent:0xFF8FABAA,.51f);
+            bar(b,.42f,dash-.09f,-.40f,.66f,dash-.09f,-.40f,
+                    .018f,0xFF9A9B8D);
+            for(float x:new float[]{-.02f,.51f})
+                for(int slit=0;slit<5;slit++)
+                    b.box(x,dash+.060f-slit*.018f,-.446f,.078f,.006f,.006f,
+                            0xFF829295,.30f);
+        } else {
+            // Coupe: narrow driver display, three drive-mode keys and stitched
+            // dash edging stay low enough to preserve the windshield view.
+            b.box(.25f,dash+.012f,-.456f,.29f,.10f,.008f,
+                    0xFF0D1C22,.20f);
+            b.box(.25f,dash+.012f,-.449f,.245f,.066f,.004f,
+                    0xFF284C5A,.51f);
+            for(int i=0;i<3;i++)
+                b.box(.18f+i*.072f,dash-.102f,-.441f,
+                        .043f,.024f,.010f,i==1?accent:0xFF80969B,.48f);
+            b.cylinder(.06f,dash-.105f,-.437f,.029f,.018f,18,
+                    0xFFB6463B,false,.55f);
+            for(float x:new float[]{-.57f,-.48f,-.39f,-.30f,-.21f})
+                b.box(x,dash+.103f,-.475f,.025f,.003f,.004f,
+                        0xFF779399,.21f);
+        }
+    }
+
+    /** The rear cushions and headrests stay below each body's sloped rear glass. */
+    private static void appendCabinSeat(Builder b,int type,float x,
+                                        boolean rear,int leather,int charcoal) {
+        CabinSeatLayout.Seat seat=CabinSeatLayout.seat(type,rear);
+        float z=seat.z,cushionY=seat.cushionY,backY=seat.backY;
+        float backHeight=seat.backHeight,headY=seat.headY;
+        float headHeight=seat.headHeight,backZ=seat.backZ,headZ=seat.headZ;
+        float cushionWidth=rear?.47f:.52f;
+        float cushionDepth=rear?.47f:.54f;
+        // A beveled cushion, tapered shoulder shell and raised side bolsters
+        // read as a real seat through tinted glass instead of stacked slabs.
+        b.box(x,cushionY,z,cushionWidth,.15f,cushionDepth,leather,.09f);
+        b.quad(p(x-cushionWidth*.41f,cushionY+.079f,z-cushionDepth*.44f),
+                p(x+cushionWidth*.41f,cushionY+.079f,z-cushionDepth*.44f),
+                p(x+cushionWidth*.48f,cushionY+.076f,z+cushionDepth*.40f),
+                p(x-cushionWidth*.48f,cushionY+.076f,z+cushionDepth*.40f),
+                0xFF59676A,1f,.15f);
+        for(float side:new float[]{-1f,1f}) {
+            b.box(x+side*cushionWidth*.44f,cushionY+.065f,z,
+                    .06f,.065f,cushionDepth*.88f,0xFF34454A,.12f);
+            b.box(x+side*.15f,.73f,z,.025f,.10f,cushionDepth*.8f,
+                    0xFF4A5658,.18f);
+        }
+        float lowerY=backY-backHeight*.5f;
+        float upperY=backY+backHeight*.5f;
+        float lowerHalf=rear?.205f:.225f;
+        float upperHalf=rear?.145f:.165f;
+        float frontLower=backZ-.068f,frontUpper=backZ+.015f;
+        float rearLower=backZ+.068f,rearUpper=backZ+.080f;
+        b.quad(p(x-lowerHalf,lowerY,frontLower),p(x+lowerHalf,lowerY,frontLower),
+                p(x+upperHalf,upperY,frontUpper),p(x-upperHalf,upperY,frontUpper),
+                leather,1f,.10f);
+        float insertLower=lowerHalf*.69f,insertUpper=upperHalf*.73f;
+        b.quad(p(x-insertLower,lowerY+.07f,frontLower-.003f),
+                p(x+insertLower,lowerY+.07f,frontLower-.003f),
+                p(x+insertUpper,upperY-.055f,frontUpper-.004f),
+                p(x-insertUpper,upperY-.055f,frontUpper-.004f),
+                rear?0xFF45575B:0xFF43575A,1f,.13f);
+        if(type==2 && !rear)
+            for(float side:new float[]{-1f,1f})
+                b.box(x+side*.086f,upperY-.065f,frontUpper-.010f,
+                        .034f,.043f,.008f,0xFF17262B,.08f);
+        b.quad(p(x+lowerHalf,lowerY,rearLower),p(x-lowerHalf,lowerY,rearLower),
+                p(x-upperHalf,upperY,rearUpper),p(x+upperHalf,upperY,rearUpper),
+                charcoal,1f,.09f);
+        for(float side:new float[]{-1f,1f}) {
+            b.quad(p(x+side*lowerHalf,lowerY,frontLower),
+                    p(x+side*lowerHalf,lowerY,rearLower),
+                    p(x+side*upperHalf,upperY,rearUpper),
+                    p(x+side*upperHalf,upperY,frontUpper),
+                    0xFF34454A,1f,.13f);
+            b.box(x+side*(rear?.15f:.18f),backY-.035f,frontLower-.008f,
+                    .035f,backHeight*.58f,.025f,0xFF3E5054,.11f);
+            bar(b,x+side*.075f,upperY-.01f,headZ,
+                    x+side*.075f,headY-headHeight*.44f,headZ,
+                    .011f,0xFF9AABAC);
+        }
+        b.quad(p(x-upperHalf,upperY,frontUpper),p(x+upperHalf,upperY,frontUpper),
+                p(x+upperHalf,upperY,rearUpper),p(x-upperHalf,upperY,rearUpper),
+                charcoal,1f,.09f);
+        // The shallow faceted pad leaves clearance under the rear window and
+        // avoids hiding the driver's eye inside the front headrest.
+        float headHalf=rear?.115f:.125f;
+        float headFront=headZ-.060f,headRear=headZ+.060f;
+        float headBottom=headY-headHeight*.5f,headTop=headY+headHeight*.5f;
+        b.quad(p(x-headHalf*.83f,headBottom,headFront),
+                p(x+headHalf*.83f,headBottom,headFront),
+                p(x+headHalf,headTop-.020f,headFront+.013f),
+                p(x-headHalf,headTop-.020f,headFront+.013f),leather,1f,.10f);
+        b.quad(p(x-headHalf,headTop-.020f,headFront+.013f),
+                p(x+headHalf,headTop-.020f,headFront+.013f),
+                p(x+headHalf*.75f,headTop,headRear-.012f),
+                p(x-headHalf*.75f,headTop,headRear-.012f),
+                charcoal,1f,.13f);
+        b.quad(p(x+headHalf*.83f,headBottom,headRear),
+                p(x-headHalf*.83f,headBottom,headRear),
+                p(x-headHalf*.75f,headTop,headRear-.012f),
+                p(x+headHalf*.75f,headTop,headRear-.012f),
+                charcoal,1f,.08f);
+        for(float side:new float[]{-1f,1f})
+            b.quad(p(x+side*headHalf*.83f,headBottom,headFront),
+                    p(x+side*headHalf*.83f,headBottom,headRear),
+                    p(x+side*headHalf*.75f,headTop,headRear-.012f),
+                    p(x+side*headHalf,headTop-.020f,headFront+.013f),
+                    charcoal,1f,.08f);
+    }
+
+    /** The coupe's lower roof needs a lower dash to keep its forward sightline clear. */
+    private static float dashboardDrop(int type) {
+        return CockpitSightline.dashboardDrop(type);
+    }
+
+    /** Cabin-specific hub height keeps the rim below the driver's road view. */
+    private static float steeringWheelY(int type) {
+        return CockpitSightline.steeringWheelY(type);
+    }
+
+    private static void gaugeDial(Builder b,float x,float y,float z,
+                                  float fullScale,float tickStep,float labelStep,
+                                  float warningAt) {
+        final float faceRadius=.101f;
+        for(int i=0;i<40;i++) {
+            float a=(float)(i*Math.PI/20), c=(float)((i+1)*Math.PI/20);
+            float ca=(float)Math.cos(a),sa=(float)Math.sin(a);
+            float cb=(float)Math.cos(c),sb=(float)Math.sin(c);
+            b.tri(p(x,y,z),p(x+faceRadius*ca,y+faceRadius*sa,z),
+                    p(x+faceRadius*cb,y+faceRadius*sb,z),0xFF08171D,1,.12f);
+            b.quad(p(x+.100f*ca,y+.100f*sa,z+.001f),
+                    p(x+.107f*ca,y+.107f*sa,z+.001f),
+                    p(x+.107f*cb,y+.107f*sb,z+.001f),
+                    p(x+.100f*cb,y+.100f*sb,z+.001f),
+                    0xFF8A9EA3,1,.69f);
+            b.quad(p(x+.094f*ca,y+.094f*sa,z+.0015f),
+                    p(x+.097f*ca,y+.097f*sa,z+.0015f),
+                    p(x+.097f*cb,y+.097f*sb,z+.0015f),
+                    p(x+.094f*cb,y+.094f*sb,z+.0015f),
+                    0xFF29414A,1,.33f);
+        }
+        int tickCount=(int)Math.ceil(fullScale/tickStep);
+        int labelEvery=Math.max(1,Math.round(labelStep/tickStep));
+        for(int i=0;i<=tickCount;i++) {
+            float value=Math.min(fullScale,i*tickStep);
+            float radians=gaugeNeedleAngle(value,fullScale)/DEG;
+            float dx=-(float)Math.sin(radians),dy=(float)Math.cos(radians);
+            boolean numbered=i%labelEvery==0;
+            boolean major=i%(labelEvery/2)==0;
+            float inner=numbered?.080f:major?.085f:.091f;
+            int color=value>=warningAt?0xFFEC7157
+                    :numbered?0xFFE4EEEB:0xFF9EB5B9;
+            gaugeStroke(b,x+inner*dx,y+inner*dy,
+                    x+.097f*dx,y+.097f*dy,z+.003f,
+                    numbered?.0024f:major?.0018f:.0011f,color);
+            if(numbered) {
+                float labelRadius=.064f;
+                int printed=Math.round(value);
+                gaugeNumber(b,printed,x+labelRadius*dx,y+labelRadius*dy,
+                        z+.0038f,.014f,color);
+            }
+        }
+        b.box(x,y,z+.004f,.008f,.008f,.002f,0xFFB6C3C1,.47f);
+    }
+
+    private static final int[] GAUGE_DIGIT_MASKS = {
+            0x3F,0x06,0x5B,0x4F,0x66,0x6D,0x7D,0x07,0x7F,0x6F
+    };
+
+    private static void gaugeNumber(Builder b,int number,float x,float y,
+                                    float z,float height,int color) {
+        String value=Integer.toString(number);
+        float advance=height*.68f;
+        float start=x-(value.length()-1)*advance*.5f;
+        for(int i=0;i<value.length();i++)
+            gaugeDigit(b,value.charAt(i)-'0',start+i*advance,y,z,height,color);
+    }
+
+    private static void gaugeDigit(Builder b,int digit,float x,float y,
+                                   float z,float height,int color) {
+        int mask=GAUGE_DIGIT_MASKS[digit];
+        float halfWidth=height*.27f,halfHeight=height*.46f;
+        float thickness=height*.090f;
+        if((mask&0x01)!=0) gaugeStroke(b,x-halfWidth,y+halfHeight,
+                x+halfWidth,y+halfHeight,z,thickness,color);
+        if((mask&0x02)!=0) gaugeStroke(b,x+halfWidth,y+halfHeight,
+                x+halfWidth,y,z,thickness,color);
+        if((mask&0x04)!=0) gaugeStroke(b,x+halfWidth,y,
+                x+halfWidth,y-halfHeight,z,thickness,color);
+        if((mask&0x08)!=0) gaugeStroke(b,x-halfWidth,y-halfHeight,
+                x+halfWidth,y-halfHeight,z,thickness,color);
+        if((mask&0x10)!=0) gaugeStroke(b,x-halfWidth,y,
+                x-halfWidth,y-halfHeight,z,thickness,color);
+        if((mask&0x20)!=0) gaugeStroke(b,x-halfWidth,y+halfHeight,
+                x-halfWidth,y,z,thickness,color);
+        if((mask&0x40)!=0) gaugeStroke(b,x-halfWidth,y,
+                x+halfWidth,y,z,thickness,color);
+    }
+
+    private static void gaugeStroke(Builder b,float x0,float y0,float x1,
+                                    float y1,float z,float width,int color) {
+        float dx=x1-x0,dy=y1-y0;
+        float length=(float)Math.sqrt(dx*dx+dy*dy);
+        if(length<1e-6f) return;
+        float ox=-dy/length*width*.5f,oy=dx/length*width*.5f;
+        b.quad(p(x0-ox,y0-oy,z),p(x1-ox,y1-oy,z),
+                p(x1+ox,y1+oy,z),p(x0+ox,y0+oy,z),color,1,.22f);
+    }
+
+    private static void gaugeText(Builder b,String caption,float x,float y,
+                                  float z,float pixel,int color) {
+        float advance=pixel*6f;
+        float start=x-(caption.length()-1)*advance*.5f;
+        for(int i=0;i<caption.length();i++) {
+            String[] glyph;
+            switch(caption.charAt(i)) {
+                case 'K': glyph=new String[]{"10001","10010","10100","11000","10100","10010","10001"}; break;
+                case 'M': glyph=new String[]{"10001","11011","10101","10101","10001","10001","10001"}; break;
+                case 'N': glyph=new String[]{"10001","11001","10101","10011","10001","10001","10001"}; break;
+                case 'H': glyph=new String[]{"10001","10001","10001","11111","10001","10001","10001"}; break;
+                case 'R': glyph=new String[]{"11110","10001","10001","11110","10100","10010","10001"}; break;
+                case 'P': glyph=new String[]{"11110","10001","10001","11110","10000","10000","10000"}; break;
+                case 'X': glyph=new String[]{"10001","01010","00100","00100","00100","01010","10001"}; break;
+                case '1': glyph=new String[]{"00100","01100","00100","00100","00100","00100","01110"}; break;
+                case '0': glyph=new String[]{"01110","10001","10011","10101","11001","10001","01110"}; break;
+                case '/': glyph=new String[]{"00001","00010","00100","00100","01000","10000","10000"}; break;
+                default: glyph=new String[]{"00000","00000","00000","00000","00000","00000","00000"};
+            }
+            for(int row=0;row<7;row++) for(int column=0;column<5;column++)
+                if(glyph[row].charAt(column)=='1')
+                    b.quad(p(start+i*advance+(column-2)*pixel-pixel*.42f,
+                                    y+(3-row)*pixel-pixel*.42f,z),
+                            p(start+i*advance+(column-2)*pixel+pixel*.42f,
+                                    y+(3-row)*pixel-pixel*.42f,z),
+                            p(start+i*advance+(column-2)*pixel+pixel*.42f,
+                                    y+(3-row)*pixel+pixel*.42f,z),
+                            p(start+i*advance+(column-2)*pixel-pixel*.42f,
+                                    y+(3-row)*pixel+pixel*.42f,z),
+                            color,1,.28f);
+        }
+    }
+
+    private Builder buildCockpitFrame() {
+        Builder b=new Builder();
+        int trimColor=0xFF253137;
+        // A-pillars, header and lower weather seal are interior-facing geometry.
+        for(float side:new float[]{-1f,1f}) {
+            b.quad(p(side*.83f,1.10f,-1.00f),p(side*.77f,1.10f,-1.00f),
+                    p(side*.62f,1.64f,-.60f),p(side*.68f,1.64f,-.60f),trimColor,1,.12f);
+            b.box(side*.80f,1.17f,-.73f,.20f,.10f,.30f,0xFF1C282D,.14f);
+            b.box(side*.82f,1.18f,-.70f,.18f,.075f,.22f,0xFF8DA5AB,.63f);
+            b.box(side*.82f,1.185f,-.585f,.145f,.067f,.006f,
+                    0xFF5F8793,.81f);
+            b.box(side*.82f,1.225f,-.58f,.15f,.006f,.008f,
+                    0xFFDAE4E1,.67f);
+            b.box(side*.43f,1.63f,-.50f,.34f,.04f,.16f,0xFF475358,.06f);
+        }
+        b.box(0,1.65f,-.60f,1.23f,.038f,.067f,trimColor,.08f);
+        b.box(0,1.11f,-.98f,1.54f,.036f,.050f,0xFF202B30,.12f);
+        // Compact mirror hangs from the header above the road sightline.
+        b.box(0,1.58f,-.62f,.205f,.048f,.028f,0xFF172127,.14f);
+        b.box(0,1.58f,-.603f,.178f,.032f,.006f,0xFF7794A0,.52f);
+        b.box(0,1.62f,-.63f,.022f,.065f,.025f,0xFF2B3439,.15f);
+        addSunVisors(b,1.64f,-.60f);
+        return b;
+    }
+
+    private Builder buildCockpitGlass() {
+        Builder b=new Builder();
+        // The inner windshield is almost clear; its slight tint reads as glass
+        // while road hazards and the moving traffic remain visible.
+        b.quad(p(-.78f,1.13f,-.951f),p(.78f,1.13f,-.951f),
+                p(.60f,1.61f,-.601f),p(-.60f,1.61f,-.601f),0xFFB9DFE8,.085f,.85f);
+        b.quad(p(.35f,1.58f,-.624f),p(.53f,1.58f,-.624f),
+                p(.68f,1.22f,-.895f),p(.57f,1.22f,-.895f),0xFFF6FBF7,.045f,.75f);
+        return b;
+    }
+
+    private Builder buildVariantCockpitFrame(int type) {
+        Builder b=new Builder();
+        float lowerY=type==1?1.12f:1.04f;
+        float upperY=type==1?1.73f:1.43f;
+        float lowerZ=type==1?-1.13f:-.99f;
+        float upperZ=type==1?-.59f:-.25f;
+        float lowerHalf=type==1?.80f:.77f;
+        float upperHalf=type==1?.63f:.58f;
+        int dark=0xFF243035;
+        for(float side:new float[]{-1f,1f}) {
+            b.quad(p(side*lowerHalf,lowerY,lowerZ),
+                    p(side*(lowerHalf-.06f),lowerY,lowerZ),
+                    p(side*(upperHalf-.06f),upperY,upperZ),
+                    p(side*upperHalf,upperY,upperZ),dark,1,.16f);
+            b.box(side*(lowerHalf-.04f),lowerY+.06f,lowerZ+.11f,
+                    .15f,.10f,.24f,0xFF1B282C,.14f);
+        }
+        float mirrorX=type==1?.92f:.88f;
+        float mirrorY=type==1?1.22f:1.07f;
+        float mirrorZ=type==1?-.70f:-.66f;
+        for(float side:new float[]{-1f,1f}) {
+            b.box(side*mirrorX,mirrorY,mirrorZ,.19f,.11f,.20f,
+                    0xFF203138,.46f);
+            b.box(side*mirrorX,mirrorY+.007f,mirrorZ+.105f,
+                    .15f,.075f,.005f,0xFF648D99,.82f);
+            b.box(side*mirrorX,mirrorY+.049f,mirrorZ+.109f,
+                    .155f,.005f,.006f,0xFFD7E2E0,.60f);
+        }
+        b.box(0,upperY+.01f,upperZ,upperHalf*2f,.038f,.065f,dark,.10f);
+        b.box(0,lowerY-.015f,lowerZ,lowerHalf*2f,.038f,.055f,dark,.10f);
+        b.box(0,upperY-.066f,upperZ+.012f,.195f,.048f,.028f,
+                0xFF172127,.14f);
+        b.box(0,upperY-.066f,upperZ+.029f,.17f,.031f,.006f,
+                0xFF7897A2,.51f);
+        b.box(0,upperY-.020f,upperZ-.006f,.022f,.060f,.024f,
+                0xFF2B3439,.13f);
+        addSunVisors(b,upperY,upperZ);
+        return b;
+    }
+
+    private static void addSunVisors(Builder b,float roofY,float frontZ) {
+        for(float side:new float[]{-1f,1f}) {
+            b.box(side*.38f,roofY-.045f,frontZ+.025f,.22f,.034f,.018f,
+                    0xFF313C41,.08f);
+            b.box(side*.38f,roofY-.048f,frontZ+.038f,.14f,.014f,.004f,
+                    0xFF647275,.32f);
+        }
+    }
+
+    private Builder buildVariantCockpitGlass(int type) {
+        Builder b=new Builder();
+        float lowerY=type==1?1.14f:1.05f;
+        float upperY=type==1?1.72f:1.42f;
+        float lowerZ=type==1?-1.119f:-.979f;
+        float upperZ=type==1?-.579f:-.239f;
+        float lowerHalf=type==1?.80f:.77f;
+        float upperHalf=type==1?.62f:.57f;
+        b.quad(p(-lowerHalf,lowerY,lowerZ),p(lowerHalf,lowerY,lowerZ),
+                p(upperHalf,upperY,upperZ),p(-upperHalf,upperY,upperZ),
+                0xFFC3E5EE,.075f,.86f);
+        b.quad(p(.25f,upperY-.03f,upperZ-.01f),
+                p(.42f,upperY-.03f,upperZ-.01f),
+                p(.66f,lowerY+.09f,lowerZ-.03f),
+                p(.56f,lowerY+.09f,lowerZ-.03f),0xFFF2FCF7,.04f,.81f);
+        return b;
+    }
+
+    private Builder buildSteeringWheel() {
+        Builder b=new Builder();
+        final int sectors=20;
+        for(int i=0;i<sectors;i++) {
+            float a=(float)(i*2*Math.PI/sectors), c=(float)((i+1)*2*Math.PI/sectors);
+            float ca=(float)Math.cos(a),sa=(float)Math.sin(a);
+            float cb=(float)Math.cos(c),sb=(float)Math.sin(c);
+            for(float z:new float[]{-.017f,.017f})
+                b.quad(p(.157f*ca,.157f*sa,z),p(.194f*ca,.194f*sa,z),
+                        p(.194f*cb,.194f*sb,z),p(.157f*cb,.157f*sb,z),0xFF20292D,1,.18f);
+            b.quad(p(.194f*ca,.194f*sa,-.017f),p(.194f*cb,.194f*sb,-.017f),
+                    p(.194f*cb,.194f*sb,.017f),p(.194f*ca,.194f*sa,.017f),0xFF333C3E,1,.21f);
+        }
+        for(int i=0;i<3;i++) {
+            float a=(float)(-Math.PI/2+i*2*Math.PI/3);
+            float dx=(float)Math.cos(a),dy=(float)Math.sin(a);
+            float nx=-dy*.018f,ny=dx*.018f;
+            b.quad(p(dx*.055f-nx,dy*.055f-ny,.022f),p(dx*.158f-nx,dy*.158f-ny,.022f),
+                    p(dx*.158f+nx,dy*.158f+ny,.022f),p(dx*.055f+nx,dy*.055f+ny,.022f),
+                    0xFF69777A,1,.52f);
+        }
+        for(int i=0;i<16;i++) {
+            float a=(float)(i*Math.PI/8), c=(float)((i+1)*Math.PI/8);
+            b.tri(p(0,0,.025f),p(.055f*(float)Math.cos(a),.055f*(float)Math.sin(a),.025f),
+                    p(.055f*(float)Math.cos(c),.055f*(float)Math.sin(c),.025f),0xFF26343B,1,.31f);
+        }
+        // Stitched leather grips, shift paddles and a top center marker give
+        // the wheel a stable orientation while the driver turns it.
+        for(int i=0;i<36;i++) {
+            float angle=(float)(i*Math.PI/18);
+            if(Math.abs((float)Math.cos(angle))<.44f) continue;
+            float cx=.176f*(float)Math.cos(angle);
+            float cy=.176f*(float)Math.sin(angle);
+            b.box(cx,cy,.020f,.003f,.004f,.002f,
+                    0xFF84989B,.24f);
+        }
+        b.box(0,.181f,.021f,.025f,.013f,.003f,0xFFCA4D45,.39f);
+        for(float side:new float[]{-1f,1f}) {
+            b.box(side*.213f,.018f,-.029f,.025f,.077f,.010f,
+                    0xFF8F9DA0,.61f);
+            b.box(side*.214f,.016f,-.022f,.011f,.047f,.006f,
+                    0xFF2D3D43,.16f);
+        }
+        b.box(0,0,.030f,.047f,.016f,.006f,0xFF6FBDC1,.62f);
+        return b;
+    }
+
+    private Builder buildGaugeNeedle() {
+        Builder b=new Builder();
+        b.quad(p(-.0034f,-.015f,0),p(.0034f,-.015f,0),
+                p(.0018f,.077f,0),p(-.0018f,.077f,0),
+                0xFFF57961,1,.54f);
+        b.box(0,0,.003f,.015f,.015f,.006f,0xFFB9CACB,.63f);
+        return b;
+    }
+
+    private Builder buildGaugeDigit(int digit) {
+        Builder b=new Builder();
+        gaugeDigit(b,digit,0f,0f,0f,.022f,0xFF8AE1D9);
+        return b;
+    }
+
+    private Builder buildGaugeLetter(char letter,int color) {
+        Builder b=new Builder();
+        gaugeText(b,String.valueOf(letter),0f,0f,0f,.0031f,color);
+        return b;
+    }
+
+    private Builder buildWheel() {
+        Builder b=new Builder();
+        int tire=0xFF171C1F, sidewall=0xFF24292C, rim=0xFFC1C8C5;
+        b.cylinder(0,0,0,.41f,.24f,24,tire,true,.08f);
+        b.cylinder(-.127f,0,0,.315f,.012f,24,sidewall,true,.12f);
+        b.cylinder(.127f,0,0,.315f,.012f,24,sidewall,true,.12f);
+        for(float s:new float[]{-1,1}) {
+            float x=s*.137f;
+            b.cylinder(x,0,0,.258f,.012f,24,rim,true,.78f);
+            b.cylinder(x+s*.012f,0,0,.092f,.026f,12,0xFF6D8187,true,.69f);
+            for(int i=0;i<10;i++) {
+                float a=(float)(i*Math.PI/5);
+                float y0=.09f*(float)Math.cos(a),z0=.09f*(float)Math.sin(a);
+                float y1=.245f*(float)Math.cos(a),z1=.245f*(float)Math.sin(a);
+                b.quad(p(x+s*.016f,y0,z0),p(x+s*.016f,y1,z1),
+                        p(x+s*.016f,y1-.015f,z1+.01f),p(x+s*.016f,y0-.015f,z0+.01f),
+                        i==0?0xFF9AAEB0:0xFF4D626C,1,.82f);
+            }
+            float valveY=.238f*(float)Math.cos(.43f);
+            float valveZ=.238f*(float)Math.sin(.43f);
+            b.cylinder(x+s*.031f,valveY,valveZ,.018f,.016f,8,
+                    0xFF293238,true,.34f);
+            b.cylinder(x+s*.043f,valveY,valveZ,.011f,.007f,8,
+                    0xFFD9D9C9,true,.70f);
+        }
+        // Alternating tread blocks make wheel rotation visible at moderate speed.
+        for(int i=0;i<24;i++) {
+            float a=(float)(i*Math.PI/12), c=(float)((i+.45f)*Math.PI/12);
+            b.quad(p(-.10f,.417f*(float)Math.cos(a),.417f*(float)Math.sin(a)),
+                    p(.10f,.417f*(float)Math.cos(a),.417f*(float)Math.sin(a)),
+                    p(.10f,.417f*(float)Math.cos(c),.417f*(float)Math.sin(c)),
+                    p(-.10f,.417f*(float)Math.cos(c),.417f*(float)Math.sin(c)),0xFF32383A,1,.06f);
+        }
+        return b;
+    }
+
+    private Builder buildVariantWheel(int type) {
+        Builder b=new Builder();
+        boolean pickup=type==1;
+        float radius=pickup?.435f:.405f;
+        float width=pickup?.29f:.255f;
+        float rimRadius=pickup?.245f:.292f;
+        int spokes=pickup?6:12;
+        b.cylinder(0,0,0,radius,width,28,0xFF171D20,true,.075f);
+        for(float side:new float[]{-1f,1f}) {
+            float faceX=side*(width*.5f+.005f);
+            b.cylinder(faceX,0,0,radius*.81f,.013f,28,
+                    0xFF293033,true,.12f);
+            b.cylinder(faceX+side*.010f,0,0,rimRadius,.012f,28,
+                    pickup?0xFF9AA8AA:0xFF596F78,true,.80f);
+            float spokeX=faceX+side*.021f;
+            for(int i=0;i<spokes;i++) {
+                float a=(float)(2*Math.PI*i/spokes);
+                float c=(float)(2*Math.PI*(i+.32f)/spokes);
+                float inner=pickup?.09f:.085f;
+                b.quad(p(spokeX,inner*(float)Math.cos(a),inner*(float)Math.sin(a)),
+                        p(spokeX,rimRadius*.92f*(float)Math.cos(a),rimRadius*.92f*(float)Math.sin(a)),
+                        p(spokeX,rimRadius*.92f*(float)Math.cos(c),rimRadius*.92f*(float)Math.sin(c)),
+                        p(spokeX,inner*(float)Math.cos(c),inner*(float)Math.sin(c)),
+                        i==0 ? (pickup?0xFF8DA39F:0xFF829BA3)
+                                : (pickup?0xFFCAD3D1:0xFFC0CED0),1,.85f);
+            }
+            b.cylinder(spokeX+side*.005f,0,0,.082f,.018f,16,
+                    0xFF51646B,true,.64f);
+            // A single valve stem and keyed spoke break the repeating rim pattern.
+            // At road speed identical spokes can strobe backwards between frames.
+            float valveAngle=.43f;
+            float valveY=rimRadius*.88f*(float)Math.cos(valveAngle);
+            float valveZ=rimRadius*.88f*(float)Math.sin(valveAngle);
+            b.cylinder(spokeX+side*.023f,valveY,valveZ,.019f,.018f,8,
+                    0xFF293238,true,.34f);
+            b.cylinder(spokeX+side*.038f,valveY,valveZ,.012f,.008f,8,
+                    0xFFD9D9C9,true,.70f);
+        }
+        for(int i=0;i<28;i++) {
+            float a=(float)(2*Math.PI*i/28),c=(float)(2*Math.PI*(i+.48f)/28);
+            for(float x:new float[]{-width*.27f,width*.27f})
+                b.quad(p(x-.045f,radius*1.008f*(float)Math.cos(a),
+                                radius*1.008f*(float)Math.sin(a)),
+                        p(x+.045f,radius*1.008f*(float)Math.cos(a),
+                                radius*1.008f*(float)Math.sin(a)),
+                        p(x+.045f,radius*1.008f*(float)Math.cos(c),
+                                radius*1.008f*(float)Math.sin(c)),
+                        p(x-.045f,radius*1.008f*(float)Math.cos(c),
+                                radius*1.008f*(float)Math.sin(c)),
+                        0xFF30383B,1,.05f);
+        }
+        return b;
+    }
+
+    private Builder buildShadow() {
+        Builder b=new Builder();
+        for(int i=0;i<24;i++) {
+            float a=(float)(i*Math.PI/12), c=(float)((i+1)*Math.PI/12);
+            b.tri(p(0,0,0),p(1.45f*(float)Math.cos(a),0,2.85f*(float)Math.sin(a)),
+                    p(1.45f*(float)Math.cos(c),0,2.85f*(float)Math.sin(c)),0xFF111D20,.23f,.0f);
+        }
+        return b;
+    }
+}

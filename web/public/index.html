@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#06141d">
+  <title>Impact Valley — WebGL 2 Driving &amp; Crash Sandbox</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #06141d;
+      color: #ecf7f9;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+    #hud-canvas { cursor: pointer; }
+    #loading {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: linear-gradient(135deg, #06141d 0%, #0a2129 100%);
+      z-index: 20;
+    }
+    #loading h1 {
+      font-size: clamp(24px, 4vw, 42px);
+      letter-spacing: 0.1em;
+      font-weight: 800;
+      color: #ecf7f9;
+    }
+    #loading p {
+      font-size: 14px;
+      letter-spacing: 0.14em;
+      color: #2dd8de;
+      text-transform: uppercase;
+    }
+    .spinner {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 3px solid rgba(45, 216, 222, 0.22);
+      border-top-color: #2dd8de;
+      animation: spin 0.8s linear infinite;
+    }
+    .err {
+      max-width: 520px;
+      padding: 20px 24px;
+      border-radius: 12px;
+      background: rgba(18, 36, 46, 0.94);
+      border: 1px solid rgba(248, 103, 91, 0.65);
+      color: #ecf7f9;
+      line-height: 1.5;
+      text-align: center;
+    }
+    #kb-hint {
+      position: fixed;
+      left: 50%;
+      top: 56px;
+      transform: translateX(-50%);
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(6, 20, 29, 0.78);
+      border: 1px solid rgba(45, 216, 222, 0.32);
+      color: #c8e1e8;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+      white-space: nowrap;
+      z-index: 10;
+    }
+    @media (hover: none) and (pointer: coarse) {
+      #kb-hint { display: none; }
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl-canvas"></canvas>
+    <canvas id="hud-canvas"></canvas>
+  </div>
+  <div id="kb-hint">WASD / Arrows: Drive &bull; Space: Handbrake &bull; C: Camera &bull; R: Reset &bull; T: Repair &bull; Q/E: Shift &bull; F: Fullscreen &bull; P/Esc: Pause</div>
+  <div id="loading">
+    <h1>IMPACT VALLEY</h1>
+    <p>Loading WebGL 2 Crash Sandbox</p>
+    <div class="spinner"></div>
+  </div>
+
+  <script>
+    (function () {
+      var ctx = null;
+      var workletNode = null;
+      var scriptNode = null;
+      var initializing = false;
+      var ready = false;
+      var bufferedFrames = 0;
+
+      // Fallback ring buffer when AudioWorklet is unavailable (e.g. file:// protocol)
+      var fbCap = 16384;
+      var fbMask = fbCap - 1;
+      var fbL = new Float32Array(fbCap);
+      var fbR = new Float32Array(fbCap);
+      var fbRead = 0;
+      var fbWrite = 0;
+      var fbRatio = 1.0;
+      var fbFrac = 0.0;
+
+      function startFallback(sourceRate) {
+        if (!ctx || scriptNode) return;
+        fbRatio = sourceRate / ctx.sampleRate;
+        scriptNode = ctx.createScriptProcessor(1024, 0, 2);
+        scriptNode.onaudioprocess = function (ev) {
+          var outL = ev.outputBuffer.getChannelData(0);
+          var outR = ev.outputBuffer.getChannelData(1);
+          for (var i = 0; i < outL.length; i++) {
+            var avail = (fbWrite - fbRead) & fbMask;
+            if (avail >= 2) {
+              var i0 = fbRead;
+              var i1 = (fbRead + 1) & fbMask;
+              var t = fbFrac;
+              outL[i] = fbL[i0] + (fbL[i1] - fbL[i0]) * t;
+              outR[i] = fbR[i0] + (fbR[i1] - fbR[i0]) * t;
+              fbFrac += fbRatio;
+              var adv = fbFrac | 0;
+              if (adv > 0) {
+                fbFrac -= adv;
+                fbRead = (fbRead + Math.min(adv, avail - 1)) & fbMask;
+              }
+            } else {
+              outL[i] = 0;
+              outR[i] = 0;
+            }
+          }
+          bufferedFrames = (fbWrite - fbRead) & fbMask;
+        };
+        scriptNode.connect(ctx.destination);
+        ready = true;
+      }
+
+      window.__ivmAudioEnsure = function (sourceRate) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!ctx) {
+          try {
+            ctx = new AC({ sampleRate: sourceRate });
+          } catch (_) {
+            ctx = new AC();
+          }
+        }
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(function () {});
+        }
+        if (ready || initializing) return;
+        initializing = true;
+        if (ctx.audioWorklet && window.isSecureContext) {
+          ctx.audioWorklet.addModule('audio-worklet.js').then(function () {
+            workletNode = new AudioWorkletNode(ctx, 'impact-valley-audio', {
+              numberOfInputs: 0,
+              numberOfOutputs: 1,
+              outputChannelCount: [2],
+              processorOptions: { sourceRate: sourceRate }
+            });
+            workletNode.port.onmessage = function (e) {
+              if (e.data && typeof e.data.buffered === 'number') {
+                bufferedFrames = e.data.buffered;
+              }
+            };
+            workletNode.connect(ctx.destination);
+            ready = true;
+            initializing = false;
+          }).catch(function () {
+            initializing = false;
+            startFallback(sourceRate);
+          });
+        } else {
+          initializing = false;
+          startFallback(sourceRate);
+        }
+      };
+
+      window.__ivmAudioReady = function () {
+        return ready && ctx && ctx.state === 'running';
+      };
+
+      window.__ivmAudioBuffered = function () {
+        if (scriptNode) return (fbWrite - fbRead) & fbMask;
+        return bufferedFrames;
+      };
+
+      window.__ivmAudioPush = function (interleaved, frames) {
+        if (workletNode) {
+          var copy = new Float32Array(frames * 2);
+          copy.set(interleaved.subarray(0, frames * 2));
+          workletNode.port.postMessage({ type: 'push', data: copy, frames: frames }, [copy.buffer]);
+          bufferedFrames += frames;
+        } else if (scriptNode) {
+          for (var i = 0; i < frames; i++) {
+            var next = (fbWrite + 1) & fbMask;
+            if (next === fbRead) break;
+            fbL[fbWrite] = interleaved[i * 2];
+            fbR[fbWrite] = interleaved[i * 2 + 1];
+            fbWrite = next;
+          }
+          bufferedFrames = (fbWrite - fbRead) & fbMask;
+        }
+      };
+
+      window.__ivmAudioClear = function () {
+        bufferedFrames = 0;
+        if (workletNode) {
+          workletNode.port.postMessage({ type: 'clear' });
+        } else {
+          fbRead = fbWrite = 0;
+          fbFrac = 0;
+        }
+      };
+
+      window.__ivmAudioClose = function () {
+        ready = false;
+        if (ctx) {
+          ctx.close().catch(function () {});
+          ctx = null;
+        }
+        workletNode = null;
+        scriptNode = null;
+      };
+    })();
+  </script>
+  <script src="app.js" onload="main()"></script>
+</body>
+</html>
