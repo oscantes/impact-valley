@@ -73,6 +73,7 @@ public final class VehicleSoundSynth {
     private float smoothRain, smoothWetRoad;
     private float exhaustLowPass, intakeFastLowPass, intakeSlowLowPass;
     private float exhaustMidPass, exhaustImpulseLowPass, intakeThroatLowPass;
+    private float engineRoarLowPass;
     private float exhaustPipeDamping;
     private final float[] exhaustPipe = new float[EXHAUST_PIPE_SIZE];
     private int exhaustPipeCursor;
@@ -319,10 +320,17 @@ public final class VehicleSoundSynth {
                     / SAMPLE_RATE);
             float motor = 0f;
             float pipeInput = 0f;
+            float highRev = finite((smoothRpm - 3000f) / 3800f, 0f, 1f);
+            float highRevCurve = highRev * highRev;
+            intakeFastLowPass += (noise - intakeFastLowPass) * 0.31f;
+            intakeSlowLowPass += (noise - intakeSlowLowPass) * 0.045f;
+            float intakeBand = intakeFastLowPass - intakeSlowLowPass;
+            engineRoarLowPass += (intakeBand - engineRoarLowPass) * 0.14f;
             if (smoothRpm > 80f) {
                 float first = (float) Math.sin(enginePhase);
                 float second = (float) Math.sin(enginePhase * 2f - 0.43f);
                 float third = (float) Math.sin(enginePhase * 3f + 0.37f);
+                float fourth = (float) Math.sin(enginePhase * 4f - 0.61f);
                 float crankOrder = (float) Math.sin(crankPhase + 0.8f);
                 float load = smoothThrottle * (0.65f
                         + 0.35f * (requestedTurboLevel > 0 ? smoothSpool : 0f));
@@ -332,9 +340,17 @@ public final class VehicleSoundSynth {
                         ? 0.94f + 0.06f * (float) Math.sin(bankPhase) : 1f;
                 float bankBeat = requestedVehicle == SPORT_COUPE
                         ? 0.09f * (float) Math.sin(bankPhase + 0.77f) : 0f;
-                float firingWave = firstWeight * first + secondWeight * second
+                // Above 3000 RPM, gently ease back the pure fundamental sine and add
+                // natural 4th-order richness + slight asymmetric exhaust grit so high
+                // revs sound mechanical and throaty rather than like a pure organ tone.
+                float firingWave = (firstWeight * (1f - 0.18f * highRev)) * first
+                        + secondWeight * second
                         + (thirdWeight + 0.055f * load) * third
-                        + crankWeight * crankOrder + bankBeat;
+                        + highRev * (0.045f + 0.075f * load) * fourth
+                        + crankWeight * (1f - 0.25f * highRevCurve) * crankOrder
+                        + bankBeat;
+                firingWave += 0.075f * highRev * load
+                        * (firingWave * firingWave - 0.16f);
                 float firingImpulse = Math.max(0f, (float) Math.sin(enginePhase + 0.34f));
                 firingImpulse *= firingImpulse;
                 firingImpulse *= firingImpulse;
@@ -348,6 +364,7 @@ public final class VehicleSoundSynth {
                 float resonantBody = (requestedVehicle == SPORT_COUPE ? 0.028f
                         : requestedVehicle == PICKUP ? 0.024f : 0.012f)
                         * (0.22f + 0.78f * load)
+                        * (1f - 0.55f * highRevCurve)
                         * (float) Math.sin(resonancePhase);
                 float filter = requestedVehicle == SPORT_COUPE ? 0.18f
                         : requestedVehicle == PICKUP ? 0.075f : 0.105f;
@@ -358,7 +375,15 @@ public final class VehicleSoundSynth {
                         + 0.15f * (exhaust - exhaustMidPass) + resonantBody
                         : 0.78f * exhaustLowPass + 0.22f * exhaust + resonantBody;
                 motor += 0.38f * firingImpulse + 0.62f * exhaustImpulseLowPass;
-                pipeInput = 0.82f * exhaust + 0.18f * firingImpulse;
+                // Firing-modulated combustion & induction roar emerges at high revs.
+                float inductionRoar = engineRoarLowPass * highRev
+                        * (0.048f + 0.105f * load)
+                        * (0.76f + 0.24f * first)
+                        * (requestedVehicle == SPORT_COUPE ? 1.12f
+                        : requestedVehicle == PICKUP ? 0.90f : 1.0f);
+                motor += inductionRoar;
+                pipeInput = 0.82f * exhaust + 0.18f * firingImpulse
+                        + 0.35f * inductionRoar;
             }
             // Two damped reflections give the exhaust a short, hollow pipe
             // resonance. The separate bank lengths shape the V6 growl without
@@ -374,9 +399,6 @@ public final class VehicleSoundSynth {
             exhaustPipeCursor = (exhaustPipeCursor + 1) & (EXHAUST_PIPE_SIZE - 1);
             motor += pipeBodyLevel * pipeEcho;
 
-            intakeFastLowPass += (noise - intakeFastLowPass) * 0.31f;
-            intakeSlowLowPass += (noise - intakeSlowLowPass) * 0.045f;
-            float intakeBand = intakeFastLowPass - intakeSlowLowPass;
             motor += intakeSurgeEnvelope * (0.055f * intakeBand
                     + 0.008f * exhaustImpulseLowPass);
             intakeSurgeEnvelope *= 0.99955f;
@@ -384,6 +406,7 @@ public final class VehicleSoundSynth {
                     * (firingHz * 1.96f) / SAMPLE_RATE);
             float intakeThroat = (float) Math.sin(intakeThroatPhase)
                     * (0.018f + 0.027f * smoothThrottle)
+                    * (1f - 0.55f * highRevCurve)
                     * (requestedVehicle == SPORT_COUPE ? 1f : 0.43f);
             intakeThroatLowPass += (intakeThroat - intakeThroatLowPass) * 0.19f;
             motor += intakeThroatLowPass * (0.14f + 0.86f * smoothThrottle);
@@ -439,6 +462,7 @@ public final class VehicleSoundSynth {
                     * (110f + smoothRpm * 0.18f) / SAMPLE_RATE);
             float gearWhine = requestedGear > 0 && smoothSpeed > 6f
                     ? gearWhineLevel * smoothThrottle
+                    * (1f - 0.38f * highRevCurve)
                     * finite(smoothSpeed / 65f, 0f, 1f)
                     * (float) Math.sin(gearWhinePhase) : 0f;
             // Sparse overrun pops appear only after high-RPM throttle lift. The
@@ -824,7 +848,7 @@ public final class VehicleSoundSynth {
 
             float exterior = motor + gearWhine + turbo + blowOff
                     + shiftPop + backfire + tires + wind;
-            cabinLowPass += (exterior - cabinLowPass) * 0.062f;
+            cabinLowPass += (exterior - cabinLowPass) * (0.062f + 0.022f * highRevCurve);
             float interior = 0.82f * cabinLowPass + 0.14f * motor;
             float centered = (1f - smoothCabin) * exterior
                     + smoothCabin * interior + interfaceClick;
