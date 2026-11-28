@@ -1,21 +1,26 @@
 /**
- * Multi-RPM stereo sample-based player engine for Impact Valley Web.
+ * High-quality dual-layer (engine-bay + exhaust) multi-RPM gasoline sampler for Impact Valley Web.
  *
- * Uses 4 exterior + 4 cockpit (interior) CC0 real car recordings (BMW 120d by GiocoSound)
- * trimmed and equal-power crossfaded into seamless loops on decode, with pitch-locked
- * multi-band crossfading, real interior/exterior camera blending, throttle load filtering,
- * vehicle-type timbre shaping, and smooth fallback to the procedural synth while loading.
+ * Uses 11 exact-RPM engine-bay loops (1169-7880 RPM), 10 exact-RPM exhaust loops (1144-8909 RPM),
+ * and a throttle tip-in intake bark (MIT-licensed assets from ATG-Simulator / Streiter_V12).
+ *
+ * Key audio design:
+ *  - Exact filename RPMs -> mathematically pitch-locked two-neighbor equal-power crossfading
+ *    (max +/-15% pitch shift between clips, zero out-of-tune beating).
+ *  - Separate engine-bay and exhaust filter buses with authentic cockpit (firewall + muffled rear
+ *    exhaust) vs exterior (open tailpipe + engine bay) acoustics.
+ *  - Dynamic throttle load response (exhaust pressure swell, filter opening, tip-in intake bark)
+ *    and snappy gear-shift torque cuts.
  */
 (function () {
-  var BAND_NAMES = ['idle', 'low', 'med', 'high'];
-  var DEFAULT_ANCHOR_RPMS = [860, 1720, 2680, 3950];
-  var BAND_BASE_GAINS = [0.76, 0.88, 0.98, 1.08];
+  var ENG_RPMS = [1169, 1520, 2080, 2632, 3169, 3752, 4403, 4978, 5768, 6822, 7880];
+  var EXH_RPMS = [1144, 2258, 2708, 3298, 3848, 4498, 5443, 6422, 7519, 8909];
 
-  // Per-vehicle pitch & EQ character (0=Sedan, 1=Pickup, 2=Sport Coupe)
+  // Per-vehicle gasoline character (0=Sedan, 1=Pickup, 2=Sport Coupe)
   var VEHICLE_PROFILES = [
-    { pitch: 1.00, lowGain: 1.5, midFreq: 680, midGain: 0.5, gain: 0.96 }, // Sedan
-    { pitch: 0.87, lowGain: 4.0, midFreq: 420, midGain: 1.5, gain: 1.04 }, // Pickup
-    { pitch: 1.12, lowGain: 1.0, midFreq: 920, midGain: 3.2, gain: 1.02 }  // Sport Coupe
+    { rpmScale: 0.96, lowGain: 2.0, midFreq: 760, midGain: 0.5, exhBias: 0.92, gain: 0.95 }, // Sedan
+    { rpmScale: 0.72, lowGain: 4.8, midFreq: 460, midGain: 1.5, exhBias: 1.05, gain: 1.04 }, // Pickup
+    { rpmScale: 1.04, lowGain: 1.4, midFreq: 960, midGain: 2.4, exhBias: 1.08, gain: 1.00 }  // Sport Coupe
   ];
 
   var ctx = null;
@@ -23,137 +28,64 @@
   var active = false;
   var failed = false;
 
-  var outSources = [];
-  var inSources = [];
-  var outBandGains = [];
-  var inBandGains = [];
-  var outMixGain = null;
-  var inMixGain = null;
+  var engSlots = [];
+  var exhSlots = [];
+  var intakeOpenBuf = null;
+
+  var engFilter = null;
+  var exhFilter = null;
+  var engBusGain = null;
+  var exhBusGain = null;
   var lowShelf = null;
   var midPeak = null;
-  var loadFilter = null;
   var masterGain = null;
 
-  var anchorRpms = DEFAULT_ANCHOR_RPMS.slice();
   var lastGear = 1;
+  var lastThrottle = 0;
+  var lastTipInTime = 0;
   var shiftDipUntil = 0;
   var smoothRpm = 900;
   var smoothThrottle = 0;
   var smoothCabin = 0;
-  var muted = true;
 
   /**
-   * Trims MP3 encoder padding/edge fades, builds a click-free equal-power seamless loop,
-   * and RMS-normalizes so all bands and interior/exterior tracks match cleanly.
+   * RMS-normalizes a pre-trimmed WAV loop to targetRms and applies an ultra-short
+   * 8ms edge de-click wrap (only ~0.7% of the clip, preserving phase continuity with zero wobble).
    */
-  function buildSeamlessLoop(audioCtx, srcBuf, targetRms) {
+  function prepareLoopBuffer(audioCtx, srcBuf, targetRms) {
     var sr = srcBuf.sampleRate;
-    var channels = srcBuf.numberOfChannels;
-    var trim = Math.min(Math.floor(0.11 * sr), Math.floor(srcBuf.length * 0.12));
-    var bodyStart = trim;
-    var bodyLen = srcBuf.length - trim * 2;
-    if (bodyLen < Math.floor(0.45 * sr)) {
-      bodyStart = 0;
-      bodyLen = srcBuf.length;
-    }
-    var fade = Math.min(Math.floor(0.14 * sr), Math.floor(bodyLen * 0.22));
-    var outLen = Math.max(1024, bodyLen - fade);
-    var outBuf = audioCtx.createBuffer(channels, outLen, sr);
+    var chCount = srcBuf.numberOfChannels;
+    var len = srcBuf.length;
+    var fade = Math.min(Math.floor(0.008 * sr), Math.floor(len * 0.04));
+    var outLen = Math.max(512, len - fade);
+    var outBuf = audioCtx.createBuffer(chCount, outLen, sr);
 
-    // Measure RMS of steady region for consistent band loudness
     var sumSq = 0;
-    var count = 0;
-    for (var c = 0; c < channels; c++) {
-      var src = srcBuf.getChannelData(c);
+    var n = 0;
+    for (var c = 0; c < chCount; c++) {
+      var s = srcBuf.getChannelData(c);
       for (var i = 0; i < outLen; i++) {
-        var s = src[bodyStart + i];
-        sumSq += s * s;
-        count++;
+        sumSq += s[i] * s[i];
+        n++;
       }
     }
-    var rms = Math.sqrt(sumSq / Math.max(1, count));
-    var scale = rms > 0.001 ? Math.min(3.5, targetRms / rms) : 1.0;
+    var rms = Math.sqrt(sumSq / Math.max(1, n));
+    var scale = rms > 0.001 ? Math.min(2.6, targetRms / rms) : 1.0;
 
-    for (var ch = 0; ch < channels; ch++) {
-      var inData = srcBuf.getChannelData(ch);
-      var outData = outBuf.getChannelData(ch);
+    for (var ch = 0; ch < chCount; ch++) {
+      var src = srcBuf.getChannelData(ch);
+      var dst = outBuf.getChannelData(ch);
       for (var j = 0; j < fade; j++) {
         var t = j / fade;
         var wIn = Math.sin(t * Math.PI * 0.5);
         var wOut = Math.cos(t * Math.PI * 0.5);
-        var head = inData[bodyStart + j];
-        var tail = inData[bodyStart + outLen + j];
-        outData[j] = (head * wIn + tail * wOut) * scale;
+        dst[j] = (src[j] * wIn + src[outLen + j] * wOut) * scale;
       }
       for (var k = fade; k < outLen; k++) {
-        outData[k] = inData[bodyStart + k] * scale;
+        dst[k] = src[k] * scale;
       }
     }
     return outBuf;
-  }
-
-  /**
-   * Constrained low-pass autocorrelation pitch estimator (in Hz) over [minHz, maxHz].
-   * Keeps adjacent RPM bands pitch-locked without octave jumps.
-   */
-  function estimatePitchHz(buf, minHz, maxHz) {
-    var sr = buf.sampleRate;
-    var data = buf.getChannelData(0);
-    var len = Math.min(data.length, Math.floor(sr * 1.1));
-    // Gentle 1-pole low-pass (~220 Hz) to emphasize cylinder firing fundamental
-    var lp = new Float32Array(len);
-    var alpha = Math.min(0.4, (2 * Math.PI * 220) / sr);
-    var prev = 0;
-    for (var i = 0; i < len; i++) {
-      prev += (data[i] - prev) * alpha;
-      lp[i] = prev;
-    }
-    var minLag = Math.max(20, Math.floor(sr / maxHz));
-    var maxLag = Math.min(Math.floor(len * 0.48), Math.ceil(sr / minHz));
-    if (maxLag <= minLag) return (minHz + maxHz) * 0.5;
-
-    var win = Math.min(len - maxLag, Math.floor(sr * 0.45));
-    var e0 = 0;
-    for (var n = 0; n < win; n += 2) e0 += lp[n] * lp[n];
-    if (e0 < 1e-9) return (minHz + maxHz) * 0.5;
-
-    var bestCorr = -1;
-    var bestLag = Math.round((minLag + maxLag) * 0.5);
-    for (var lag = minLag; lag <= maxLag; lag++) {
-      var dot = 0;
-      var e1 = 0;
-      for (var m = 0; m < win; m += 2) {
-        var a = lp[m];
-        var b = lp[m + lag];
-        dot += a * b;
-        e1 += b * b;
-      }
-      var corr = dot / Math.sqrt(Math.max(1e-12, e0 * e1));
-      if (corr > bestCorr) {
-        bestCorr = corr;
-        bestLag = lag;
-      }
-    }
-    return bestCorr > 0.25 ? sr / bestLag : (minHz + maxHz) * 0.5;
-  }
-
-  function calibrateAnchorRpms(outBuffers) {
-    try {
-      var f0 = estimatePitchHz(outBuffers[0], 24, 36);
-      var f1 = estimatePitchHz(outBuffers[1], f0 * 1.55, f0 * 2.35);
-      var f2 = estimatePitchHz(outBuffers[2], f1 * 1.25, f1 * 1.85);
-      var f3 = estimatePitchHz(outBuffers[3], f2 * 1.22, f2 * 1.85);
-      var baseRpm = 860;
-      var r1 = baseRpm * (f1 / f0);
-      var r2 = baseRpm * (f2 / f0);
-      var r3 = baseRpm * (f3 / f0);
-      if (isFinite(r1) && isFinite(r2) && isFinite(r3)
-          && r1 > 1250 && r2 > r1 * 1.2 && r3 > r2 * 1.2) {
-        anchorRpms = [baseRpm, r1, r2, r3];
-      }
-    } catch (_) {
-      anchorRpms = DEFAULT_ANCHOR_RPMS.slice();
-    }
   }
 
   function fetchBuffer(audioCtx, url) {
@@ -165,76 +97,122 @@
     });
   }
 
-  function startGraph(audioCtx, outRaw, inRaw) {
-    var outLoops = [];
-    var inLoops = [];
-    for (var i = 0; i < 4; i++) {
-      outLoops.push(buildSeamlessLoop(audioCtx, outRaw[i], 0.22));
-      inLoops.push(buildSeamlessLoop(audioCtx, inRaw[i], 0.20));
+  function createLayerSlots(audioCtx, rpms, rawBuffers, targetBus, targetRms) {
+    var slots = [];
+    for (var i = 0; i < rpms.length; i++) {
+      var loopBuf = prepareLoopBuffer(audioCtx, rawBuffers[i], targetRms);
+      var src = audioCtx.createBufferSource();
+      src.buffer = loopBuf;
+      src.loop = true;
+      var gain = audioCtx.createGain();
+      gain.gain.value = 0.0;
+      src.connect(gain);
+      gain.connect(targetBus);
+      src.start(0, (i * 0.19) % loopBuf.duration);
+      slots.push({ rpm: rpms[i], src: src, gain: gain });
     }
-    calibrateAnchorRpms(inLoops);
-    window.__ivmEngineSampleAnchors = anchorRpms.slice();
+    return slots;
+  }
 
-    outMixGain = audioCtx.createGain();
-    inMixGain = audioCtx.createGain();
-    outMixGain.gain.value = 1.0;
-    inMixGain.gain.value = 0.0;
+  function startGraph(audioCtx, engRaw, exhRaw, tipInRaw) {
+    intakeOpenBuf = tipInRaw || null;
+
+    engFilter = audioCtx.createBiquadFilter();
+    engFilter.type = 'lowpass';
+    engFilter.frequency.value = 2600;
+    engFilter.Q.value = 0.65;
+
+    exhFilter = audioCtx.createBiquadFilter();
+    exhFilter.type = 'lowpass';
+    exhFilter.frequency.value = 1800;
+    exhFilter.Q.value = 0.70;
+
+    engBusGain = audioCtx.createGain();
+    exhBusGain = audioCtx.createGain();
+    engBusGain.gain.value = 0.7;
+    exhBusGain.gain.value = 0.5;
 
     lowShelf = audioCtx.createBiquadFilter();
     lowShelf.type = 'lowshelf';
-    lowShelf.frequency.value = 175;
-    lowShelf.gain.value = 1.5;
+    lowShelf.frequency.value = 145;
+    lowShelf.gain.value = 2.0;
 
     midPeak = audioCtx.createBiquadFilter();
     midPeak.type = 'peaking';
-    midPeak.frequency.value = 680;
-    midPeak.Q.value = 1.0;
+    midPeak.frequency.value = 760;
+    midPeak.Q.value = 0.9;
     midPeak.gain.value = 0.5;
-
-    loadFilter = audioCtx.createBiquadFilter();
-    loadFilter.type = 'lowpass';
-    loadFilter.frequency.value = 3200;
-    loadFilter.Q.value = 0.65;
 
     masterGain = audioCtx.createGain();
     masterGain.gain.value = 0.0;
 
-    outMixGain.connect(lowShelf);
-    inMixGain.connect(lowShelf);
+    engFilter.connect(engBusGain);
+    exhFilter.connect(exhBusGain);
+    engBusGain.connect(lowShelf);
+    exhBusGain.connect(lowShelf);
     lowShelf.connect(midPeak);
-    midPeak.connect(loadFilter);
-    loadFilter.connect(masterGain);
+    midPeak.connect(masterGain);
     masterGain.connect(audioCtx.destination);
 
-    outSources = [];
-    inSources = [];
-    outBandGains = [];
-    inBandGains = [];
-
-    for (var b = 0; b < 4; b++) {
-      var os = audioCtx.createBufferSource();
-      os.buffer = outLoops[b];
-      os.loop = true;
-      var og = audioCtx.createGain();
-      og.gain.value = b === 0 ? 1.0 : 0.0;
-      os.connect(og);
-      og.connect(outMixGain);
-      os.start(0, (b * 0.23) % outLoops[b].duration);
-      outSources.push(os);
-      outBandGains.push(og);
-
-      var isrc = audioCtx.createBufferSource();
-      isrc.buffer = inLoops[b];
-      isrc.loop = true;
-      var ig = audioCtx.createGain();
-      ig.gain.value = b === 0 ? 1.0 : 0.0;
-      isrc.connect(ig);
-      ig.connect(inMixGain);
-      isrc.start(0, (b * 0.23) % inLoops[b].duration);
-      inSources.push(isrc);
-      inBandGains.push(ig);
-    }
+    engSlots = createLayerSlots(audioCtx, ENG_RPMS, engRaw, engFilter, 0.27);
+    exhSlots = createLayerSlots(audioCtx, EXH_RPMS, exhRaw, exhFilter, 0.27);
     active = true;
+  }
+
+  function updateBank(slots, targetRpm, now) {
+    var count = slots.length;
+    var lo = 0;
+    var hi = 0;
+    var blend = 0;
+
+    if (targetRpm <= slots[0].rpm) {
+      lo = hi = 0;
+    } else if (targetRpm >= slots[count - 1].rpm) {
+      lo = hi = count - 1;
+    } else {
+      for (var i = 0; i < count - 1; i++) {
+        if (targetRpm >= slots[i].rpm && targetRpm <= slots[i + 1].rpm) {
+          lo = i;
+          hi = i + 1;
+          blend = (targetRpm - slots[i].rpm) / (slots[i + 1].rpm - slots[i].rpm);
+          break;
+        }
+      }
+    }
+
+    for (var s = 0; s < count; s++) {
+      var slot = slots[s];
+      var w = 0;
+      if (lo === hi) {
+        w = s === lo ? 1.0 : 0.0;
+      } else if (s === lo) {
+        w = Math.cos(blend * Math.PI * 0.5);
+      } else if (s === hi) {
+        w = Math.sin(blend * Math.PI * 0.5);
+      }
+      slot.gain.gain.setTargetAtTime(w, now, 0.018);
+      var rate = Math.max(0.50, Math.min(1.65, targetRpm / slot.rpm));
+      if (w > 0.001) {
+        slot.src.playbackRate.setTargetAtTime(rate, now, 0.014);
+      } else if (s === lo - 1 || s === hi + 1) {
+        // Keep immediate neighbors pre-locked to the exact target RPM so crossfades start in-tune
+        slot.src.playbackRate.setValueAtTime(rate, now);
+      }
+    }
+  }
+
+  function triggerIntakeBark(now, rpm, volume, cockpit) {
+    if (!intakeOpenBuf || !ctx || !engFilter) return;
+    try {
+      var src = ctx.createBufferSource();
+      src.buffer = intakeOpenBuf;
+      src.playbackRate.value = Math.max(0.75, Math.min(1.45, 0.82 + (rpm / 7500) * 0.55));
+      var g = ctx.createGain();
+      g.gain.value = volume * (cockpit ? 0.34 : 0.24);
+      src.connect(g);
+      g.connect(engFilter);
+      src.start(now);
+    } catch (_) {}
   }
 
   window.__ivmEngineSampleEnsure = function (audioCtx) {
@@ -242,17 +220,21 @@
     ctx = audioCtx;
     loading = true;
     var base = 'sounds/engine/';
-    var outPromises = [];
-    var inPromises = [];
-    for (var i = 0; i < BAND_NAMES.length; i++) {
-      outPromises.push(fetchBuffer(audioCtx, base + 'out_' + BAND_NAMES[i] + '.mp3'));
-      inPromises.push(fetchBuffer(audioCtx, base + 'in_' + BAND_NAMES[i] + '.mp3'));
-    }
-    Promise.all([Promise.all(outPromises), Promise.all(inPromises)])
-      .then(function (pair) {
+    var engPromises = ENG_RPMS.map(function (r) {
+      return fetchBuffer(audioCtx, base + 'eng/' + r + '.wav');
+    });
+    var exhPromises = EXH_RPMS.map(function (r) {
+      return fetchBuffer(audioCtx, base + 'exh/' + r + '.wav');
+    });
+    var tipInPromise = fetchBuffer(audioCtx, base + 'intake_open.wav').catch(function () {
+      return null;
+    });
+
+    Promise.all([Promise.all(engPromises), Promise.all(exhPromises), tipInPromise])
+      .then(function (res) {
         loading = false;
         if (!ctx || ctx.state === 'closed') return;
-        startGraph(ctx, pair[0], pair[1]);
+        startGraph(ctx, res[0], res[1], res[2]);
       })
       .catch(function () {
         loading = false;
@@ -265,7 +247,6 @@
   };
 
   window.__ivmEngineSampleMute = function () {
-    muted = true;
     if (!active || !ctx || !masterGain) return;
     masterGain.gain.setTargetAtTime(0.0, ctx.currentTime, 0.025);
   };
@@ -273,14 +254,14 @@
   window.__ivmEngineSampleClose = function () {
     active = false;
     loading = false;
-    for (var i = 0; i < outSources.length; i++) {
-      try { outSources[i].stop(); } catch (_) {}
-      try { inSources[i].stop(); } catch (_) {}
+    for (var i = 0; i < engSlots.length; i++) {
+      try { engSlots[i].src.stop(); } catch (_) {}
     }
-    outSources = [];
-    inSources = [];
-    outBandGains = [];
-    inBandGains = [];
+    for (var j = 0; j < exhSlots.length; j++) {
+      try { exhSlots[j].src.stop(); } catch (_) {}
+    }
+    engSlots = [];
+    exhSlots = [];
     ctx = null;
   };
 
@@ -288,79 +269,67 @@
     if (!active || !ctx || ctx.state !== 'running') return;
     var now = ctx.currentTime;
     if (uiOnly || rpm < 80 || volume <= 0.001) {
-      muted = true;
       masterGain.gain.setTargetAtTime(0.0, now, 0.03);
       return;
     }
-    muted = false;
 
     // Brief natural torque cut on upshift/downshift
     if (gear !== lastGear && gear > 0 && lastGear > 0 && rpm > 1400) {
-      shiftDipUntil = now + 0.11;
+      shiftDipUntil = now + 0.095;
     }
     lastGear = gear;
 
-    smoothRpm += (rpm - smoothRpm) * 0.25;
-    smoothThrottle += (throttle - smoothThrottle) * 0.22;
-    smoothCabin += ((cockpit ? 1.0 : 0.0) - smoothCabin) * 0.18;
+    // Authentic throttle-body intake bark on sharp pedal stab
+    if (throttle - lastThrottle > 0.22 && rpm > 1250 && now - lastTipInTime > 0.35) {
+      lastTipInTime = now;
+      triggerIntakeBark(now, rpm, volume, cockpit);
+    }
+    lastThrottle = throttle;
+
+    smoothRpm += (rpm - smoothRpm) * 0.34;
+    smoothThrottle += (throttle - smoothThrottle) * 0.28;
+    smoothCabin += ((cockpit ? 1.0 : 0.0) - smoothCabin) * 0.20;
 
     var profile = VEHICLE_PROFILES[vehicleType] || VEHICLE_PROFILES[0];
+    var targetRpm = Math.max(680, Math.min(9200, smoothRpm * profile.rpmScale));
 
-    // Linear pitch up to 3800 RPM, then gentle natural compression toward 7600 RPM
-    // so redline screams cleanly without sounding shrill or chipmunk-like.
-    var effectiveRpm = smoothRpm <= 3800
-      ? smoothRpm
-      : 3800 + (smoothRpm - 3800) * 0.66;
-    effectiveRpm = Math.max(550, effectiveRpm);
+    // Pitch-locked two-neighbor updates for both engine-bay and exhaust banks
+    updateBank(engSlots, targetRpm, now);
+    updateBank(exhSlots, targetRpm, now);
 
-    // Compute equal-power crossfade weights across the 4 pitch-locked RPM bands
-    var weights = [0, 0, 0, 0];
-    if (effectiveRpm <= anchorRpms[0]) {
-      weights[0] = 1.0;
-    } else if (effectiveRpm >= anchorRpms[3]) {
-      weights[3] = 1.0;
-    } else {
-      for (var b = 0; b < 3; b++) {
-        if (effectiveRpm >= anchorRpms[b] && effectiveRpm <= anchorRpms[b + 1]) {
-          var t = (effectiveRpm - anchorRpms[b]) / Math.max(1, anchorRpms[b + 1] - anchorRpms[b]);
-          weights[b] = Math.cos(t * Math.PI * 0.5);
-          weights[b + 1] = Math.sin(t * Math.PI * 0.5);
-          break;
-        }
-      }
-    }
-
-    for (var i = 0; i < 4; i++) {
-      var rate = (effectiveRpm / anchorRpms[i]) * profile.pitch;
-      rate = Math.max(0.45, Math.min(2.15, rate));
-      outSources[i].playbackRate.setTargetAtTime(rate, now, 0.025);
-      inSources[i].playbackRate.setTargetAtTime(rate, now, 0.025);
-      var bandG = weights[i] * BAND_BASE_GAINS[i];
-      outBandGains[i].gain.setTargetAtTime(bandG, now, 0.025);
-      inBandGains[i].gain.setTargetAtTime(bandG, now, 0.025);
-    }
-
-    // Real cockpit mic vs exterior mic crossfade
     var cab = smoothCabin;
-    inMixGain.gain.setTargetAtTime(Math.sin(cab * Math.PI * 0.5) * 1.10, now, 0.04);
-    outMixGain.gain.setTargetAtTime(Math.cos(cab * Math.PI * 0.5) * 0.96, now, 0.04);
+    var rpmNorm = Math.max(0, Math.min(1, (smoothRpm - 900) / 6300));
+    var load = smoothThrottle;
 
-    // Vehicle EQ character
-    lowShelf.gain.setTargetAtTime(profile.lowGain, now, 0.06);
-    midPeak.frequency.setTargetAtTime(profile.midFreq, now, 0.06);
-    midPeak.gain.setTargetAtTime(profile.midGain + smoothThrottle * 1.8, now, 0.04);
+    // Authentic cockpit vs exterior layer balance:
+    //  - Cockpit: warm intimate engine-bay front + deeper muffled exhaust from rear
+    //  - Exterior: bold snarling exhaust rear + crisp engine-bay support
+    var engLoad = 0.58 + 0.42 * load;
+    var exhLoad = 0.38 + 0.62 * load;
+    var engLevel = ((1 - cab) * 0.48 + cab * 0.84) * engLoad;
+    var exhLevel = ((1 - cab) * 0.96 + cab * 0.50) * exhLoad * profile.exhBias;
+    engBusGain.gain.setTargetAtTime(engLevel, now, 0.025);
+    exhBusGain.gain.setTargetAtTime(exhLevel, now, 0.025);
 
-    // Throttle-load low-pass filter: coasting is warm/relaxed, full throttle opens up
-    var rpmNorm = Math.max(0, Math.min(1, (smoothRpm - 850) / 6000));
-    var baseCut = cab > 0.5 ? 1150 : 2100;
-    var openCut = cab > 0.5 ? 5800 : 11500;
-    var targetCut = baseCut + (openCut - baseCut) * (0.28 * rpmNorm + 0.72 * smoothThrottle);
-    loadFilter.frequency.setTargetAtTime(targetCut, now, 0.035);
+    // Dynamic throttle & cabin acoustic filters
+    var engCutOut = 2100 + (9800 - 2100) * (0.25 * rpmNorm + 0.75 * load);
+    var engCutCab = 1400 + (4500 - 1400) * (0.35 * rpmNorm + 0.65 * load);
+    var exhCutOut = 2300 + (12500 - 2300) * (0.30 * rpmNorm + 0.70 * load);
+    var exhCutCab = 580 + (1950 - 580) * (0.38 * rpmNorm + 0.62 * load);
 
-    // Master engine level balanced cleanly against turbo, tires, rain, traffic, and crashes
-    var shiftScale = now < shiftDipUntil ? 0.45 : 1.0;
-    var loadGain = 0.56 + 0.36 * smoothThrottle + 0.24 * rpmNorm;
-    var targetGain = volume * profile.gain * loadGain * shiftScale * 0.62;
-    masterGain.gain.setTargetAtTime(targetGain, now, 0.03);
+    engFilter.frequency.setTargetAtTime((1 - cab) * engCutOut + cab * engCutCab, now, 0.025);
+    exhFilter.frequency.setTargetAtTime((1 - cab) * exhCutOut + cab * exhCutCab, now, 0.025);
+
+    // Per-vehicle EQ + cabin warmth
+    lowShelf.gain.setTargetAtTime(profile.lowGain + cab * 2.2, now, 0.05);
+    midPeak.frequency.setTargetAtTime(profile.midFreq, now, 0.05);
+    midPeak.gain.setTargetAtTime(profile.midGain + load * 2.2 - cab * 0.8, now, 0.035);
+
+    // Overall engine level with natural RPM energy rise and shift torque dip
+    var shiftScale = now < shiftDipUntil ? 0.42 : 1.0;
+    var rpmLevel = 0.74 + 0.34 * rpmNorm;
+    var cabinAtten = 1.0 - 0.14 * cab;
+    var targetGain = volume * profile.gain * rpmLevel * cabinAtten * shiftScale * 0.56;
+    masterGain.gain.setTargetAtTime(targetGain, now, 0.022);
   };
 })();

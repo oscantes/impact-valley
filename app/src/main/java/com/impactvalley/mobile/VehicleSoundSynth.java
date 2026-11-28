@@ -854,8 +854,9 @@ public final class VehicleSoundSynth {
             trafficLeft /= 1f + 1.7f * trafficBusEnvelopeLeft;
             trafficRight /= 1f + 1.7f * trafficBusEnvelopeRight;
 
-            float playerMotor = motor * (1f - smoothExternalEngine);
-            float exterior = playerMotor + gearWhine + turbo + blowOff
+            float engineMixScale = 1f - smoothExternalEngine;
+            float playerMotor = motor * engineMixScale;
+            float exterior = playerMotor + gearWhine * engineMixScale + turbo + blowOff
                     + shiftPop + backfire + tires + wind;
             cabinLowPass += (exterior - cabinLowPass) * (0.062f + 0.022f * highRevCurve);
             float interior = 0.82f * cabinLowPass + 0.14f * playerMotor;

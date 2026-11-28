@@ -6,15 +6,7 @@ Record the source, license, author, and attribution requirement here before addi
 
 ## Third-Party Audio Assets (Web Engine Sampler)
 
-- **Files**: `web/public/sounds/engine/{in,out}_{idle,low,med,high}.mp3` (and built copies in `docs/sounds/engine/`)
-- **Source**: Freesound pack "Car Engine (BMW 120d)" by **GiocoSound**
-  - Outside Idle: https://freesound.org/people/GiocoSound/sounds/401552/
-  - Outside Low RPM: https://freesound.org/people/GiocoSound/sounds/401556/
-  - Outside Medium RPM: https://freesound.org/people/GiocoSound/sounds/401555/
-  - Outside High RPM: https://freesound.org/people/GiocoSound/sounds/401551/
-  - Inside Idle: https://freesound.org/people/GiocoSound/sounds/401550/
-  - Inside Low RPM: https://freesound.org/people/GiocoSound/sounds/401548/
-  - Inside Medium RPM: https://freesound.org/people/GiocoSound/sounds/401547/
-  - Inside High RPM: https://freesound.org/people/GiocoSound/sounds/401549/
-- **License**: CC0 1.0 Universal (Public Domain Dedication) — https://creativecommons.org/publicdomain/zero/1.0/
-- **Attribution**: Not legally required under CC0; credited to GiocoSound above.
+- **Files**: `web/public/sounds/engine/eng/*.wav`, `web/public/sounds/engine/exh/*.wav`, `web/public/sounds/engine/intake_open.wav` (and built copies in `docs/sounds/engine/`)
+- **Source**: ATG-Simulator `VehicleNoiseSynthesizer` (`Assets/DemoSceneNWHSample/CarSample/`) — https://github.com/ATG-Simulator/VehicleNoiseSynthesizer
+- **Author / Credits**: ATG Simulator; gasoline car engine and exhaust recordings generously provided by **Streiter_V12** from **Street Shift Game**.
+- **License**: MIT License (`Copyright (c) 2023 ATG Simulator`) — https://github.com/ATG-Simulator/VehicleNoiseSynthesizer/blob/main/LICENSE
