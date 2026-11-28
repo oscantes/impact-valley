@@ -47,9 +47,13 @@ public final class GameController implements HudOverlay.Actions {
 
     private static final float FIXED_STEP = 1f / 60f;
     public static final float IGNITION_LONG_PRESS_SECONDS = 0.35f;
+    public static final float RESET_LONG_PRESS_SECONDS = 0.30f;
     private static final int IGNITION_SRC_TOUCH = 0;
     private static final int IGNITION_SRC_KEY = 1;
     private static final int IGNITION_SRC_GAMEPAD = 2;
+    private static final int RESET_SRC_TOUCH = 0;
+    private static final int RESET_SRC_KEY = 1;
+    private static final int RESET_SRC_GAMEPAD = 2;
 
     public final Simulation simulation;
     public final GameRenderer renderer;
@@ -71,6 +75,8 @@ public final class GameController implements HudOverlay.Actions {
     private float recordedBraking = -1f;
     private boolean recordedHandlingFinish;
     private final ReplayBuffer replay;
+    private final VehicleRewindBuffer rewindBuffer = new VehicleRewindBuffer();
+    private final VehicleRewindBuffer.Sample rewindSample = new VehicleRewindBuffer.Sample();
     private boolean replayRunning;
     private boolean replayReturnToPause;
     private boolean routeReturnToPause;
@@ -89,6 +95,11 @@ public final class GameController implements HudOverlay.Actions {
     private boolean ignitionGamepadHeld;
     private float ignitionHoldSeconds;
     private boolean ignitionLongPressTriggered;
+    private boolean resetTouchHeld;
+    private boolean resetKeyHeld;
+    private boolean resetGamepadHeld;
+    private float resetHoldSeconds;
+    private boolean rewindingActive;
     private boolean gamepadConnected;
     private float gpSteer;
     private float gpThrottle;
@@ -315,6 +326,7 @@ public final class GameController implements HudOverlay.Actions {
     public void releaseTransientControls() {
         keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
         cancelIgnitionPress();
+        cancelResetPress();
         gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
         gpHandbrakeHeld = false;
         gpFovDownHeld = gpFovUpHeld = false;
@@ -334,7 +346,7 @@ public final class GameController implements HudOverlay.Actions {
         gamepadConnected = connected;
         if (!connected) {
             gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
-        gpHandbrakeHeld = false;
+            gpHandbrakeHeld = false;
             gpFovDownHeld = gpFovUpHeld = false;
             gpFovHoldSeconds = 0f;
             flushFovPreference();
@@ -344,6 +356,12 @@ public final class GameController implements HudOverlay.Actions {
                     ignitionHoldSeconds = 0f;
                     ignitionLongPressTriggered = false;
                     overlay.setIgnitionButtonState(false, 0f);
+                }
+            }
+            if (resetGamepadHeld) {
+                resetGamepadHeld = false;
+                if (!isResetHeld()) {
+                    finishOrCancelResetPress(false);
                 }
             }
         }
@@ -473,7 +491,7 @@ public final class GameController implements HudOverlay.Actions {
             case ControlBindings.ACT_RESET_VIEW: onCameraViewReset(); return true;
             case ControlBindings.ACT_IGNITION: beginIgnitionPress(IGNITION_SRC_GAMEPAD); return true;
             case ControlBindings.ACT_REPAIR: onRepair(); return true;
-            case ControlBindings.ACT_RESET_CAR: onReset(); return true;
+            case ControlBindings.ACT_RESET_CAR: beginResetPress(RESET_SRC_GAMEPAD); return true;
             case ControlBindings.ACT_FOV_DOWN: beginFovAdjust(-1); return true;
             case ControlBindings.ACT_FOV_UP: beginFovAdjust(1); return true;
             default: return false;
@@ -482,6 +500,9 @@ public final class GameController implements HudOverlay.Actions {
 
     public boolean onGamepadButtonUp(int button) {
         int action = bindings.actionForGamepad(button);
+        if (action < 0 && button == GP_BACK) {
+            action = ControlBindings.ACT_RESET_CAR;
+        }
         if (action == ControlBindings.ACT_HANDBRAKE) {
             gpHandbrakeHeld = false;
             gpHandbrake = 0f;
@@ -490,6 +511,10 @@ public final class GameController implements HudOverlay.Actions {
         }
         if (action == ControlBindings.ACT_IGNITION) {
             endIgnitionPress(IGNITION_SRC_GAMEPAD);
+            return true;
+        }
+        if (action == ControlBindings.ACT_RESET_CAR) {
+            endResetPress(RESET_SRC_GAMEPAD);
             return true;
         }
         if (action == ControlBindings.ACT_FOV_DOWN || (gpFovDownHeld && button == GP_LB)) {
@@ -627,9 +652,14 @@ public final class GameController implements HudOverlay.Actions {
         if (previousFrameNanos != 0L && overlay.isDriving()) {
             float elapsed = Math.min(0.10f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f);
             updateIgnitionHold(Math.max(0f, elapsed));
-            accumulator += Math.max(0f, elapsed);
+            updateResetHold(Math.max(0f, elapsed));
+            if (rewindingActive) {
+                accumulator = 0f;
+            } else {
+                accumulator += Math.max(0f, elapsed);
+            }
             int steps = 0;
-            while (accumulator >= FIXED_STEP && steps < 6) {
+            while (!rewindingActive && accumulator >= FIXED_STEP && steps < 6) {
                 overlay.fillControls(controls);
                 if (keyLeft) controls.steer -= 1f;
                 if (keyRight) controls.steer += 1f;
@@ -647,6 +677,7 @@ public final class GameController implements HudOverlay.Actions {
                     simulation.step(FIXED_STEP, controls);
                     replay.record(simulation, FIXED_STEP);
                     Simulation.Car car = simulation.car;
+                    rewindBuffer.record(car, FIXED_STEP);
                     session.sample(car, controls, FIXED_STEP);
                     if (handlingSession != null) {
                         float tireSlip = Math.max(Math.max(car.tireSlip[0], car.tireSlip[1]),
@@ -714,6 +745,7 @@ public final class GameController implements HudOverlay.Actions {
             }
         } else if (!overlay.isDriving()) {
             if (isIgnitionHeld()) cancelIgnitionPress();
+            if (isResetHeld() || rewindingActive) cancelResetPress();
             accumulator = 0f;
         }
         synchronized (simulation) {
@@ -809,7 +841,7 @@ public final class GameController implements HudOverlay.Actions {
                 if (!isRepeat) onCameraViewReset();
                 return true;
             case ControlBindings.ACT_RESET_CAR:
-                if (!isRepeat) onReset();
+                if (!isRepeat) beginResetPress(RESET_SRC_KEY);
                 return true;
             case ControlBindings.ACT_REPAIR:
                 if (!isRepeat) onRepair();
@@ -836,6 +868,7 @@ public final class GameController implements HudOverlay.Actions {
             case ControlBindings.ACT_BRAKE: keyBrake = false; return true;
             case ControlBindings.ACT_HANDBRAKE: keyHandbrake = false; return true;
             case ControlBindings.ACT_IGNITION: endIgnitionPress(IGNITION_SRC_KEY); return true;
+            case ControlBindings.ACT_RESET_CAR: endResetPress(RESET_SRC_KEY); return true;
             default: return false;
         }
     }
@@ -911,6 +944,7 @@ public final class GameController implements HudOverlay.Actions {
         activeSpawnIndex = clampInt(spawnIndex, 0, HudOverlay.mapSpawnCount() - 1);
         synchronized (simulation) {
             replay.clear();
+            rewindBuffer.clear();
             simulation.reset();
             vehicleSetup.apply(simulation.car);
             positionAtSpawn(activeSpawnIndex);
@@ -918,6 +952,7 @@ public final class GameController implements HudOverlay.Actions {
             session.reset();
             challenges.abandon();
             replay.record(simulation, 0f);
+            rewindBuffer.record(simulation.car, 0f);
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;
@@ -936,12 +971,14 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setHandlingSession(null);
         synchronized (simulation) {
             replay.clear();
+            rewindBuffer.clear();
             simulation.reset();
             vehicleSetup.apply(simulation.car);
             positionAtChallenge(challengeIndex);
             session.reset();
             challenges.start(challengeIndex, simulation.car);
             replay.record(simulation, 0f);
+            rewindBuffer.record(simulation.car, 0f);
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;
@@ -962,6 +999,7 @@ public final class GameController implements HudOverlay.Actions {
         recordedHandlingFinish = false;
         synchronized (simulation) {
             replay.clear();
+            rewindBuffer.clear();
             simulation.reset();
             vehicleSetup.apply(simulation.car);
             positionAtHandling(mode);
@@ -969,6 +1007,7 @@ public final class GameController implements HudOverlay.Actions {
             session.reset();
             challenges.abandon();
             replay.record(simulation, 0f);
+            rewindBuffer.record(simulation.car, 0f);
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;
@@ -1112,7 +1151,10 @@ public final class GameController implements HudOverlay.Actions {
         challenges.abandon();
         handlingSession = null;
         overlay.setHandlingSession(null);
-        synchronized (simulation) { replay.clear(); }
+        synchronized (simulation) {
+            replay.clear();
+            rewindBuffer.clear();
+        }
         overlay.showMainMenu();
         if (audio != null) audio.pause();
     }
@@ -1123,6 +1165,7 @@ public final class GameController implements HudOverlay.Actions {
         releaseTransientControls();
         synchronized (simulation) {
             replay.clear();
+            rewindBuffer.clear();
             if (challenges.selected >= 0 || handlingSession != null) simulation.reset();
             else simulation.resetCar();
             vehicleSetup.apply(simulation.car);
@@ -1136,10 +1179,10 @@ public final class GameController implements HudOverlay.Actions {
                 recordedHandlingFinish = false;
             } else {
                 positionAtSpawn(activeSpawnIndex);
-                simulation.randomizeTraffic(nextTrafficSeed());
             }
             replanRouteFromCar();
             replay.record(simulation, 0f);
+            rewindBuffer.record(simulation.car, 0f);
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;
@@ -1352,6 +1395,135 @@ public final class GameController implements HudOverlay.Actions {
                 clamp(ignitionHoldSeconds / IGNITION_LONG_PRESS_SECONDS, 0f, 1f));
     }
 
+    private boolean isResetHeld() {
+        return resetTouchHeld || resetKeyHeld || resetGamepadHeld;
+    }
+
+    private void beginResetPress(int source) {
+        if (!overlay.isDriving()) return;
+        boolean wasHeld = isResetHeld();
+        if (source == RESET_SRC_TOUCH) resetTouchHeld = true;
+        else if (source == RESET_SRC_KEY) resetKeyHeld = true;
+        else if (source == RESET_SRC_GAMEPAD) resetGamepadHeld = true;
+        if (!wasHeld) {
+            resetHoldSeconds = 0f;
+            rewindingActive = false;
+        }
+        overlay.setResetButtonState(true,
+                clamp(resetHoldSeconds / RESET_LONG_PRESS_SECONDS, 0f, 1f),
+                rewindingActive, rewindBuffer.progressFraction(), false);
+        host.requestOverlayRedraw();
+    }
+
+    private void endResetPress(int source) {
+        boolean wasSourceHeld = source == RESET_SRC_TOUCH ? resetTouchHeld
+                : source == RESET_SRC_KEY ? resetKeyHeld
+                : source == RESET_SRC_GAMEPAD && resetGamepadHeld;
+        if (!wasSourceHeld) return;
+        if (source == RESET_SRC_TOUCH) resetTouchHeld = false;
+        else if (source == RESET_SRC_KEY) resetKeyHeld = false;
+        else if (source == RESET_SRC_GAMEPAD) resetGamepadHeld = false;
+        if (!isResetHeld()) {
+            finishOrCancelResetPress(true);
+        }
+    }
+
+    private void finishOrCancelResetPress(boolean allowShortReset) {
+        boolean wasRewinding = rewindingActive;
+        rewindingActive = false;
+        resetHoldSeconds = 0f;
+        overlay.setResetButtonState(false, 0f, false, 0f, false);
+        if (wasRewinding) {
+            synchronized (simulation) {
+                rewindBuffer.endRewind();
+                replay.clear();
+                replay.record(simulation, 0f);
+            }
+            lastSoundImpact = null;
+            lastHapticGear = simulation.car.gear;
+            accumulator = 0f;
+            host.requestOverlayRedraw();
+        } else if (allowShortReset && overlay.isDriving()) {
+            if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+            onReset();
+        } else {
+            host.requestOverlayRedraw();
+        }
+    }
+
+    private void cancelResetPress() {
+        resetTouchHeld = false;
+        resetKeyHeld = false;
+        resetGamepadHeld = false;
+        if (rewindingActive || resetHoldSeconds > 0f) {
+            finishOrCancelResetPress(false);
+        } else {
+            overlay.setResetButtonState(false, 0f, false, 0f, false);
+        }
+    }
+
+    private void updateResetHold(float dt) {
+        if (!isResetHeld()) return;
+        resetHoldSeconds += dt;
+        if (!rewindingActive && resetHoldSeconds >= RESET_LONG_PRESS_SECONDS) {
+            rewindingActive = true;
+            synchronized (simulation) {
+                simulation.repair();
+                vehicleSetup.apply(simulation.car);
+                challenges.interrupt("Rewind ended the scored run");
+                rewindBuffer.beginRewind();
+            }
+            if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+            host.onHapticGearShift(0);
+        }
+        if (rewindingActive) {
+            boolean atStart = true;
+            float frac = 0f;
+            synchronized (simulation) {
+                if (rewindBuffer.stepRewind(dt, rewindSample)) {
+                    simulation.applyRewindPose(rewindSample.x, rewindSample.y,
+                            rewindSample.z, rewindSample.yaw, rewindSample.steer);
+                    atStart = rewindSample.atStart;
+                    frac = rewindBuffer.progressFraction();
+                } else {
+                    Simulation.Car car = simulation.car;
+                    simulation.applyRewindPose(car.x, car.y, car.z, car.yaw, 0f);
+                }
+                Simulation.Car car = simulation.car;
+                navigator.update(car.x, car.z, car.y, car.yaw);
+                if (audio != null) {
+                    audio.setSurface(Simulation.offroadBlend(car.x, car.z));
+                    audio.setDynamics(0f, 0f);
+                    audio.setVehicle(car.rpm, 0f, 0f, 0f, car.gear, 0f);
+                }
+            }
+            overlay.setResetButtonState(true, 1f, true, frac, atStart);
+        } else {
+            overlay.setResetButtonState(true,
+                    clamp(resetHoldSeconds / RESET_LONG_PRESS_SECONDS, 0f, 1f),
+                    false, 0f, false);
+        }
+    }
+
+    @Override
+    public void onResetButtonDown() {
+        beginResetPress(RESET_SRC_TOUCH);
+    }
+
+    @Override
+    public void onResetButtonUp() {
+        endResetPress(RESET_SRC_TOUCH);
+    }
+
+    @Override
+    public void onResetButtonCancel() {
+        if (!resetTouchHeld) return;
+        resetTouchHeld = false;
+        if (!isResetHeld()) {
+            finishOrCancelResetPress(false);
+        }
+    }
+
     @Override
     public void onIgnitionButtonDown() {
         beginIgnitionPress(IGNITION_SRC_TOUCH);
@@ -1546,6 +1718,7 @@ public final class GameController implements HudOverlay.Actions {
         setActivePresetSlot(-1);
         synchronized (simulation) {
             replay.clear();
+            rewindBuffer.clear();
             simulation.selectVehicle(vehicleType);
             upgradeCatalog.applyTo(vehicleType, simulation.car);
             vehicleSetup.apply(simulation.car);
@@ -1560,6 +1733,7 @@ public final class GameController implements HudOverlay.Actions {
             }
             replanRouteFromCar();
             replay.record(simulation, 0f);
+            rewindBuffer.record(simulation.car, 0f);
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;

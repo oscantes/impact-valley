@@ -817,19 +817,24 @@ public final class Simulation {
 
     /** Starts a fresh drive with clear roads, the initial clock, and repaired parts. */
     public void reset() {
-        reset(true);
-    }
-
-    /** Resets the car and traffic while the same day's weather keeps moving. */
-    public void resetCar() {
-        reset(false);
-    }
-
-    private void reset(boolean restartWorldClock) {
-        if (restartWorldClock) {
-            simulationSeconds = 0f;
-            weather.reset();
+        simulationSeconds = 0f;
+        weather.reset();
+        resetCarState();
+        for (Obstacle obstacle : OBSTACLES) obstacle.reset();
+        for (TrafficCar traffic : trafficCars) {
+            traffic.reset();
+            if (multiplayerTrafficSuppressed) traffic.active = false;
         }
+        trafficPlanner.setRandomSeed(0L);
+        trafficPlanner.resetAll();
+    }
+
+    /** Resets only the player's car, keeping traffic, obstacles, weather, and clock intact. */
+    public void resetCar() {
+        resetCarState();
+    }
+
+    private void resetCarState() {
         car.x = 0f;
         car.z = 15f;
         car.y = terrainHeight(car.x, car.z) + 1.075f;
@@ -868,13 +873,51 @@ public final class Simulation {
         car.bodyImpactCooldown = 0f;
         car.shiftCooldown = 0f;
         repair();
-        for (Obstacle obstacle : OBSTACLES) obstacle.reset();
-        for (TrafficCar traffic : trafficCars) {
-            traffic.reset();
-            if (multiplayerTrafficSuppressed) traffic.active = false;
+    }
+
+    /** Places the player's car upright and stationary at a rewound trail pose without touching the world. */
+    public void applyRewindPose(float x, float y, float z, float yaw, float steerAngle) {
+        float groundY = RoadNetwork.drivingSurfaceHeight(x, z, y) + 1.075f;
+        car.x = x;
+        car.z = z;
+        car.y = Math.max(y, groundY);
+        car.yaw = yaw;
+        car.pitch = 0f;
+        car.roll = 0f;
+        car.vx = car.vy = car.vz = 0f;
+        car.yawRate = car.pitchRate = car.rollRate = 0f;
+        car.steerAngle = steerAngle;
+        car.visualSteerAngle = steerAngle;
+        car.speedKmh = 0f;
+        car.engineTorqueNm = 0f;
+        car.turboSpool = 0f;
+        car.brakeLight = false;
+        car.parkingBrakeLatched = false;
+        handbrakeWasPressed = false;
+        handbrakeSuppressUntilRelease = false;
+        car.absActive = false;
+        car.tractionControlActive = false;
+        car.stabilityControlActive = false;
+        car.bodyImpactCooldown = 0f;
+        car.debrisImpactCooldown = 0f;
+        car.shiftCooldown = 0f;
+        pendingShift = 0;
+        if (car.gear < 0) car.gear = 1;
+        car.brakes.reset();
+        car.struts.reset();
+        car.stabilityState.reset();
+        car.powertrain.reset();
+        if (car.ignitionOn && car.engineRunning) {
+            car.rpm = 900f;
+        } else {
+            car.powertrain.engineRadians = 0f;
+            car.rpm = 0f;
         }
-        trafficPlanner.setRandomSeed(0L);
-        trafficPlanner.resetAll();
+        for (int i = 0; i < 4; i++) {
+            car.wheelSpin[i] = 0f;
+            car.tireSlip[i] = 0f;
+            car.wheelLoad[i] = vehicleSpec().mass * GRAVITY * .25f;
+        }
     }
 
     /** Places fresh AI traffic around the selected free-drive start after a reset. */

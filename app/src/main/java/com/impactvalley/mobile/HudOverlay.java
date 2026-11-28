@@ -27,6 +27,9 @@ public final class HudOverlay {
         void onMainMenuRequested();
         void onExitRequested();
         void onReset();
+        void onResetButtonDown();
+        void onResetButtonUp();
+        void onResetButtonCancel();
         void onRepair();
         void onCamera();
         void onCameraViewReset();
@@ -180,6 +183,7 @@ public final class HudOverlay {
     private static final int ROLE_SFX_VOLUME = 15;
     private static final int ROLE_IGNITION = 16;
     private static final int ROLE_SPEED_STEERING = 17;
+    private static final int ROLE_RESET = 18;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
@@ -285,6 +289,11 @@ public final class HudOverlay {
     private boolean handbrakePressed;
     private boolean ignitionButtonPressed;
     private float ignitionHoldProgress;
+    private boolean resetButtonPressed;
+    private float resetHoldProgress;
+    private boolean rewindingActive;
+    private float rewindTrailFraction;
+    private boolean rewindAtStart;
     private float lastOrbitX;
     private float lastOrbitY;
     private float fovToastDegrees;
@@ -501,6 +510,24 @@ public final class HudOverlay {
         invalidate();
     }
 
+    public void setResetButtonState(boolean pressed, float holdProgress,
+                                    boolean rewinding, float trailFraction,
+                                    boolean atStart) {
+        float clampedHold = clamp(holdProgress, 0f, 1f);
+        float clampedTrail = clamp(trailFraction, 0f, 1f);
+        if (resetButtonPressed == pressed
+                && rewindingActive == rewinding
+                && rewindAtStart == atStart
+                && Math.abs(resetHoldProgress - clampedHold) < 0.005f
+                && Math.abs(rewindTrailFraction - clampedTrail) < 0.005f) return;
+        resetButtonPressed = pressed;
+        resetHoldProgress = clampedHold;
+        rewindingActive = rewinding;
+        rewindTrailFraction = clampedTrail;
+        rewindAtStart = atStart;
+        invalidate();
+    }
+
     public void setGamepadStatus(boolean connected, String name) {
         String clean = name == null ? "" : name.trim();
         if (this.gamepadConnected == connected && this.gamepadName.equals(clean)) return;
@@ -645,17 +672,20 @@ public final class HudOverlay {
     /** Android may stop delivering pointer-up events when another window takes focus. */
     public void releaseTransientControls() {
         boolean hadIgnition = hasRole(ROLE_IGNITION);
+        boolean hadReset = hasRole(ROLE_RESET);
         pointers.clear();
         wheelSteer = 0f;
         sliderSteer = 0f;
         tiltSteer = 0f;
         if (hadIgnition) actions.onIgnitionButtonCancel();
+        if (hadReset) actions.onResetButtonCancel();
         updatePressedStates();
         invalidate();
     }
 
     private void changeScreen(Screen next) {
         boolean hadIgnition = hasRole(ROLE_IGNITION);
+        boolean hadReset = hasRole(ROLE_RESET);
         if (screen != next) {
             capturingAction = -1;
             capturingGamepad = false;
@@ -666,6 +696,7 @@ public final class HudOverlay {
         wheelSteer = 0f;
         sliderSteer = 0f;
         if (hadIgnition) actions.onIgnitionButtonCancel();
+        if (hadReset) actions.onResetButtonCancel();
         updatePressedStates();
         invalidate();
     }
@@ -1549,12 +1580,13 @@ public final class HudOverlay {
         String cam = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_CAMERA) : "Y";
         String fd = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_FOV_DOWN) : "LB";
         String fu = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_FOV_UP) : "RB";
-        String rep = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_REPAIR) : "D-LEFT";
+        String rst = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_RESET_CAR) : "D-LEFT";
+        String rep = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_REPAIR) : "D-DOWN";
         String tail = includePause ? "START: PAUSE" : "RS: ORBIT";
         return "LS: STEER  \u2022  " + ign + ": IGN/START  \u2022  RT/LT: GAS/BRAKE  \u2022  "
                 + hb + ": HANDBRAKE  \u2022  " + su + "/" + sd + ": SHIFT  \u2022  "
                 + cam + ": CAM  \u2022  " + fd + "/" + fu + ": FOV  \u2022  "
-                + rep + ": REPAIR  \u2022  " + tail;
+                + rst + ": RESET/REWIND  \u2022  " + rep + ": REPAIR  \u2022  " + tail;
     }
 
     private void drawSettingCard(UiCanvas canvas, float l, float t, float r, float b,
@@ -1952,7 +1984,9 @@ public final class HudOverlay {
                 UiCanvas.ALIGN_LEFT);
         label(canvas, "TEST GROUNDS", 55f, 95f, 18f, CYAN, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        if (fovToastSeconds > 0f) {
+        if (rewindingActive) {
+            drawRewindBadge(canvas, w * 0.50f, 34f);
+        } else if (fovToastSeconds > 0f) {
             drawFovBadge(canvas, w * 0.50f, 34f);
         } else {
             label(canvas, cameraName(renderer.cameraMode), w * 0.50f, 77f,
@@ -1962,7 +1996,7 @@ public final class HudOverlay {
         drawTopPill(canvas, 730f, "VIEW RESET", CYAN);
         drawTopPill(canvas, w - 1051f, "REPLAY", CYAN);
         drawTopPill(canvas, w - 882f, "REPAIR", CYAN);
-        drawTopPill(canvas, w - 713f, "RESET", WHITE);
+        drawResetTopPill(canvas, w - 713f);
         drawTopPill(canvas, w - 544f, "CAMERA", WHITE);
         drawTopPill(canvas, w - 375f, "PAUSE", ORANGE);
         drawTopPill(canvas, w - 206f, "MENU", WHITE);
@@ -2862,6 +2896,41 @@ public final class HudOverlay {
         }
     }
 
+    private void drawRewindBadge(UiCanvas canvas, float centerX, float top) {
+        float halfW = 168f;
+        float bottom = top + 64f;
+        round(canvas, centerX - halfW, top, centerX + halfW, bottom, 18f,
+                UiCanvas.argb(226, 48, 28, 10));
+        strokeRound(canvas, centerX - halfW, top, centerX + halfW, bottom, 18f,
+                ORANGE, 2.4f);
+        String text = rewindAtStart ? "\u00AB TRAIL START" : "\u00AB REWINDING";
+        label(canvas, text, centerX, top + 31f, 22f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
+        float barL = centerX - halfW + 24f;
+        float barR = centerX + halfW - 24f;
+        round(canvas, barL, top + 43f, barR, top + 53f, 5f,
+                UiCanvas.argb(175, 96, 62, 24));
+        if (rewindTrailFraction > 0f) {
+            round(canvas, barL, top + 43f,
+                    barL + (barR - barL) * clamp(rewindTrailFraction, 0f, 1f),
+                    top + 53f, 5f, ORANGE);
+        }
+    }
+
+    private void drawResetTopPill(UiCanvas canvas, float x) {
+        int bg = rewindingActive ? UiCanvas.argb(225, 110, 62, 12) : UiCanvas.argb(175, 15, 36, 44);
+        int border = (rewindingActive || resetButtonPressed) ? ORANGE : UiCanvas.argb(92, 45, 216, 222);
+        round(canvas, x, 37f, x + 156f, 96f, 18f, bg);
+        if (resetButtonPressed && !rewindingActive && resetHoldProgress > 0.01f) {
+            float fillRight = x + 156f * clamp(resetHoldProgress, 0f, 1f);
+            round(canvas, x, 37f, Math.max(x + 18f, fillRight), 96f, 18f,
+                    UiCanvas.argb(140, 255, 172, 68));
+        }
+        strokeRound(canvas, x, 37f, x + 156f, 96f, 18f, border,
+                (rewindingActive || resetButtonPressed) ? 2.6f : 2f);
+        label(canvas, rewindingActive ? "REWIND" : "RESET", x + 78f, 76f, 20f,
+                rewindingActive ? ORANGE : WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
     private void drawTopPill(UiCanvas canvas, float x, String text, int color) {
         round(canvas, x, 37f, x + 156f, 96f, 18f, UiCanvas.argb(175, 15, 36, 44));
         strokeRound(canvas, x, 37f, x + 156f, 96f, 18f,
@@ -3049,16 +3118,21 @@ public final class HudOverlay {
         if (releasedRole == ROLE_IGNITION && !hasRole(ROLE_IGNITION)) {
             actions.onIgnitionButtonUp();
         }
+        if (releasedRole == ROLE_RESET && !hasRole(ROLE_RESET)) {
+            actions.onResetButtonUp();
+        }
         updatePressedStates();
         invalidate();
     }
 
     public void onPointerCancel() {
         boolean hadIgnition = hasRole(ROLE_IGNITION);
+        boolean hadReset = hasRole(ROLE_RESET);
         pointers.clear();
         wheelSteer = 0f;
         sliderSteer = 0f;
         if (hadIgnition) actions.onIgnitionButtonCancel();
+        if (hadReset) actions.onResetButtonCancel();
         updatePressedStates();
         invalidate();
     }
@@ -3075,7 +3149,12 @@ public final class HudOverlay {
             if (between(x, w - 206f, w - 50f)) { menuClick(); actions.onMenuRequested(); return; }
             if (between(x, w - 375f, w - 219f)) { menuClick(); actions.onPauseRequested(); return; }
             if (between(x, w - 544f, w - 388f)) { menuClick(); actions.onCamera(); return; }
-            if (between(x, w - 713f, w - 557f)) { menuClick(); actions.onReset(); return; }
+            if (between(x, w - 713f, w - 557f)) {
+                boolean firstPress = !hasRole(ROLE_RESET);
+                pointers.put(id, ROLE_RESET);
+                if (firstPress) actions.onResetButtonDown();
+                return;
+            }
             if (between(x, w - 882f, w - 726f)) { menuClick(); actions.onRepair(); return; }
             if (between(x, w - 1051f, w - 895f)) { menuClick(); actions.onReplayRequested(); return; }
         }

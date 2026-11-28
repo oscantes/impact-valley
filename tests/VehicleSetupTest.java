@@ -11,18 +11,90 @@ public final class VehicleSetupTest {
         ignitionToggleStopsAndRestartsEngine();
         speedSensitiveSteeringControlsHighSpeedTurn();
         handbrakeLatchesWhenStationaryAndIsMomentaryWhenMoving();
-        controlBindingsDefaultDpadLeftRepairAndRebindPersistence();
+        controlBindingsDefaultDpadLeftResetAndRebindPersistence();
+        vehicleRewindRestoresPreviousPlacementWithoutResettingEnvironment();
         System.out.println("Vehicle setup tests passed");
     }
 
-    private static void controlBindingsDefaultDpadLeftRepairAndRebindPersistence() {
+    private static void vehicleRewindRestoresPreviousPlacementWithoutResettingEnvironment() {
+        Simulation simulation = new Simulation();
+        VehicleRewindBuffer rewind = new VehicleRewindBuffer();
+        VehicleRewindBuffer.Sample sample = new VehicleRewindBuffer.Sample();
+        Simulation.Controls controls = new Simulation.Controls();
+        rewind.record(simulation.car, 0f);
+        float startZ = simulation.car.z;
+
+        // Drive forward for 3 seconds while recording trail samples.
+        controls.throttle = 1f;
+        for (int i = 0; i < 180; i++) {
+            simulation.step(1f / 60f, controls);
+            rewind.record(simulation.car, 1f / 60f);
+        }
+        float furthestZ = simulation.car.z;
+        int movingCount = rewind.count();
+        check(furthestZ < startZ - 15f && movingCount > 15,
+                "driving should record a multi-sample rewind trail: count=" + movingCount);
+
+        // Simulate crashing & sitting stationary for 2 seconds: stationary pause must not bloat trail.
+        simulation.car.speedKmh = 0f;
+        simulation.car.pitch = 0.6f;
+        simulation.car.roll = 2.5f;
+        simulation.car.structuralHealth = 0.35f;
+        for (int i = 0; i < 120; i++) {
+            rewind.record(simulation.car, 1f / 60f);
+        }
+        check(rewind.count() == movingCount,
+                "stationary pause must not pile up duplicate rewind samples");
+
+        // Mutate environment (obstacle + traffic) to verify rewind never resets the world.
+        Simulation.Obstacle obstacle = Simulation.OBSTACLES[0];
+        float obsX = obstacle.x + 2.2f;
+        obstacle.x = obsX;
+        obstacle.integrity = 0.4f;
+        Simulation.TrafficCar traffic = simulation.trafficCars[0];
+        float trafficZ = traffic.z + 11f;
+        traffic.z = trafficZ;
+
+        // Hold rewind briefly: car moves backward along its trail, upright and repaired.
+        simulation.repair();
+        check(rewind.beginRewind(), "beginRewind should succeed with recorded trail");
+        for (int i = 0; i < 30; i++) {
+            check(rewind.stepRewind(1f / 60f, sample), "stepRewind should yield a pose");
+            simulation.applyRewindPose(sample.x, sample.y, sample.z, sample.yaw, sample.steer);
+        }
+        float midRewindZ = simulation.car.z;
+        check(midRewindZ > furthestZ + 3f && midRewindZ < startZ,
+                "partial rewind should move car back along previous path: midZ=" + midRewindZ
+                        + " furthestZ=" + furthestZ + " startZ=" + startZ);
+        check(simulation.car.pitch == 0f && simulation.car.roll == 0f
+                        && simulation.car.speedKmh == 0f && simulation.car.structuralHealth == 1f,
+                "rewound car should be upright, stopped, and repaired");
+        check(obstacle.x == obsX && obstacle.integrity == 0.4f && traffic.z == trafficZ,
+                "rewinding car must not reset environment obstacles or traffic");
+
+        // Release and rewind again: should continue backward all the way to start of trail.
+        rewind.endRewind();
+        check(rewind.beginRewind(), "second rewind should continue from trimmed trail");
+        for (int i = 0; i < 240; i++) {
+            rewind.stepRewind(1f / 60f, sample);
+            simulation.applyRewindPose(sample.x, sample.y, sample.z, sample.yaw, sample.steer);
+        }
+        check(sample.atStart && Math.abs(simulation.car.z - startZ) < 0.25f,
+                "continuing rewind should reach start of trail: z=" + simulation.car.z
+                        + " startZ=" + startZ + " atStart=" + sample.atStart);
+        rewind.endRewind();
+    }
+
+    private static void controlBindingsDefaultDpadLeftResetAndRebindPersistence() {
         ControlBindings bindings = new ControlBindings();
-        check(bindings.gamepadButton(ControlBindings.ACT_REPAIR) == ControlBindings.GP_DPAD_LEFT,
-                "default gamepad repair should be D-Pad Left");
-        check(bindings.actionForGamepad(ControlBindings.GP_DPAD_LEFT) == ControlBindings.ACT_REPAIR,
-                "D-Pad Left should resolve to ACT_REPAIR");
-        check("D-LEFT".equals(bindings.gamepadLabel(ControlBindings.ACT_REPAIR)),
+        check(bindings.gamepadButton(ControlBindings.ACT_RESET_CAR) == ControlBindings.GP_DPAD_LEFT,
+                "default gamepad reset/rewind should be D-Pad Left");
+        check(bindings.actionForGamepad(ControlBindings.GP_DPAD_LEFT) == ControlBindings.ACT_RESET_CAR,
+                "D-Pad Left should resolve to ACT_RESET_CAR");
+        check("D-LEFT".equals(bindings.gamepadLabel(ControlBindings.ACT_RESET_CAR)),
                 "D-Pad Left label should read D-LEFT");
+        check(bindings.gamepadButton(ControlBindings.ACT_REPAIR) == ControlBindings.GP_DPAD_DOWN,
+                "default gamepad repair should be D-Pad Down");
 
         // Rebinding a key or gamepad button clears any duplicate owner.
         bindings.setKeyBinding(ControlBindings.ACT_REPAIR, "KeyR");
@@ -34,7 +106,7 @@ public final class VehicleSetupTest {
         bindings.setGamepadBinding(ControlBindings.ACT_CAMERA, ControlBindings.GP_DPAD_LEFT);
         check(bindings.actionForGamepad(ControlBindings.GP_DPAD_LEFT) == ControlBindings.ACT_CAMERA,
                 "rebound D-Pad Left should map to ACT_CAMERA");
-        check(bindings.gamepadButton(ControlBindings.ACT_REPAIR) == ControlBindings.GP_UNBOUND,
+        check(bindings.gamepadButton(ControlBindings.ACT_RESET_CAR) == ControlBindings.GP_UNBOUND,
                 "previous owner of D-Pad Left should be unbound to avoid conflicts");
 
         // Persistence round-trip through PreferenceStore.
@@ -62,8 +134,20 @@ public final class VehicleSetupTest {
         check(reloaded.gamepadButton(ControlBindings.ACT_CAMERA) == ControlBindings.GP_DPAD_LEFT,
                 "saved gamepad binding should reload");
         reloaded.resetToDefaults();
-        check(reloaded.gamepadButton(ControlBindings.ACT_REPAIR) == ControlBindings.GP_DPAD_LEFT,
-                "resetToDefaults should restore D-Pad Left for repair");
+        check(reloaded.gamepadButton(ControlBindings.ACT_RESET_CAR) == ControlBindings.GP_DPAD_LEFT,
+                "resetToDefaults should restore D-Pad Left for reset/rewind");
+
+        // Legacy v1 defaults (D-Left Repair, D-Down Reset) migrate cleanly to v2.
+        store.clear();
+        store.put("bind_gp_" + ControlBindings.ACT_REPAIR,
+                Integer.toString(ControlBindings.GP_DPAD_LEFT));
+        store.put("bind_gp_" + ControlBindings.ACT_RESET_CAR,
+                Integer.toString(ControlBindings.GP_DPAD_DOWN));
+        ControlBindings migrated = new ControlBindings();
+        migrated.load(prefs);
+        check(migrated.gamepadButton(ControlBindings.ACT_RESET_CAR) == ControlBindings.GP_DPAD_LEFT
+                        && migrated.gamepadButton(ControlBindings.ACT_REPAIR) == ControlBindings.GP_DPAD_DOWN,
+                "legacy v1 D-Pad Left/Down defaults should migrate to D-Left Reset/Rewind");
     }
 
     private static void speedSensitiveSteeringControlsHighSpeedTurn() {

@@ -50,7 +50,7 @@ public final class ControlBindings {
             "RESET VIEW",
             "IGNITION / START",
             "REPAIR CAR",
-            "RESET CAR",
+            "RESET / REWIND",
             "FOV DECREASE",
             "FOV INCREASE"
     };
@@ -83,8 +83,8 @@ public final class ControlBindings {
             GP_Y,
             GP_R3,
             GP_L3,
-            GP_DPAD_LEFT,                // D-Pad Left repairs the car
-            GP_DPAD_DOWN,
+            GP_DPAD_DOWN,                // D-Pad Down repairs the car in place
+            GP_DPAD_LEFT,                // D-Pad Left resets the car (hold to rewind)
             GP_LB,
             GP_RB
     };
@@ -198,6 +198,18 @@ public final class ControlBindings {
                 gamepadButtons[i] = prefs.getInt("bind_gp_" + i, DEFAULT_GAMEPAD[i]);
             }
         }
+        if (prefs.getInt("bind_defaults_v", 1) < 2) {
+            int savedRepair = prefs.getInt("bind_gp_" + ACT_REPAIR, GP_UNBOUND);
+            int savedReset = prefs.getInt("bind_gp_" + ACT_RESET_CAR, GP_UNBOUND);
+            if (savedRepair == GP_DPAD_LEFT && savedReset == GP_DPAD_DOWN) {
+                gamepadButtons[ACT_REPAIR] = GP_DPAD_DOWN;
+                gamepadButtons[ACT_RESET_CAR] = GP_DPAD_LEFT;
+                prefs.putInt("bind_gp_" + ACT_REPAIR, GP_DPAD_DOWN);
+                prefs.putInt("bind_gp_" + ACT_RESET_CAR, GP_DPAD_LEFT);
+                prefs.putInt("bind_defaults_v", 2);
+                prefs.flush();
+            }
+        }
     }
 
     public void save(PreferenceStore prefs) {
@@ -208,6 +220,7 @@ public final class ControlBindings {
                 prefs.putInt("bind_gp_" + i, gamepadButtons[i]);
             }
         }
+        prefs.putInt("bind_defaults_v", 2);
         prefs.flush();
     }
 

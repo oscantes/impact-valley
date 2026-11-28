@@ -423,8 +423,8 @@ public final class WebApp implements GameController.Host {
             script = "var el = document.getElementById('kb-hint');"
                     + "if (!el) return;"
                     + "el.textContent = connected"
-                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ign/Hold Start \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB/RB FOV \u2022 D-Left Repair \u2022 D-Down Reset \u2022 RS Orbit \u2022 Start Pause'"
-                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ign/Hold Start \u2022 C: Camera \u2022 [/]: FOV \u2022 R: Reset \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
+                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ign/Hold Start \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB/RB FOV \u2022 D-Left Reset/Hold Rewind \u2022 D-Down Repair \u2022 RS Orbit \u2022 Start Pause'"
+                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ign/Hold Start \u2022 C: Camera \u2022 [/]: FOV \u2022 R: Reset/Hold Rewind \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
     private static native void jsUpdateGamepadHint(boolean connected);
 
     @JSBody(script = "if (window.__ivmPollGamepad) window.__ivmPollGamepad();")

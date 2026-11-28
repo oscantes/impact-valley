@@ -35,6 +35,17 @@ public final class SimulationSmokeTest {
         double previousTime = simulation.weather.elapsedSeconds();
         simulation.car.x = 14f;
         simulation.car.speedKmh = 80f;
+        // Mutate a movable obstacle and an active traffic car to ensure resetCar() leaves the world alone.
+        Simulation.Obstacle obstacle = Simulation.OBSTACLES[0];
+        float savedObsX = obstacle.x + 3.5f;
+        float savedObsIntegrity = 0.25f;
+        obstacle.x = savedObsX;
+        obstacle.integrity = savedObsIntegrity;
+        Simulation.TrafficCar traffic = simulation.trafficCars[0];
+        float savedTrafficX = traffic.x + 4.2f;
+        float savedTrafficZ = traffic.z + 18.5f;
+        traffic.x = savedTrafficX;
+        traffic.z = savedTrafficZ;
         simulation.resetCar();
         check(simulation.weather.elapsedSeconds() == previousTime,
                 "resetting the car must not restart the day-night clock");
@@ -42,12 +53,18 @@ public final class SimulationSmokeTest {
                         && simulation.weather.rainIntensity() == previousRain
                         && simulation.weather.asphaltWetness() == previousWetness,
                 "resetting the car must retain sky and road moisture");
+        check(obstacle.x == savedObsX && obstacle.integrity == savedObsIntegrity,
+                "resetting the car must not reset world obstacles");
+        check(traffic.x == savedTrafficX && traffic.z == savedTrafficZ,
+                "resetting the car must not reset AI traffic");
         check(simulation.car.x == 0f && simulation.car.speedKmh == 0f,
                 "resetting the car still stops it at the start");
         simulation.reset();
         check(simulation.weather.elapsedSeconds() == 0.0
                         && simulation.weather.asphaltWetness() == 0f,
                 "a new drive restarts its forecast and clock");
+        check(obstacle.integrity == 1f,
+                "a full simulation reset restores world obstacles");
     }
 
     private static void reversesAndRespondsToUnevenGround() {
