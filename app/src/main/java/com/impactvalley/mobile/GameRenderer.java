@@ -1331,9 +1331,11 @@ public final class GameRenderer {
             draw(gaugeDigits[digit], instrumentModel, 1f, 1f, 1f);
         }
         System.arraycopy(carModel, 0, instrumentModel, 0, 16);
-        Mat4.translateM(instrumentModel, 0, -.255f,gaugeY-.041f,-.443f);
+        Mat4.translateM(instrumentModel, 0, -.3725f, gaugeY + .056f, -.440f);
+        Mat4.scaleM(instrumentModel, 0, 1.30f, 1.30f, 1f);
+        gl.glUniform1f(uLight, Math.max(weatherLight, 1.05f));
         draw(gear < 0 ? gaugeReverse : gear == 0 ? gaugeNeutral
-                : gaugeDigits[Math.min(gear,9)],instrumentModel,1f,1f,1f);
+                : gaugeDigits[Math.min(gear, 9)], instrumentModel, 1f, 1f, 1f);
         gl.glUniform1f(uLight, weatherLight);
     }
 
@@ -4754,8 +4756,10 @@ public final class GameRenderer {
         b.box(-.49f,gaugeY-.035f,-.449f,.056f,.030f,.003f,0xFF07161B,.14f);
         b.box(-.49f,gaugeY-.018f,-.450f,.051f,.0013f,.002f,accent,.58f);
         gaugeText(b,"KM/H",-.49f,gaugeY-.012f,-.451f,.00125f,0xFFA9D2D0);
-        b.box(-.255f,gaugeY-.041f,-.449f,.040f,.031f,.003f,
-                0xFF07161B,.14f);
+        // Central upper gear LCD sits between the dials, clearly above the steering wheel rim.
+        b.box(-.3725f,gaugeY+.062f,-.449f,.044f,.046f,.005f,0xFF07161B,.14f);
+        b.box(-.3725f,gaugeY+.084f,-.446f,.040f,.0025f,.002f,accent,.65f);
+        gaugeText(b,"GEAR",-.3725f,gaugeY+.077f,-.446f,.0012f,0xFFA9D2D0);
         gaugeText(b,"RPM",-.255f,gaugeY-.008f,-.452f,.00155f,0xFFA9D2D0);
         gaugeText(b,"X1000",-.255f,gaugeY-.021f,-.452f,.00112f,0xFF91AFB4);
         // The column reaches the wheel hub without swallowing its lower rim.
@@ -5098,6 +5102,9 @@ public final class GameRenderer {
         for(int i=0;i<caption.length();i++) {
             String[] glyph;
             switch(caption.charAt(i)) {
+                case 'G': glyph=new String[]{"01110","10001","10000","10111","10001","10001","01110"}; break;
+                case 'E': glyph=new String[]{"11111","10000","10000","11110","10000","10000","11111"}; break;
+                case 'A': glyph=new String[]{"01110","10001","10001","11111","10001","10001","10001"}; break;
                 case 'K': glyph=new String[]{"10001","10010","10100","11000","10100","10010","10001"}; break;
                 case 'M': glyph=new String[]{"10001","11011","10101","10101","10001","10001","10001"}; break;
                 case 'N': glyph=new String[]{"10001","11001","10101","10011","10001","10001","10001"}; break;
