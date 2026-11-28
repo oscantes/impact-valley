@@ -74,19 +74,18 @@ final class CameraPoseModel {
     }
 
     /**
-     * Rotates the driver's sightline around an unchanged local seat position.
-     * The shared orbit pitch rests at 0.24 radians for the chase view, so that
-     * value maps to a straight-ahead cockpit view.
+     * Rotates the driver's sightline a full 360 degrees around an unchanged
+     * local seat position. The shared orbit pitch rests at 0.24 radians for
+     * the chase view, so that value maps to a straight-ahead cockpit view.
      */
     static void cockpitLocalTarget(float eyeX, float eyeY, float eyeZ,
                                    float orbitYaw, float orbitPitch,
                                    float distance, float[] output) {
-        float yaw = clamp(orbitYaw, -1.25f, 1.25f);
         float pitch = clamp(orbitPitch - .24f - .035f, -.50f, .55f);
         float horizontal = distance * (float) Math.cos(pitch);
-        output[0] = eyeX + horizontal * (float) Math.sin(yaw);
+        output[0] = eyeX + horizontal * (float) Math.sin(orbitYaw);
         output[1] = eyeY + distance * (float) Math.sin(pitch);
-        output[2] = eyeZ - horizontal * (float) Math.cos(yaw);
+        output[2] = eyeZ - horizontal * (float) Math.cos(orbitYaw);
     }
 
     /** Eye displacement from the car's middle for the regular chase camera. */
@@ -96,6 +95,49 @@ final class CameraPoseModel {
         output[0] = (float) Math.sin(angle) * 6.2f;
         output[1] = 2.65f + clamp(orbitPitch, -.4f, .9f) * 2.2f;
         output[2] = (float) Math.cos(angle) * 6.2f;
+    }
+
+    /**
+     * Anchors third-person cameras to the car's live position while smoothing
+     * only the relative orbit angle, radius, and height. Smoothing world-space
+     * coordinates instead caused both the camera and look-at target to lag
+     * meters behind the vehicle at speed.
+     */
+    static final class FollowRig {
+        private float angle;
+        private float radius;
+        private float height;
+        private boolean ready;
+
+        void reset() {
+            ready = false;
+        }
+
+        void update(float carX, float carBaseY, float carZ,
+                    float offsetX, float offsetY, float offsetZ,
+                    float targetOffsetX, float targetOffsetY, float targetOffsetZ,
+                    float dt, float[] outCamera, float[] outTarget) {
+            float desiredRadius = (float) Math.hypot(offsetX, offsetZ);
+            float desiredAngle = desiredRadius > 1e-4f
+                    ? (float) Math.atan2(offsetX, offsetZ) : angle;
+            if (!ready) {
+                angle = desiredAngle;
+                radius = desiredRadius;
+                height = offsetY;
+                ready = true;
+            } else {
+                float t = 1f - (float) Math.exp(-Math.max(0f, dt) * 9f);
+                angle += shortestAngle(angle, desiredAngle) * t;
+                radius += (desiredRadius - radius) * t;
+                height += (offsetY - height) * t;
+            }
+            outCamera[0] = carX + (float) Math.sin(angle) * radius;
+            outCamera[1] = carBaseY + height;
+            outCamera[2] = carZ + (float) Math.cos(angle) * radius;
+            outTarget[0] = carX + targetOffsetX;
+            outTarget[1] = carBaseY + targetOffsetY;
+            outTarget[2] = carZ + targetOffsetZ;
+        }
     }
 
     static float shortestAngle(float from, float to) {

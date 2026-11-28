@@ -17,6 +17,8 @@ public final class GameController implements HudOverlay.Actions {
     public static final int KEY_P = 12;
     public static final int KEY_ESCAPE = 13;
     public static final int KEY_I = 14;
+    public static final int KEY_BRACKET_LEFT = 15;
+    public static final int KEY_BRACKET_RIGHT = 16;
 
     public static final int GP_A = 0;
     public static final int GP_B = 1;
@@ -31,6 +33,7 @@ public final class GameController implements HudOverlay.Actions {
     public static final int GP_DPAD_RIGHT = 10;
     public static final int GP_DPAD_DOWN = 11;
     public static final int GP_L3 = 12;
+    public static final int GP_DPAD_UP = 13;
 
     public interface Host {
         void onSceneRenderingChanged(boolean continuous);
@@ -100,6 +103,10 @@ public final class GameController implements HudOverlay.Actions {
     private float gpRightCenterY;
     private float gpLeftDeadzone = 0.18f;
     private float gpRightDeadzone = 0.25f;
+    private boolean gpFovDownHeld;
+    private boolean gpFovUpHeld;
+    private float gpFovHoldSeconds;
+    private boolean gpFovDirty;
     private long previousFrameNanos;
     private float accumulator;
     private Simulation.DamageEvent lastSoundImpact;
@@ -188,6 +195,7 @@ public final class GameController implements HudOverlay.Actions {
         renderer.autoWipersEnabled = overlay.areAutoWipersEnabled();
         renderer.rearViewMirrorEnabled = overlay.isRearViewMirrorEnabled();
         renderer.paintIndex = overlay.getPaintIndex();
+        renderer.setFovOffset(preferences.getFloat("camera_fov_offset", 0f));
         if (audio != null) {
             audio.setVolume(overlay.getSoundVolume());
             audio.setSfxVolume(overlay.getSfxVolume());
@@ -298,6 +306,9 @@ public final class GameController implements HudOverlay.Actions {
         keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
         cancelIgnitionPress();
         gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+        gpFovDownHeld = gpFovUpHeld = false;
+        gpFovHoldSeconds = 0f;
+        flushFovPreference();
         overlay.setGamepadInputPreview(0f, 0f, 0f, 0f);
         overlay.releaseTransientControls();
         accumulator = 0f;
@@ -312,6 +323,9 @@ public final class GameController implements HudOverlay.Actions {
         gamepadConnected = connected;
         if (!connected) {
             gpSteer = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
+            gpFovDownHeld = gpFovUpHeld = false;
+            gpFovHoldSeconds = 0f;
+            flushFovPreference();
             if (ignitionGamepadHeld) {
                 ignitionGamepadHeld = false;
                 if (!isIgnitionHeld()) {
@@ -365,9 +379,9 @@ public final class GameController implements HudOverlay.Actions {
                 case GP_A: onReplayToggleRequested(); return true;
                 case GP_B:
                 case GP_START: onReplayExitRequested(); return true;
-                case GP_LB:
+                case GP_LB: beginFovAdjust(-1); return true;
+                case GP_RB: beginFovAdjust(1); return true;
                 case GP_DPAD_LEFT: onReplayNudgeRequested(-5f); return true;
-                case GP_RB:
                 case GP_DPAD_RIGHT: onReplayNudgeRequested(5f); return true;
                 case GP_Y: onCamera(); return true;
                 case GP_R3: onCameraViewReset(); return true;
@@ -398,6 +412,18 @@ public final class GameController implements HudOverlay.Actions {
                         return true;
                     }
                     return false;
+                case GP_LB:
+                    if (overlay.isPausedView()) {
+                        beginFovAdjust(-1);
+                        return true;
+                    }
+                    return false;
+                case GP_RB:
+                    if (overlay.isPausedView()) {
+                        beginFovAdjust(1);
+                        return true;
+                    }
+                    return false;
                 default:
                     return false;
             }
@@ -408,8 +434,9 @@ public final class GameController implements HudOverlay.Actions {
             case GP_Y: onCamera(); return true;
             case GP_R3: onCameraViewReset(); return true;
             case GP_L3: beginIgnitionPress(IGNITION_SRC_GAMEPAD); return true;
-            case GP_LB: onRepair(); return true;
-            case GP_RB: onReplayRequested(); return true;
+            case GP_LB: beginFovAdjust(-1); return true;
+            case GP_RB: beginFovAdjust(1); return true;
+            case GP_DPAD_UP: onRepair(); return true;
             case GP_BACK:
             case GP_DPAD_DOWN: onReset(); return true;
             case GP_START: handleBackNavigation(); return true;
@@ -422,7 +449,58 @@ public final class GameController implements HudOverlay.Actions {
             endIgnitionPress(IGNITION_SRC_GAMEPAD);
             return true;
         }
+        if (button == GP_LB) {
+            endFovAdjust(-1);
+            return true;
+        }
+        if (button == GP_RB) {
+            endFovAdjust(1);
+            return true;
+        }
         return false;
+    }
+
+    private void beginFovAdjust(int direction) {
+        if (direction < 0) gpFovDownHeld = true;
+        else gpFovUpHeld = true;
+        gpFovHoldSeconds = 0f;
+        if (gpFovDownHeld && gpFovUpHeld) {
+            resetCameraFov();
+        } else {
+            applyFovDelta(direction * 2f, true);
+        }
+    }
+
+    private void endFovAdjust(int direction) {
+        if (direction < 0) gpFovDownHeld = false;
+        else gpFovUpHeld = false;
+        gpFovHoldSeconds = 0f;
+        flushFovPreference();
+    }
+
+    private void applyFovDelta(float deltaDegrees, boolean persistNow) {
+        float fov = renderer.adjustFov(deltaDegrees);
+        gpFovDirty = true;
+        if (persistNow) flushFovPreference();
+        overlay.showFovFeedback(fov, Math.abs(renderer.fovOffset) < 0.25f);
+        if (overlay.isPausedView()) host.requestRender();
+        host.requestOverlayRedraw();
+    }
+
+    private void resetCameraFov() {
+        float fov = renderer.setFovOffset(0f);
+        gpFovDirty = true;
+        flushFovPreference();
+        overlay.showFovFeedback(fov, true);
+        if (overlay.isPausedView()) host.requestRender();
+        host.requestOverlayRedraw();
+    }
+
+    private void flushFovPreference() {
+        if (!gpFovDirty) return;
+        gpFovDirty = false;
+        preferences.putFloat("camera_fov_offset", renderer.fovOffset);
+        preferences.flush();
     }
 
     private float shapedGamepadSteer() {
@@ -455,25 +533,52 @@ public final class GameController implements HudOverlay.Actions {
             if (renderScene) host.requestRender();
             sceneRendering = renderScene;
         }
-        if (previousFrameNanos != 0L
+        float frameDt = previousFrameNanos != 0L
+                ? Math.min(0.10f, Math.max(0f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f))
+                : 0f;
+        if (frameDt > 0f && overlay.tickTransientFeedback(frameDt)) {
+            host.requestOverlayRedraw();
+        }
+        if (frameDt > 0f
+                && (overlay.isDriving() || overlay.isReplaying() || overlay.isPausedView())
+                && (gpFovDownHeld ^ gpFovUpHeld)) {
+            gpFovHoldSeconds += frameDt;
+            if (gpFovHoldSeconds >= 0.24f) {
+                float dir = gpFovUpHeld ? 1f : -1f;
+                applyFovDelta(dir * 26f * frameDt, false);
+            }
+        }
+        if (frameDt > 0f
                 && (overlay.isDriving() || overlay.isReplaying() || overlay.isPausedView())
                 && (Math.abs(gpOrbitX) > 0.001f || Math.abs(gpOrbitY) > 0.001f)) {
-            float orbitDt = Math.min(0.10f,
-                    Math.max(0f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f));
-            float nextYaw = renderer.orbitYaw + gpOrbitX * 2.2f * orbitDt;
             int camMode = renderer.cameraMode;
+            // Third-person cameras orbit the eye around the car (negative orbitYaw
+            // turns the view right, negative orbitPitch lowers the eye to look up),
+            // whereas first-person cameras rotate the look target directly.
+            boolean thirdPersonOrbit = camMode == 0 || camMode == 3 || camMode == 4;
+            float yawSign = thirdPersonOrbit ? -1f : 1f;
+            float pitchSign = thirdPersonOrbit ? 1f : -1f;
+            float nextYaw = renderer.orbitYaw + yawSign * gpOrbitX * 2.2f * frameDt;
             if (camMode == 0) {
                 nextYaw = clamp(nextYaw, -0.85f, 0.85f);
-            } else if (camMode == 1 || camMode == 2) {
+            } else if (camMode == 1) {
                 nextYaw = clamp(nextYaw, -1.25f, 1.25f);
             } else {
                 float pi = (float) Math.PI;
                 while (nextYaw > pi) nextYaw -= 2f * pi;
                 while (nextYaw < -pi) nextYaw += 2f * pi;
             }
+            float minPitch = camMode == 0 ? -0.4f
+                    : camMode == 1 ? -0.26f
+                    : camMode == 2 ? -0.225f
+                    : camMode == 3 ? -0.2f : -0.26f;
+            float maxPitch = camMode == 0 ? 0.9f
+                    : camMode == 1 ? 0.79f
+                    : camMode == 2 ? 0.825f
+                    : camMode == 3 ? 1.18f : 1.04f;
             renderer.orbitYaw = nextYaw;
-            renderer.orbitPitch = clamp(renderer.orbitPitch - gpOrbitY * 1.6f * orbitDt,
-                    -0.4f, 1.25f);
+            renderer.orbitPitch = clamp(renderer.orbitPitch + pitchSign * gpOrbitY * 1.6f * frameDt,
+                    minPitch, maxPitch);
             if (overlay.isPausedView()) host.requestRender();
         }
         if (previousFrameNanos != 0L && overlay.isDriving()) {
@@ -581,6 +686,8 @@ public final class GameController implements HudOverlay.Actions {
     public boolean onKeyDown(int key, boolean isRepeat) {
         if (key == KEY_NONE) return false;
         if (overlay.isReplaying()) {
+            if (key == KEY_BRACKET_LEFT) { applyFovDelta(-2f, true); return true; }
+            if (key == KEY_BRACKET_RIGHT) { applyFovDelta(2f, true); return true; }
             if (isRepeat) return true;
             switch (key) {
                 case KEY_ESCAPE:
@@ -594,6 +701,10 @@ public final class GameController implements HudOverlay.Actions {
             }
         }
         if (!overlay.isDriving()) {
+            if (overlay.isPausedView()) {
+                if (key == KEY_BRACKET_LEFT) { applyFovDelta(-2f, true); return true; }
+                if (key == KEY_BRACKET_RIGHT) { applyFovDelta(2f, true); return true; }
+            }
             if (key == KEY_P || key == KEY_ESCAPE) {
                 if (!isRepeat) handleBackNavigation();
                 return true;
@@ -606,6 +717,8 @@ public final class GameController implements HudOverlay.Actions {
             case KEY_UP: keyAccelerate = true; return true;
             case KEY_DOWN: keyBrake = true; return true;
             case KEY_SPACE: keyHandbrake = true; return true;
+            case KEY_BRACKET_LEFT: applyFovDelta(-2f, true); return true;
+            case KEY_BRACKET_RIGHT: applyFovDelta(2f, true); return true;
             case KEY_E:
                 if (!isRepeat) onShiftRequested(1);
                 return true;

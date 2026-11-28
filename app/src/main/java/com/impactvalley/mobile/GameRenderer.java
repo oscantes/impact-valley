@@ -19,9 +19,15 @@ public final class GameRenderer {
     private ReplayBuffer.Frame replayFrame;
     private boolean snapshotIsReplay;
     private int replayDamageRevision = Integer.MIN_VALUE;
+    public static final float MIN_FOV = 35f;
+    public static final float MAX_FOV = 115f;
+    public static final float MIN_FOV_OFFSET = -28f;
+    public static final float MAX_FOV_OFFSET = 38f;
+
     public volatile int cameraMode = 0;
     public volatile float orbitYaw = 0f;
     public volatile float orbitPitch = 0.24f;
+    public volatile float fovOffset = 0f;
     private volatile long cinematicOrbitEpochMillis = uptimeMillis();
     private volatile int cameraResetGeneration;
     private int appliedCameraResetGeneration;
@@ -85,6 +91,8 @@ public final class GameRenderer {
     private boolean skyYawReady;
     private final CameraPoseModel poseModel = new CameraPoseModel();
     private final CameraPoseModel.Pose renderPose = new CameraPoseModel.Pose();
+    private final CameraPoseModel.FollowRig followRig = new CameraPoseModel.FollowRig();
+    private final float[] cockpitLookDir = new float[3];
     private final float[] cockpitLocalLook = new float[3];
     private final float[] chaseOrbitOffset = new float[3];
 
@@ -103,6 +111,7 @@ public final class GameRenderer {
     // never bleed into an NPC car that happens to share the same body style.
     private final Mesh[] trafficBodies = new Mesh[3], trafficScars = new Mesh[3];
     private final Mesh[] playerWindows = new Mesh[3], playerTrim = new Mesh[3], playerInterior = new Mesh[3];
+    private final Mesh[] playerCockpitInterior = new Mesh[3];
     private final Mesh[] playerFrontBumper = new Mesh[3], playerRearBumper = new Mesh[3];
     private final Mesh[] playerCockpitFrame = new Mesh[3], playerCockpitGlass = new Mesh[3];
     private final Mesh[] playerInstrumentBacklight = new Mesh[3];
@@ -252,6 +261,27 @@ public final class GameRenderer {
         cameraResetGeneration++;
     }
 
+    public static float baseFovForMode(int mode) {
+        return mode == 2 ? 74f : mode == 1 ? 68f : 63f;
+    }
+
+    public float currentBaseFov() {
+        return clamp(baseFovForMode(cameraMode) + fovOffset, MIN_FOV, MAX_FOV);
+    }
+
+    public float setFovOffset(float offsetDegrees) {
+        fovOffset = clamp(offsetDegrees, MIN_FOV_OFFSET, MAX_FOV_OFFSET);
+        return currentBaseFov();
+    }
+
+    public float adjustFov(float deltaDegrees) {
+        float base = baseFovForMode(cameraMode);
+        float minOffset = Math.max(MIN_FOV_OFFSET, MIN_FOV - base);
+        float maxOffset = Math.min(MAX_FOV_OFFSET, MAX_FOV - base);
+        fovOffset = clamp(fovOffset + deltaDegrees, minOffset, maxOffset);
+        return clamp(base + fovOffset, MIN_FOV, MAX_FOV);
+    }
+
     /** Invalidates GL pose history after a user reset or a new drive starts. */
     public void resetVisualPose() {
         poseResetGeneration++;
@@ -325,7 +355,8 @@ public final class GameRenderer {
         windows = sedanWindows.upload(gl, false);
         trim = sedanTrim.upload(gl, false);
         buildPlayerPanelAccessories(0, sedanWindows, sedanTrim);
-        interior = buildInterior(0).upload(gl, false);
+        interior = buildInterior(0, false).upload(gl, false);
+        playerCockpitInterior[0] = buildInterior(0, true).upload(gl, false);
         cockpitFrame = buildCockpitFrame().upload(gl, false);
         cockpitGlass = buildCockpitGlass().upload(gl, false);
         steeringWheel = buildSteeringWheel().upload(gl, false);
@@ -362,7 +393,8 @@ public final class GameRenderer {
             playerWindows[type] = variantWindows.upload(gl, false);
             playerTrim[type] = variantTrim.upload(gl, false);
             buildPlayerPanelAccessories(type, variantWindows, variantTrim);
-            playerInterior[type] = buildInterior(type).upload(gl, false);
+            playerInterior[type] = buildInterior(type, false).upload(gl, false);
+            playerCockpitInterior[type] = buildInterior(type, true).upload(gl, false);
             playerFrontBumper[type] = buildVariantBumper(type, true).upload(gl, false);
             playerRearBumper[type] = buildVariantBumper(type, false).upload(gl, false);
             playerCockpitFrame[type] = buildVariantCockpitFrame(type).upload(gl, false);
@@ -407,6 +439,7 @@ public final class GameRenderer {
         snapshotIsReplay = false;
         replayDamageRevision = Integer.MIN_VALUE;
         cameraReady = false;
+        followRig.reset();
         skyYawReady = false;
         previousFrameNanos = 0;
         poseModel.reset();
@@ -654,7 +687,8 @@ public final class GameRenderer {
                         1f - .42f * aeroDamage, 1f - .42f * aeroDamage, 1f - .42f * aeroDamage);
             if (turboLevel > 0) draw(turboRear[vehicleType][turboLevel], model, 1f, 1f, 1f);
         }
-        draw(playerInterior[vehicleType], carModel, 1f, 1f, 1f);
+        draw(cameraMode == 2 ? playerCockpitInterior[vehicleType]
+                : playerInterior[vehicleType], carModel, 1f, 1f, 1f);
         if (cameraMode == 2 && ignitionOn) {
             gl.glUniform1f(uLight,
                     mix(Math.max(weatherLight, 0.96f), 1.22f, headlightLevel));
@@ -984,6 +1018,7 @@ public final class GameRenderer {
     private void updateCamera(float dt) {
         if (appliedCameraResetGeneration != cameraResetGeneration) {
             cameraReady = false;
+            followRig.reset();
             appliedCameraResetGeneration = cameraResetGeneration;
         }
         int mode = cameraMode;
@@ -1008,7 +1043,7 @@ public final class GameRenderer {
             tz = oz - (float) Math.cos(lookYaw) * horizontal;
             ty = oy + 15f * (float) Math.sin(lookPitch);
         } else if (mode == 2) {
-            // The eye stays at the driver's seat while swipes turn the head.
+            // The eye stays at the driver's seat while swipes/stick turn the head 360 degrees.
             // Chassis yaw, pitch, and roll still carry both points and up.
             float eyeY = CockpitSightline.eyeY(vehicleType);
             float eyeZ = CockpitSightline.eyeZ();
@@ -1033,29 +1068,34 @@ public final class GameRenderer {
             oz = (float) Math.cos(a) * 10f;
             oy = 3.7f + clamp(orbitPitch - .24f, -.5f, .8f) * 2f;
         }
-        if (mode != 2) {
-            desiredCamera[0] = carX + ox; desiredCamera[1] = carY + oy - 1.075f; desiredCamera[2] = carZ + oz;
-            desiredTarget[0] = carX + tx; desiredTarget[1] = carY + ty - 1.075f; desiredTarget[2] = carZ + tz;
-            float t = mode == 1 ? 1f : 1f - (float) Math.exp(-dt * 7f);
-            if (!cameraReady) t = 1f;
-            for (int i = 0; i < 3; i++) {
-                camera[i] += (desiredCamera[i] - camera[i]) * t;
-                target[i] += (desiredTarget[i] - target[i]) * t;
-            }
+        if (mode == 1) {
+            followRig.reset();
+            camera[0] = carX + ox; camera[1] = carY + oy - 1.075f; camera[2] = carZ + oz;
+            target[0] = carX + tx; target[1] = carY + ty - 1.075f; target[2] = carZ + tz;
+            cameraUp[0] = 0f; cameraUp[1] = 1f; cameraUp[2] = 0f;
+        } else if (mode != 2) {
+            if (!cameraReady) followRig.reset();
+            followRig.update(carX, carY - 1.075f, carZ,
+                    ox, oy, oz, tx, ty, tz, dt, camera, target);
             cameraUp[0] = 0f; cameraUp[1] = 1f; cameraUp[2] = 0f;
         } else {
+            followRig.reset();
             float lookT = cameraReady ? 1f - (float) Math.exp(-dt * 90f) : 1f;
             for (int i = 0; i < 3; i++) {
+                float desiredDir = desiredTarget[i] - desiredCamera[i];
+                if (!cameraReady) cockpitLookDir[i] = desiredDir;
+                else cockpitLookDir[i] += (desiredDir - cockpitLookDir[i]) * lookT;
                 camera[i] = desiredCamera[i];
-                target[i] += (desiredTarget[i] - target[i]) * lookT;
+                target[i] = camera[i] + cockpitLookDir[i];
                 cameraUp[i] += (desiredUp[i] - cameraUp[i]) * lookT;
             }
         }
         cameraReady = true;
         Mat4.setLookAtM(view, 0, camera[0], camera[1], camera[2], target[0], target[1], target[2],
                 cameraUp[0], cameraUp[1], cameraUp[2]);
-        float fov = mode == 2 ? 74f : mode == 1 ? 68f : 63f;
-        fov += 6f * clamp((Math.abs(speed)-85f)/150f,0f,1f);
+        float fov = clamp(baseFovForMode(mode) + fovOffset, MIN_FOV, MAX_FOV);
+        fov = clamp(fov + 6f * clamp((Math.abs(speed) - 85f) / 150f, 0f, 1f),
+                MIN_FOV, MAX_FOV + 6f);
         Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f, 240f);
         Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
     }
@@ -4729,7 +4769,7 @@ public final class GameRenderer {
                 p(x1+ox,y1+oy,z1),p(x1-ox,y1-oy,z1),0xFFDDEDEF,.74f,.34f);
     }
 
-    private Builder buildInterior(int type) {
+    private Builder buildInterior(int type, boolean cockpitView) {
         Builder b=new Builder();
         int charcoal=0xFF263237, leather=0xFF354449;
         int accent=type==2?0xFF74B5C4:type==1?0xFFC9A879:0xFF80C8C7;
@@ -4825,8 +4865,8 @@ public final class GameRenderer {
                 0xFF1B272C,.08f);
         appendCabinModelDetails(b,type,drop,accent);
         for(float x:new float[]{-.40f,.40f}) {
-            appendCabinSeat(b,type,x,false,leather,charcoal);
-            if(type!=1) appendCabinSeat(b,type,x,true,leather,charcoal);
+            appendCabinSeat(b,type,x,false,cockpitView && x < 0f,leather,charcoal);
+            if(type!=1) appendCabinSeat(b,type,x,true,false,leather,charcoal);
         }
         // Low side trim and armrests frame the driver without filling the windshield.
         for(float side:new float[]{-1f,1f}) {
@@ -4931,7 +4971,8 @@ public final class GameRenderer {
 
     /** The rear cushions and headrests stay below each body's sloped rear glass. */
     private static void appendCabinSeat(Builder b,int type,float x,
-                                        boolean rear,int leather,int charcoal) {
+                                        boolean rear,boolean omitHeadrest,
+                                        int leather,int charcoal) {
         CabinSeatLayout.Seat seat=CabinSeatLayout.seat(type,rear);
         float z=seat.z,cushionY=seat.cushionY,backY=seat.backY;
         float backHeight=seat.backHeight,headY=seat.headY;
@@ -4982,13 +5023,16 @@ public final class GameRenderer {
                     0xFF34454A,1f,.13f);
             b.box(x+side*(rear?.15f:.18f),backY-.035f,frontLower-.008f,
                     .035f,backHeight*.58f,.025f,0xFF3E5054,.11f);
-            bar(b,x+side*.075f,upperY-.01f,headZ,
-                    x+side*.075f,headY-headHeight*.44f,headZ,
-                    .011f,0xFF9AABAC);
+            if (!omitHeadrest) {
+                bar(b,x+side*.075f,upperY-.01f,headZ,
+                        x+side*.075f,headY-headHeight*.44f,headZ,
+                        .011f,0xFF9AABAC);
+            }
         }
         b.quad(p(x-upperHalf,upperY,frontUpper),p(x+upperHalf,upperY,frontUpper),
                 p(x+upperHalf,upperY,rearUpper),p(x-upperHalf,upperY,rearUpper),
                 charcoal,1f,.09f);
+        if (omitHeadrest) return;
         // The shallow faceted pad leaves clearance under the rear window and
         // avoids hiding the driver's eye inside the front headrest.
         float headHalf=rear?.115f:.125f;

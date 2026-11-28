@@ -8,7 +8,9 @@ public final class CameraPoseModelTest {
         crossesYawWrapWithoutSpinning();
         snapsOnResetAndSettlesWhenPaused();
         cockpitLookTurnsAroundTheDriverSeat();
+        cockpitLookRotatesFull360Degrees();
         chaseOrbitKeepsTheCarAtItsCenter();
+        followRigKeepsCarCenteredAtHighSpeed();
         System.out.println("Camera pose model tests passed");
     }
 
@@ -94,6 +96,62 @@ public final class CameraPoseModelTest {
         CameraPoseModel.cockpitLocalTarget(eyeX, eyeY, eyeZ,
                 0f, .55f, 12f, target);
         check(target[1] > eyeY + 3f, "vertical drag tilts sightline");
+    }
+
+    private static void cockpitLookRotatesFull360Degrees() {
+        float[] target = new float[3];
+        float eyeX = -.35f, eyeY = 1.43f, eyeZ = .06f;
+        float pi = (float) Math.PI;
+        CameraPoseModel.cockpitLocalTarget(eyeX, eyeY, eyeZ,
+                pi * .5f, .24f, 12f, target);
+        check(target[0] > eyeX + 11.9f, "90-degree cockpit yaw should face straight right");
+        close(target[2], eyeZ, "90-degree cockpit yaw has zero forward component");
+
+        CameraPoseModel.cockpitLocalTarget(eyeX, eyeY, eyeZ,
+                pi, .24f, 12f, target);
+        close(target[0], eyeX, "180-degree cockpit yaw stays centered laterally");
+        check(target[2] > eyeZ + 11.9f, "180-degree cockpit yaw should face straight backward");
+
+        CameraPoseModel.cockpitLocalTarget(eyeX, eyeY, eyeZ,
+                -pi * .5f, .24f, 12f, target);
+        check(target[0] < eyeX - 11.9f, "-90-degree cockpit yaw should face straight left");
+
+        CameraPoseModel.cockpitLocalTarget(eyeX, eyeY, eyeZ,
+                2f * pi, .24f, 12f, target);
+        close(target[0], eyeX, "360-degree cockpit yaw wraps back to center");
+        check(target[2] < eyeZ - 11.9f, "360-degree cockpit yaw faces straight ahead again");
+    }
+
+    private static void followRigKeepsCarCenteredAtHighSpeed() {
+        CameraPoseModel.FollowRig rig = new CameraPoseModel.FollowRig();
+        float[] offset = new float[3];
+        float[] cam = new float[3];
+        float[] tgt = new float[3];
+        float dt = 1f / 60f;
+        float speedMetersPerSec = 55f; // ~198 km/h
+        float carZ = 0f;
+        for (int i = 0; i < 120; i++) {
+            carZ -= speedMetersPerSec * dt;
+            CameraPoseModel.chaseOrbitOffset(0f, 0f, .24f, offset);
+            rig.update(0f, 0f, carZ,
+                    offset[0], offset[1], offset[2],
+                    0f, 1.02f, 0f,
+                    dt, cam, tgt);
+            close(tgt[0], 0f, "follow target stays centered laterally at speed");
+            close(tgt[2], carZ, "follow target must not lag behind car moving forward");
+            close(cam[2] - carZ, 6.2f,
+                    "follow camera must keep exact 6.2m trail distance at speed");
+        }
+        // Turning the car smoothly trails the orbit angle while preserving radius
+        CameraPoseModel.chaseOrbitOffset(1.2f, 0f, .24f, offset);
+        rig.update(0f, 0f, carZ,
+                offset[0], offset[1], offset[2],
+                0f, 1.02f, 0f,
+                dt, cam, tgt);
+        float radius = (float) Math.hypot(cam[0], cam[2] - carZ);
+        close(radius, 6.2f, "turning must preserve chase orbit radius around car");
+        check(cam[0] < -0.1f && cam[0] > offset[0],
+                "turning should smoothly trail rather than snap instantly");
     }
 
     private static void chaseOrbitKeepsTheCarAtItsCenter() {
