@@ -330,6 +330,8 @@ public final class Simulation {
         public boolean brakeLight;
         public boolean tractionControlEnabled = true, absEnabled = true;
         public boolean stabilityControlEnabled = true;
+        /** Live intervention flags for HUD and dashboard assist indicators. */
+        public boolean absActive, tractionControlActive, stabilityControlActive;
         /** 0 intact to 1 failed. */
         public final float[] wheelDamage = new float[4];
         /** 1 intact to 0 destroyed. */
@@ -791,6 +793,9 @@ public final class Simulation {
         car.turboSpool = 0f;
         car.engineTemperature = 82f;
         car.brakeLight = false;
+        car.absActive = false;
+        car.tractionControlActive = false;
+        car.stabilityControlActive = false;
         car.powertrain.reset();
         car.brakes.reset();
         car.struts.reset();
@@ -848,6 +853,7 @@ public final class Simulation {
         car.brakes.reset();
         car.struts.repair();
         car.stabilityState.reset();
+        car.stabilityControlActive = false;
         car.engineHealth = 1f;
         car.engineTemperature = Math.min(car.engineTemperature, 90f);
         car.structuralHealth = 1f;
@@ -1219,6 +1225,20 @@ public final class Simulation {
                 weather.rainIntensity(), brakeUpgrade);
         PowertrainModel.finishWheelStep(car.powertrain, dt, driveInput,
                 car.tractionControlEnabled);
+        boolean absModulating = false;
+        if (car.absEnabled) {
+            for (int i = 0; i < 4; i++) {
+                if (car.powertrain.absPressure[i] < 0.94f) {
+                    absModulating = true;
+                    break;
+                }
+            }
+        }
+        car.absActive = absModulating;
+        car.tractionControlActive = car.tractionControlEnabled
+                && car.powertrain.tractionCut > 0.04f;
+        car.stabilityControlActive = car.stabilityControlEnabled
+                && car.stabilityState.intervening;
 
         car.vx += forceX / spec.mass * dt;
         car.vy += forceY / spec.mass * dt;

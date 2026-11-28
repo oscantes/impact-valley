@@ -625,7 +625,9 @@ public final class GameController implements HudOverlay.Actions {
             onResumeRequested();
         } else if (overlay.isOnUpgradeMenu()) {
             overlay.showGarage();
-        } else if (overlay.isOnSetup() || overlay.isOnPresets()) {
+        } else if (overlay.isOnSetup()) {
+            overlay.closeSetup();
+        } else if (overlay.isOnPresets()) {
             overlay.showGarage();
         } else if (overlay.isOnGarage()) {
             overlay.closeGarage();

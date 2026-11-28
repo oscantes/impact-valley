@@ -7,7 +7,72 @@ public final class VehicleSetupTest {
         reapplicationRestoresTargetsAfterService();
         changingOneAxleDoesNotInflateTheOther();
         settingsRespectGarageLimits();
+        assistActiveFlagsReflectInterventionAndToggles();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void assistActiveFlagsReflectInterventionAndToggles() {
+        Simulation simulation = new Simulation();
+        simulation.selectVehicle(2);
+        simulation.car.upgradeEngine = 5;
+        simulation.car.upgradeTurbo = 5;
+        simulation.car.upgradeEcu = 5;
+        simulation.car.upgradeBrakes = 5;
+        for (Simulation.TrafficCar traffic : simulation.trafficCars) traffic.active = false;
+        simulation.car.x = 0f;
+        simulation.car.z = 1000f;
+        simulation.car.y = Simulation.terrainHeight(0f, 1000f) + 1.075f;
+        VehicleSetup allOn = new VehicleSetup(230, 230, true, true, true);
+        allOn.apply(simulation.car);
+
+        Simulation.Controls controls = new Simulation.Controls();
+        // Wet rain makes launch wheelspin and ABS threshold easy to trigger cleanly.
+        simulation.weather.step(340f);
+        boolean sawTcsActive = false;
+        controls.throttle = 1f;
+        for (int i = 0; i < 180; i++) {
+            simulation.step(1f / 60f, controls);
+            if (simulation.car.tractionControlActive) sawTcsActive = true;
+        }
+        check(sawTcsActive,
+                "TCS active flag should assert during hard wet launch with TCS enabled");
+
+        // Now slam the brakes from speed to verify ABS active flag.
+        boolean sawAbsActive = false;
+        controls.throttle = 0f;
+        controls.brake = 1f;
+        for (int i = 0; i < 120; i++) {
+            simulation.step(1f / 60f, controls);
+            if (simulation.car.absActive) sawAbsActive = true;
+        }
+        check(sawAbsActive,
+                "ABS active flag should assert during hard wet braking with ABS enabled");
+
+        // Verify disabled assists never report active intervention.
+        simulation.reset();
+        for (Simulation.TrafficCar traffic : simulation.trafficCars) traffic.active = false;
+        simulation.car.x = 0f;
+        simulation.car.z = 1000f;
+        simulation.car.y = Simulation.terrainHeight(0f, 1000f) + 1.075f;
+        VehicleSetup allOff = new VehicleSetup(230, 230, false, false, false);
+        allOff.apply(simulation.car);
+        simulation.weather.step(340f);
+        controls.throttle = 1f;
+        controls.brake = 0f;
+        for (int i = 0; i < 120; i++) {
+            simulation.step(1f / 60f, controls);
+            check(!simulation.car.tractionControlActive
+                            && !simulation.car.absActive
+                            && !simulation.car.stabilityControlActive,
+                    "disabled assists must not report active intervention");
+        }
+        controls.throttle = 0f;
+        controls.brake = 1f;
+        for (int i = 0; i < 90; i++) {
+            simulation.step(1f / 60f, controls);
+            check(!simulation.car.absActive && !simulation.car.stabilityControlActive,
+                    "disabled ABS/ESC must stay inactive under hard braking");
+        }
     }
 
     private static void coldTargetsAccountForWarmCarcasses() {
