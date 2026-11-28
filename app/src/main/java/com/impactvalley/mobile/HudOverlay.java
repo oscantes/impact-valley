@@ -151,7 +151,9 @@ public final class HudOverlay {
                     RoadNetwork.routePointX(5, 5), RoadNetwork.routePointZ(5, 5),
                     routeYaw(5, 5)),
             new MapSpawn("NORTH FRONTAGE", "Long asphalt loop back to the highway",
-                    145f, 1100f, (float) Math.PI)
+                    145f, 1100f, (float) Math.PI),
+            new MapSpawn("DOWNTOWN CITY", "Dense city blocks, avenues, crosswalks & skyline",
+                    CityDistrict.SPAWN_X, CityDistrict.SPAWN_Z, CityDistrict.SPAWN_YAW)
     };
 
     static int mapSpawnCount() { return MAP_SPAWNS.length; }
@@ -1151,6 +1153,14 @@ public final class HudOverlay {
                 mapY, mapH);
         round(canvas, lotLeft, lotTop, lotRight, lotBottom, 7f,
                 UiCanvas.rgb(81, 91, 91));
+        for (CityDistrict.Block block : CityDistrict.BLOCKS) {
+            float bx0 = mapScreenX(block.minX, mapX, mapW);
+            float bx1 = mapScreenX(block.maxX, mapX, mapW);
+            float by0 = mapScreenY(block.maxZ, mapY, mapH);
+            float by1 = mapScreenY(block.minZ, mapY, mapH);
+            round(canvas, bx0, by0, bx1, by1, 3f,
+                    block.plaza ? UiCanvas.rgb(47, 94, 72) : UiCanvas.rgb(55, 76, 82));
+        }
         for (int route = 0; route < RoadNetwork.routeCount(); route++) {
             if (RoadNetwork.routeKind(route) != RoadNetwork.COUNTY_BRIDGE)
                 drawOverviewRoute(canvas, route, mapX, mapY, mapW, mapH);
@@ -1196,26 +1206,29 @@ public final class HudOverlay {
         label(canvas, "NORTH FRONTAGE", mapScreenX(145f, mapX, mapW) - 20f,
                 mapScreenY(1100f, mapY, mapH) - 28f, 18f, WHITE,
                 faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "DOWNTOWN CITY", mapScreenX(-162f, mapX, mapW),
+                mapScreenY(915f, mapY, mapH), 19f, CYAN,
+                faceBold, UiCanvas.ALIGN_CENTER);
         label(canvas, "ROUTE OVERVIEW  •  SELECT A NUMBER OR A START BELOW",
                 mapX + 18f, 887f, 18f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
         float tx = mapX + mapW + 90f;
         float right = canvasWidth - 150f;
         label(canvas, "CHOOSE A START", tx, 399f, 39f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Long highway, frontage loop, scenic roads and bridge",
+        label(canvas, "Downtown city grid, highway, frontage loop and scenic roads",
                 tx, 431f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
         for (int i = 0; i < MAP_SPAWNS.length; i++) {
             MapSpawn spawn = MAP_SPAWNS[i];
-            float top = 446f + i * 48f;
+            float top = 444f + i * 44f;
             boolean selected = i == selectedMapSpawn;
-            round(canvas, tx, top, right, top + 46f, 12f,
+            round(canvas, tx, top, right, top + 41f, 11f,
                     selected ? UiCanvas.argb(222, 23, 84, 90) : PANEL);
-            if (selected) strokeRound(canvas, tx, top, right, top + 46f,
-                    12f, CYAN, 2.5f);
+            if (selected) strokeRound(canvas, tx, top, right, top + 41f,
+                    11f, CYAN, 2.5f);
             label(canvas, String.valueOf(i + 1) + "  " + spawn.name,
-                    tx + 20f, top + 21f, 20f,
+                    tx + 20f, top + 19f, 19f,
                     selected ? CYAN : WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, spawn.description, tx + 20f, top + 41f, 16f,
+            label(canvas, spawn.description, tx + 20f, top + 36f, 15f,
                     MUTED, face, UiCanvas.ALIGN_LEFT);
         }
         pill(canvas, tx, 807f, right, 887f, "DRIVE FROM SELECTED START", true);
@@ -2583,6 +2596,14 @@ public final class HudOverlay {
         float lotTop = (RoadNetwork.REST_Z - RoadNetwork.REST_HALF_Z - carZ) * scale;
         float lotBottom = (RoadNetwork.REST_Z + RoadNetwork.REST_HALF_Z - carZ) * scale;
         fill(canvas, lotLeft, lotTop, lotRight, lotBottom, UiCanvas.rgb(78, 85, 87));
+        for (CityDistrict.Building building : CityDistrict.BUILDINGS) {
+            float bu = (building.x - carX) * scale;
+            float bv = (building.z - carZ) * scale;
+            float hw = building.width * .5f * scale;
+            float hd = building.depth * .5f * scale;
+            if (Math.abs(bu) > halfDiag + hw || Math.abs(bv) > halfDiag + hd) continue;
+            fill(canvas, bu - hw, bv - hd, bu + hw, bv + hd, UiCanvas.rgb(42, 60, 66));
+        }
 
         for (int pass = 0; pass < 2; pass++) {
             boolean drawBridges = pass == 1;
@@ -3568,11 +3589,11 @@ public final class HudOverlay {
                     return;
                 }
                 for (int i = 0; i < MAP_SPAWNS.length; i++) {
-                    float top = 446f + i * 48f;
+                    float top = 444f + i * 44f;
                     MapSpawn spawn = MAP_SPAWNS[i];
                     float markerX = mapScreenX(spawn.x, mapX, mapW);
                     float markerY = mapScreenY(spawn.z, mapY, mapH);
-                    if (in(x, y, tx, top, right, top + 46f)
+                    if (in(x, y, tx, top, right, top + 41f)
                             || (in(x, y, mapX, mapY, mapX + mapW, mapY + mapH)
                             && distance(x, y, markerX, markerY) <= 28f)) {
                         menuClick();

@@ -107,6 +107,8 @@ public final class GameRenderer {
     private Mesh[] highwayDetailTiles = new Mesh[0];
     private int[] highwayDetailTileZs = new int[0];
     private Mesh details, body, cockpitBody, windows, trim, interior, wheel, shadow;
+    private Mesh[] cityChunks = new Mesh[0];
+    private final float[][] cityChunkBounds = new float[5][6];
     private Mesh crate, barrel, trafficCone, breakableBarrier;
     private Mesh roadSign, woodFence, lightPole, guardrail;
     private final Mesh[] playerBodies = new Mesh[3];
@@ -410,6 +412,7 @@ public final class GameRenderer {
         highwayDetailTiles = new Mesh[0];
         highwayDetailTileZs = new int[0];
         details = buildDetails().upload(gl, false);
+        buildCityChunks();
         Builder[] shellBuilders = {buildBody(), buildPickupBody(), buildCoupeBody()};
         for (int type = 0; type < shellBuilders.length; type++) {
             playerBodies[type] = shellBuilders[type].upload(gl, true);
@@ -661,6 +664,7 @@ public final class GameRenderer {
         for (Mesh detailTile : highwayDetailTiles)
             draw(detailTile, model, 1f, 1f, 1f);
         draw(details, model, 1f, 1f, 1f);
+        drawCityChunks(model, focusX, focusZ, 860f);
         drawEffects(skidMesh);
         for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
             Simulation.Obstacle obstacle = Simulation.OBSTACLES[i];
@@ -1575,6 +1579,44 @@ public final class GameRenderer {
         return a * x + b * 12f + c * z + d < -radius;
     }
 
+    private void drawCityChunks(float[] identityModel, float refX, float refZ,
+                                float maxDistance) {
+        for (int i = 0; i < cityChunks.length; i++) {
+            Mesh chunk = cityChunks[i];
+            if (chunk == null || chunk.count <= 0) continue;
+            float[] box = cityChunkBounds[i];
+            float dx = Math.max(0f, Math.abs(refX - box[0]) - box[3]);
+            float dz = Math.max(0f, Math.abs(refZ - box[2]) - box[5]);
+            if (dx * dx + dz * dz > maxDistance * maxDistance) continue;
+            if (!boxVisible(box[0], box[1], box[2], box[3], box[4], box[5])) continue;
+            draw(chunk, identityModel, 1f, 1f, 1f);
+        }
+    }
+
+    private boolean boxVisible(float cx, float cy, float cz,
+                               float rx, float ry, float rz) {
+        float[] p = viewProjection;
+        return !outsideBoxPlane(p[3] + p[0], p[7] + p[4], p[11] + p[8], p[15] + p[12],
+                cx, cy, cz, rx, ry, rz)
+                && !outsideBoxPlane(p[3] - p[0], p[7] - p[4], p[11] - p[8], p[15] - p[12],
+                cx, cy, cz, rx, ry, rz)
+                && !outsideBoxPlane(p[3] + p[1], p[7] + p[5], p[11] + p[9], p[15] + p[13],
+                cx, cy, cz, rx, ry, rz)
+                && !outsideBoxPlane(p[3] - p[1], p[7] - p[5], p[11] - p[9], p[15] - p[13],
+                cx, cy, cz, rx, ry, rz)
+                && !outsideBoxPlane(p[3] + p[2], p[7] + p[6], p[11] + p[10], p[15] + p[14],
+                cx, cy, cz, rx, ry, rz)
+                && !outsideBoxPlane(p[3] - p[2], p[7] - p[6], p[11] - p[10], p[15] - p[14],
+                cx, cy, cz, rx, ry, rz);
+    }
+
+    private static boolean outsideBoxPlane(float a, float b, float c, float d,
+                                           float cx, float cy, float cz,
+                                           float rx, float ry, float rz) {
+        float radius = rx * Math.abs(a) + ry * Math.abs(b) + rz * Math.abs(c);
+        return a * cx + b * cy + c * cz + d < -radius;
+    }
+
     private void clearEffects() {
         skidCursor = particleCursor = 0;
         effectTime = 0f;
@@ -2199,6 +2241,7 @@ public final class GameRenderer {
             draw(detailTile, model, 1f, 1f, 1f);
         }
         draw(details, model, 1f, 1f, 1f);
+        drawCityChunks(model, carX, carZ, 520f);
 
         for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
             Simulation.Obstacle obstacle = Simulation.OBSTACLES[i];
@@ -2355,20 +2398,34 @@ public final class GameRenderer {
             "void main(){vec3 n=normalize(vNormal)*(gl_FrontFacing?1.0:-1.0);" +
             "vec3 sun=normalize(vec3(-0.45,0.78,0.36));float diffuse=max(dot(n,sun),0.0);" +
             "vec3 viewDir=normalize(uCamera-vPosition);vec3 halfVec=normalize(viewDir+sun);" +
-            "float road=(1.0-step(0.0,vGloss))*uWetness;" +
-            "float gloss=clamp(abs(vGloss)+road*0.23,0.0,1.0);" +
-            "float spec=pow(max(dot(n,halfVec),0.0),mix(7.0,45.0,gloss))*gloss*0.42;" +
-            "vec3 albedo=vColor.rgb*(1.0-road*0.28);" +
+            "float viewDist=length(vPosition-uCamera);" +
+            "float isRoad=1.0-step(0.0,vGloss);" +
+            "float emissive=step(1.5,vGloss);" +
+            "float road=isRoad*uWetness;" +
+            "float grainFade=1.0-smoothstep(22.0,98.0,viewDist);" +
+            "vec3 albedo=vColor.rgb;" +
+            "float puddle=0.0;" +
+            "if(isRoad>0.5){" +
+            "float fine=fract(sin(dot(floor(vPosition.xz*7.5),vec2(12.9898,78.233)))*43758.5453);" +
+            "float patchN=sin(vPosition.x*0.21+sin(vPosition.z*0.13))*cos(vPosition.z*0.17-vPosition.x*0.09);" +
+            "puddle=smoothstep(0.18,0.78,patchN*0.5+0.5)*uWetness;" +
+            "albedo*=(0.94+0.13*fine*grainFade+0.045*patchN);" +
+            "albedo*=(1.0-road*(0.24+0.13*puddle));}" +
+            "float rawGloss=emissive>0.5?0.05:abs(vGloss);" +
+            "float gloss=clamp(rawGloss+road*(0.21+0.40*puddle),0.0,1.0);" +
+            "float spec=pow(max(dot(n,halfVec),0.0),mix(7.0,48.0,gloss))*gloss*0.44;" +
             "float beam=0.0;" +
             "if(uHeadlightPower>0.0){vec3 fromLamp=vPosition-uHeadlightOrigin;" +
             "float distanceToLamp=length(fromLamp);" +
             "float cone=dot(normalize(fromLamp),uHeadlightDirection);" +
             "beam=smoothstep(0.86,0.985,cone)" +
             "*pow(max(0.0,1.0-distanceToLamp/54.0),1.4)*uHeadlightPower;}" +
-            "vec3 lit=albedo*uLight*(0.47+0.66*diffuse)" +
+            "vec3 hemi=mix(vec3(0.41,0.44,0.49),vec3(0.54,0.57,0.61),n.y*0.5+0.5);" +
+            "vec3 lit=albedo*uLight*(hemi+0.64*diffuse)" +
             "+albedo*vec3(1.0,0.93,0.78)*beam*1.9" +
-            "+vec3(spec*(uLight*0.55+beam));" +
-            "float fog=smoothstep(uFogEnd*0.47,uFogEnd,length(vPosition-uCamera));" +
+            "+vec3(spec*(uLight*0.56+beam));" +
+            "if(emissive>0.5){float glow=mix(0.48,1.25,1.0-clamp(uLight,0.0,1.0));lit=max(lit,albedo*glow);}" +
+            "float fog=smoothstep(uFogEnd*0.47,uFogEnd,viewDist);" +
             "fragColor=vec4(mix(lit,uFogColor,fog),vColor.a);}\n";
 
     private int createProgram(String vertex, String fragment) {
@@ -2912,17 +2969,69 @@ public final class GameRenderer {
             float half = roadHalfWidth(z);
             for (float side : new float[]{-1f,1f}) {
                 float x = side * (half + 1.4f);
+                if (RoadNetwork.roadEdgeDistance(x, z) < .8f) continue;
                 float y = Simulation.terrainHeight(x,z);
                 b.box(x,y+.33f,z,.09f,.66f,.10f,0xFFCDD0C8,.1f);
                 b.box(x-side*.055f,y+.46f,z,.015f,.15f,.12f,
                         side < 0 ? 0xFFFFBC46 : 0xFFEDE9D8,.2f);
             }
         }
+        appendHighwayGantries(b, start, end, qualityLevel);
         appendHighwayVegetation(b, start, end, qualityLevel);
         appendHighwayLandmarks(b, start, end, qualityLevel);
         appendHighwayScenery(b, start, end, qualityLevel);
         appendFrontageDetails(b, start, end);
         return b;
+    }
+
+    /** Overhead sign bridges and urban highway lights frame high-speed corridors. */
+    private static void appendHighwayGantries(Builder b, int start, int end,
+                                              int qualityLevel) {
+        int spacing = 288;
+        int first = Math.floorDiv(start, spacing) - 1;
+        int last = Math.floorDiv(end, spacing) + 1;
+        for (int cell = first; cell <= last; cell++) {
+            float z = cell * spacing + 144f;
+            if (z < start || z >= end || Math.abs(z) < 220f) continue;
+            float half = roadHalfWidth(z);
+            float legX = half + 2.7f;
+            if (RoadNetwork.roadEdgeDistance(-legX, z) < 1f
+                    || RoadNetwork.roadEdgeDistance(legX, z) < 1f) continue;
+            float yL = Simulation.terrainHeight(-legX, z);
+            float yR = Simulation.terrainHeight(legX, z);
+            float beamY = Math.max(yL, yR) + 7.5f;
+            float span = legX * 2f + .5f;
+            // Steel gantry pillars and concrete bases.
+            b.box(-legX, yL + .45f, z, 1.0f, .9f, 1.0f, 0xFF8C9496, .15f);
+            b.box(legX, yR + .45f, z, 1.0f, .9f, 1.0f, 0xFF8C9496, .15f);
+            b.box(-legX, (yL + beamY) * .5f, z, .42f, beamY - yL + .6f, .42f, 0xFF9AA3A6, .45f);
+            b.box(legX, (yR + beamY) * .5f, z, .42f, beamY - yR + .6f, .42f, 0xFF9AA3A6, .45f);
+            // Upper & lower horizontal truss chords.
+            b.box(0f, beamY + .55f, z, span, .22f, .36f, 0xFFA2ABAE, .48f);
+            b.box(0f, beamY - .35f, z, span, .22f, .36f, 0xFF8E989B, .48f);
+            // Overhead green highway guide signs (one per carriageway).
+            for (float signX : new float[]{-5.8f, 5.8f}) {
+                b.box(signX, beamY + .15f, z, 7.6f, 2.25f, .18f, 0xFF1F6347, .22f);
+                b.box(signX, beamY + .15f, z + .11f, 7.2f, 1.92f, .03f, 0xFF237252, .18f);
+                b.box(signX, beamY + .15f, z - .11f, 7.2f, 1.92f, .03f, 0xFF237252, .18f);
+                // High-contrast white route bars on both sign faces.
+                for (float face : new float[]{-.13f, .13f}) {
+                    b.box(signX, beamY + .55f, z + face, 4.9f, .24f, .02f, 0xFFEFF3EC, .12f);
+                    b.box(signX - .5f, beamY + .05f, z + face, 3.6f, .18f, .02f, 0xFFE0E6DF, .12f);
+                    b.box(signX, beamY - .45f, z + face, 1.3f, .22f, .02f, 0xFFF2C94C, .18f);
+                }
+            }
+        }
+        // Tall urban streetlights framing the city-adjacent highway corridor.
+        if (qualityLevel <= 0) return;
+        int lampStep = qualityLevel >= 2 ? 48 : 72;
+        for (int z = Math.floorDiv(start, lampStep) * lampStep; z < end; z += lampStep) {
+            if (z < start || z < 390 || z > 910) continue;
+            float half = roadHalfWidth(z);
+            float lx = -(half + 2.2f);
+            if (RoadNetwork.roadEdgeDistance(lx, z) < 1.2f) continue;
+            appendCityStreetLamp(b, lx, Simulation.terrainHeight(lx, z), z, 1f, 0f, 8.2f);
+        }
     }
 
     /** Small, irregular repairs break up the flat pavement without hiding markings. */
@@ -2960,7 +3069,8 @@ public final class GameRenderer {
                 float z = RoadsideLayout.treeZ(cell, side);
                 if (z < start || z >= end) continue;
                 float x = side * RoadsideLayout.treeDistance(cell, side);
-                if (RoadNetwork.roadEdgeDistance(x, z) < 7f) continue;
+                if (CityDistrict.insideDistrict(x, z)
+                        || RoadNetwork.roadEdgeDistance(x, z) < 7f) continue;
                 float y = Simulation.terrainHeight(x, z);
                 float height = RoadsideLayout.treeHeight(cell, side);
                 int kind = RoadsideLayout.treeKind(cell, side);
@@ -3040,7 +3150,8 @@ public final class GameRenderer {
             int kind = qualityLevel >= 2 ? RoadsideLayout.landmarkKind(cell) : 0;
             float x = side * (roadHalfWidth(z)
                     + (kind == 0 ? 8.6f : RoadsideLayout.landmarkDistance(cell)));
-            if (RoadNetwork.roadEdgeDistance(x, z) < (kind == 0 ? 3f : 12f))
+            if (CityDistrict.insideDistrict(x, z)
+                    || RoadNetwork.roadEdgeDistance(x, z) < (kind == 0 ? 3f : 12f))
                 continue;
             float y = Simulation.terrainHeight(x, z);
             if (kind == 0) appendHighwaySign(b, x, y, z, cell);
@@ -3061,7 +3172,7 @@ public final class GameRenderer {
             if(z<start||z>=end||Math.abs(z)<118f) continue;
             int side=RoadsideLayout.scenerySide(cell);
             float x=side*(roadHalfWidth(z)+RoadsideLayout.sceneryDistance(cell));
-            if(RoadNetwork.roadEdgeDistance(x,z)<8f) continue;
+            if(CityDistrict.insideDistrict(x,z)||RoadNetwork.roadEdgeDistance(x,z)<8f) continue;
             int kind=RoadsideLayout.sceneryKind(cell);
             if(kind==0) appendRoadsidePowerLine(b,x,z,qualityLevel);
             else if(kind==1) appendRoadsideFence(b,x,z,qualityLevel);
@@ -3371,6 +3482,8 @@ public final class GameRenderer {
     private void appendRoadNetwork(Builder b) {
         for (int route = 0; route < RoadNetwork.routeCount(); route++) {
             int kind = RoadNetwork.routeKind(route);
+            if (kind == RoadNetwork.CITY_STREET || kind == RoadNetwork.CITY_BOULEVARD)
+                continue;
             int surface = RoadNetwork.routeSurface(route);
             float half = RoadNetwork.routeHalfWidth(route);
             int asphalt = kind == RoadNetwork.COUNTY_BRIDGE ? 0xFF3D464C : 0xFF394249;
@@ -3439,9 +3552,554 @@ public final class GameRenderer {
                 }
             }
         }
+        appendCityRoads(b);
         appendRestArea(b);
         appendHandlingTestArea(b);
         appendRoadFeatures(b);
+    }
+
+    /** Crisp urban avenues, clean intersection boxes, zebra crosswalks, and stop bars. */
+    private static void appendCityRoads(Builder b) {
+        final int cityAsphalt = 0xFF2D343B;
+        final int boxAsphalt = 0xFF2A3138;
+        final float roadY = .036f;
+        final float boxY = .042f;
+        final float markY = .064f;
+
+        // 1. North-South Avenues between street intersections.
+        for (int a = 0; a < CityDistrict.AVENUE_X.length; a++) {
+            float ax = CityDistrict.AVENUE_X[a];
+            float hw = CityDistrict.AVENUE_HALF_WIDTH[a];
+            boolean fourLane = CityDistrict.AVENUE_LANES[a] >= 4;
+            float zMin = CityDistrict.STREET_Z[0] - CityDistrict.STREET_HALF_WIDTH[0];
+            float zMax = CityDistrict.STREET_Z[CityDistrict.STREET_Z.length - 1]
+                    + CityDistrict.STREET_HALF_WIDTH[CityDistrict.STREET_Z.length - 1];
+            b.quad(p(ax - hw, roadY, zMin), p(ax - hw, roadY, zMax),
+                    p(ax + hw, roadY, zMax), p(ax + hw, roadY, zMin),
+                    cityAsphalt, 1f, -.05f);
+
+            for (int s = 0; s < CityDistrict.STREET_Z.length - 1; s++) {
+                float segZ0 = CityDistrict.STREET_Z[s] + CityDistrict.STREET_HALF_WIDTH[s];
+                float segZ1 = CityDistrict.STREET_Z[s + 1] - CityDistrict.STREET_HALF_WIDTH[s + 1];
+                // Zebra crosswalks and white stop bars at both ends of each block segment.
+                appendCrosswalkZ(b, ax, segZ0 + 2.2f, hw - .6f, markY);
+                appendCrosswalkZ(b, ax, segZ1 - 2.2f, hw - .6f, markY);
+                // Stop bars (right-hand driving: northbound on +X half, southbound on -X half).
+                b.box(ax + hw * .5f, markY, segZ0 + 4.9f, hw - .8f, .016f, .46f, 0xFFECEFE8, .02f);
+                b.box(ax - hw * .5f, markY, segZ1 - 4.9f, hw - .8f, .016f, .46f, 0xFFECEFE8, .02f);
+
+                float lineZ0 = segZ0 + 5.6f;
+                float lineZ1 = segZ1 - 5.6f;
+                float lineLen = lineZ1 - lineZ0;
+                float lineMid = (lineZ0 + lineZ1) * .5f;
+                // Double yellow centerline.
+                b.box(ax - .15f, markY, lineMid, .10f, .016f, lineLen, 0xFFEBC54A, .02f);
+                b.box(ax + .15f, markY, lineMid, .10f, .016f, lineLen, 0xFFEBC54A, .02f);
+                // Solid curb-side white gutter edge stripes.
+                for (float side : new float[]{-1f, 1f}) {
+                    b.box(ax + side * (hw - .42f), markY, lineMid,
+                            .10f, .015f, lineLen, 0xFFDCE2DC, .02f);
+                }
+                if (fourLane) {
+                    for (float z = lineZ0 + 3f; z < lineZ1 - 3f; z += 11f) {
+                        for (float side : new float[]{-1f, 1f}) {
+                            b.box(ax + side * (hw * .5f), markY, z,
+                                    .11f, .016f, 4.4f, 0xFFE6EAE4, .02f);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. East-West Streets & Highway Connectors.
+        for (int s = 0; s < CityDistrict.STREET_Z.length; s++) {
+            float sz = CityDistrict.STREET_Z[s];
+            float hw = CityDistrict.STREET_HALF_WIDTH[s];
+            boolean fourLane = CityDistrict.STREET_LANES[s] >= 4;
+            boolean toHighway = CityDistrict.STREET_CONNECTS_HIGHWAY[s];
+            float xMin = CityDistrict.AVENUE_X[CityDistrict.AVENUE_X.length - 1]
+                    - CityDistrict.AVENUE_HALF_WIDTH[CityDistrict.AVENUE_X.length - 1];
+            float xMax = toHighway ? 0f
+                    : CityDistrict.AVENUE_X[0] + CityDistrict.AVENUE_HALF_WIDTH[0];
+            b.quad(p(xMin, roadY + .002f, sz - hw), p(xMax, roadY + .002f, sz - hw),
+                    p(xMax, roadY + .002f, sz + hw), p(xMin, roadY + .002f, sz + hw),
+                    cityAsphalt, 1f, -.05f);
+
+            // Segments between avenues (AVENUE_X is ordered -78, -162, -246).
+            int segCount = toHighway ? CityDistrict.AVENUE_X.length : CityDistrict.AVENUE_X.length - 1;
+            for (int seg = 0; seg < segCount; seg++) {
+                float xLeft, xRight;
+                boolean rightIsHighway = (seg == 0 && toHighway);
+                if (rightIsHighway) {
+                    xLeft = CityDistrict.AVENUE_X[0] + CityDistrict.AVENUE_HALF_WIDTH[0];
+                    xRight = -RoadNetwork.highwayHalfWidth(sz);
+                } else {
+                    int idx = toHighway ? seg - 1 : seg;
+                    xLeft = CityDistrict.AVENUE_X[idx + 1] + CityDistrict.AVENUE_HALF_WIDTH[idx + 1];
+                    xRight = CityDistrict.AVENUE_X[idx] - CityDistrict.AVENUE_HALF_WIDTH[idx];
+                }
+                appendCrosswalkX(b, xLeft + 2.2f, sz, hw - .6f, markY);
+                if (!rightIsHighway) {
+                    appendCrosswalkX(b, xRight - 2.2f, sz, hw - .6f, markY);
+                    b.box(xRight - 4.9f, markY, sz + hw * .5f, .46f, .016f, hw - .8f, 0xFFECEFE8, .02f);
+                }
+                b.box(xLeft + 4.9f, markY, sz - hw * .5f, .46f, .016f, hw - .8f, 0xFFECEFE8, .02f);
+
+                float lineX0 = xLeft + 5.6f;
+                float lineX1 = rightIsHighway ? xRight - 2.2f : xRight - 5.6f;
+                float lineLen = lineX1 - lineX0;
+                if (lineLen < 2f) continue;
+                float lineMid = (lineX0 + lineX1) * .5f;
+                b.box(lineMid, markY, sz - .15f, lineLen, .016f, .10f, 0xFFEBC54A, .02f);
+                b.box(lineMid, markY, sz + .15f, lineLen, .016f, .10f, 0xFFEBC54A, .02f);
+                for (float side : new float[]{-1f, 1f}) {
+                    b.box(lineMid, markY, sz + side * (hw - .42f),
+                            lineLen, .015f, .10f, 0xFFDCE2DC, .02f);
+                }
+                if (fourLane) {
+                    for (float x = lineX0 + 3f; x < lineX1 - 3f; x += 11f) {
+                        for (float side : new float[]{-1f, 1f}) {
+                            b.box(x, markY, sz + side * (hw * .5f),
+                                    4.4f, .016f, .11f, 0xFFE6EAE4, .02f);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Clean 4-way / T-intersection pads (no stray lines inside boxes).
+        for (int a = 0; a < CityDistrict.AVENUE_X.length; a++) {
+            float ax = CityDistrict.AVENUE_X[a];
+            float ahw = CityDistrict.AVENUE_HALF_WIDTH[a];
+            for (int s = 0; s < CityDistrict.STREET_Z.length; s++) {
+                float sz = CityDistrict.STREET_Z[s];
+                float shw = CityDistrict.STREET_HALF_WIDTH[s];
+                b.quad(p(ax - ahw, boxY, sz - shw), p(ax - ahw, boxY, sz + shw),
+                        p(ax + ahw, boxY, sz + shw), p(ax + ahw, boxY, sz - shw),
+                        boxAsphalt, 1f, -.055f);
+            }
+        }
+    }
+
+    private static void appendCrosswalkZ(Builder b, float cx, float z, float halfSpan, float y) {
+        for (float x = cx - halfSpan + .55f; x <= cx + halfSpan - .55f; x += 1.45f) {
+            b.box(x, y, z, .68f, .016f, 2.75f, 0xFFECEFE9, .02f);
+        }
+    }
+
+    private static void appendCrosswalkX(Builder b, float x, float cz, float halfSpan, float y) {
+        for (float z = cz - halfSpan + .55f; z <= cz + halfSpan - .55f; z += 1.45f) {
+            b.box(x, y, z, 2.75f, .016f, .68f, 0xFFECEFE9, .02f);
+        }
+    }
+
+    /**
+     * Builds 5 static batched GPU chunks for the crowded downtown district and
+     * corridor buildings so 70+ multi-story buildings and hundreds of street
+     * props render in at most 5 draw calls with frustum & distance culling.
+     */
+    private void buildCityChunks() {
+        Builder[] builders = new Builder[5];
+        float[] minX = new float[5], maxX = new float[5];
+        float[] minZ = new float[5], maxZ = new float[5];
+        float[] maxY = new float[5];
+        for (int i = 0; i < 5; i++) {
+            builders[i] = new Builder();
+            minX[i] = minZ[i] = Float.POSITIVE_INFINITY;
+            maxX[i] = maxZ[i] = Float.NEGATIVE_INFINITY;
+            maxY[i] = 12f;
+        }
+
+        // 1. Blocks: raised concrete curbs, wide sidewalks, streetlamps, trees, benches, plaza.
+        for (CityDistrict.Block block : CityDistrict.BLOCKS) {
+            float cx = (block.minX + block.maxX) * .5f;
+            float cz = (block.minZ + block.maxZ) * .5f;
+            int chunk = cityChunkIndex(cx, cz);
+            appendCityBlock(builders[chunk], block);
+            expandBounds(minX, maxX, minZ, maxZ, maxY, chunk,
+                    block.minX - 6f, block.maxX + 6f, block.minZ - 6f, block.maxZ + 6f, 14f);
+        }
+
+        // 2. Intersection traffic lights at every downtown crossing.
+        for (int a = 0; a < CityDistrict.AVENUE_X.length; a++) {
+            float ax = CityDistrict.AVENUE_X[a];
+            float ahw = CityDistrict.AVENUE_HALF_WIDTH[a];
+            for (int s = 0; s < CityDistrict.STREET_Z.length; s++) {
+                float sz = CityDistrict.STREET_Z[s];
+                float shw = CityDistrict.STREET_HALF_WIDTH[s];
+                // Place signal poles at major 4-lane boulevard crossings & central grid.
+                if (a == 2 && (s == 0 || s == 4)) continue;
+                int chunk = cityChunkIndex(ax, sz);
+                appendIntersectionTrafficLights(builders[chunk], ax, sz, ahw, shw,
+                        (a + s) % 2 == 0);
+                expandBounds(minX, maxX, minZ, maxZ, maxY, chunk,
+                        ax - ahw - 4f, ax + ahw + 4f, sz - shw - 4f, sz + shw + 4f, 10f);
+            }
+        }
+
+        // 3. All city and highway-corridor buildings.
+        for (CityDistrict.Building building : CityDistrict.BUILDINGS) {
+            int chunk = CityDistrict.insideDistrict(building.x, building.z)
+                    ? cityChunkIndex(building.x, building.z) : 4;
+            appendCityBuilding(builders[chunk], building);
+            float baseY = CityDistrict.insideDistrict(building.x, building.z)
+                    ? 0f : Simulation.terrainHeight(building.x, building.z);
+            expandBounds(minX, maxX, minZ, maxZ, maxY, chunk,
+                    building.x - building.width * .6f, building.x + building.width * .6f,
+                    building.z - building.depth * .6f, building.z + building.depth * .6f,
+                    baseY + building.height + 10f);
+        }
+
+        cityChunks = new Mesh[5];
+        for (int i = 0; i < 5; i++) {
+            if (minX[i] < maxX[i]) {
+                cityChunks[i] = builders[i].upload(gl, false);
+                cityChunkBounds[i][0] = (minX[i] + maxX[i]) * .5f;
+                cityChunkBounds[i][1] = maxY[i] * .5f;
+                cityChunkBounds[i][2] = (minZ[i] + maxZ[i]) * .5f;
+                cityChunkBounds[i][3] = (maxX[i] - minX[i]) * .5f + 4f;
+                cityChunkBounds[i][4] = maxY[i] * .5f + 4f;
+                cityChunkBounds[i][5] = (maxZ[i] - minZ[i]) * .5f + 4f;
+            }
+        }
+    }
+
+    private static int cityChunkIndex(float x, float z) {
+        int col = x < -145f ? 0 : 1;
+        int row = z < 660f ? 0 : 1;
+        return row * 2 + col;
+    }
+
+    private static void expandBounds(float[] minX, float[] maxX, float[] minZ, float[] maxZ,
+                                     float[] maxY, int i, float x0, float x1,
+                                     float z0, float z1, float yTop) {
+        if (x0 < minX[i]) minX[i] = x0;
+        if (x1 > maxX[i]) maxX[i] = x1;
+        if (z0 < minZ[i]) minZ[i] = z0;
+        if (z1 > maxZ[i]) maxZ[i] = z1;
+        if (yTop > maxY[i]) maxY[i] = yTop;
+    }
+
+    private static void appendCityBlock(Builder b, CityDistrict.Block block) {
+        float cx = (block.minX + block.maxX) * .5f;
+        float cz = (block.minZ + block.maxZ) * .5f;
+        float w = block.maxX - block.minX;
+        float d = block.maxZ - block.minZ;
+        // Raised concrete curb lip & wide concrete sidewalk slab (Y = 0..0.15 m).
+        b.box(cx, .075f, cz, w, .15f, d, 0xFF838A8D, .08f);
+        b.box(cx, .152f, cz, w - .44f, .016f, d - .44f, 0xFFA6ACA8, .06f);
+        // Subtle darker concrete courtyard inner apron.
+        b.box(cx, .162f, cz, w - 8.4f, .012f, d - 8.4f, 0xFF8F9695, .05f);
+
+        // Streetlamps, curb planter trees, hydrants, and bus shelters along street edges.
+        float inset = 1.35f;
+        float y = .16f;
+        // West and east street edges (along avenues).
+        for (int side = -1; side <= 1; side += 2) {
+            if (block.highwayFrontage && side > 0) continue;
+            float sx = side < 0 ? block.minX + inset : block.maxX - inset;
+            float armDirX = side < 0 ? -1f : 1f;
+            int steps = 3;
+            for (int i = 0; i < steps; i++) {
+                float frac = (i + .5f) / steps;
+                float sz = block.minZ + 6f + frac * (d - 12f);
+                appendCityStreetLamp(b, sx, y, sz, armDirX, 0f, 6.8f);
+                if (i < steps - 1) {
+                    float treeZ = sz + (d - 12f) / (steps * 2f);
+                    appendSidewalkTree(b, sx - armDirX * .6f, y, treeZ, 4.4f + (i % 2) * .7f);
+                }
+            }
+            // Bus-stop shelter mid-block on major boulevard edge.
+            if (!block.plaza && side < 0) {
+                appendBusShelter(b, sx + 1.35f, y, cz, 1f);
+            }
+            // Bright red fire hydrant near the south corner of every block.
+            appendFireHydrant(b, sx, y, block.minZ + 4.8f);
+        }
+
+        // North and south street edges (along cross-streets).
+        for (int side = -1; side <= 1; side += 2) {
+            float sz = side < 0 ? block.minZ + inset : block.maxZ - inset;
+            float armDirZ = side < 0 ? -1f : 1f;
+            appendCityStreetLamp(b, cx, y, sz, 0f, armDirZ, 6.5f);
+            if (w > 46f) {
+                appendSidewalkTree(b, block.minX + w * .28f, y, sz - armDirZ * .65f, 4.3f);
+                appendSidewalkTree(b, block.maxX - w * .28f, y, sz - armDirZ * .65f, 4.8f);
+            }
+            // Corner pedestrian safety bollards.
+            for (int k = 0; k < 3; k++) {
+                b.cylinder(block.minX + 1.8f + k * 1.4f, y + .42f, sz,
+                        .085f, .84f, 6, 0xFF475056, false, .45f);
+                b.cylinder(block.maxX - 1.8f - k * 1.4f, y + .42f, sz,
+                        .085f, .84f, 6, 0xFF475056, false, .45f);
+            }
+        }
+
+        if (block.plaza) {
+            appendCivicPlaza(b, cx, cz, w, d);
+        }
+    }
+
+    private static void appendCivicPlaza(Builder b, float cx, float cz, float w, float d) {
+        float y = .17f;
+        // Lush green park lawns divided by stone pedestrian cross-walkways.
+        float lawnW = (w - 18f) * .5f - 3.5f;
+        float lawnD = (d - 18f) * .5f - 3.5f;
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                float lx = cx + sx * (lawnW * .5f + 3.6f);
+                float lz = cz + sz * (lawnD * .5f + 3.6f);
+                b.box(lx, y + .05f, lz, lawnW, .10f, lawnD, 0xFF4E7A50, .04f);
+                appendSidewalkTree(b, lx - sx * 2.5f, y + .10f, lz - sz * 2.5f, 5.8f);
+                appendSidewalkTree(b, lx + sx * 3.0f, y + .10f, lz + sz * 3.0f, 4.9f);
+            }
+        }
+        // Central concrete tiered fountain with blue water basin.
+        b.cylinder(cx, y + .32f, cz, 5.4f, .64f, 12, 0xFFC0C5C2, false, .18f);
+        b.cylinder(cx, y + .56f, cz, 4.7f, .24f, 12, 0xFF3E8CA2, false, .78f);
+        b.cylinder(cx, y + 1.15f, cz, 1.8f, 1.2f, 10, 0xFFC7CCC8, false, .22f);
+        b.cylinder(cx, y + 2.35f, cz, .42f, 1.5f, 8, 0xFFD2D7D3, false, .28f);
+        // Park benches around the fountain square.
+        for (float offset : new float[]{-8.5f, 8.5f}) {
+            appendParkBench(b, cx + offset, y, cz, true);
+            appendParkBench(b, cx, y, cz + offset, false);
+        }
+    }
+
+    private static void appendCityStreetLamp(Builder b, float x, float y, float z,
+                                             float dirX, float dirZ, float height) {
+        b.cylinder(x, y + height * .5f, z, .085f, height, 6, 0xFF424B52, false, .52f);
+        b.box(x, y + .22f, z, .34f, .44f, .34f, 0xFF565F64, .35f);
+        float armLen = 1.9f;
+        float ax = x + dirX * armLen * .5f;
+        float az = z + dirZ * armLen * .5f;
+        b.box(ax, y + height - .12f, az,
+                Math.abs(dirX) > .5f ? armLen : .10f, .10f,
+                Math.abs(dirZ) > .5f ? armLen : .10f, 0xFF4A535A, .52f);
+        float headX = x + dirX * (armLen - .15f);
+        float headZ = z + dirZ * (armLen - .15f);
+        b.box(headX, y + height - .20f, headZ, .48f, .12f, .32f, 0xFF384046, .45f);
+        // Warm glowing lamp lens (gloss > 1.5 triggers shader self-illumination).
+        b.box(headX, y + height - .28f, headZ, .40f, .05f, .24f, 0xFFFFE4A8, 2.0f);
+    }
+
+    private static void appendIntersectionTrafficLights(Builder b, float ix, float iz,
+                                                        float ahw, float shw,
+                                                        boolean nsGreen) {
+        // Two diagonally opposite cantilever signal poles cover all four approaches cleanly.
+        float[][] corners = {
+                {ix + ahw + 1.15f, iz - shw - 1.15f, -1f, 0f},
+                {ix - ahw - 1.15f, iz + shw + 1.15f, 1f, 0f}
+        };
+        int nsColor = nsGreen ? 0xFF35E072 : 0xFFFF3E36;
+        int ewColor = nsGreen ? 0xFFFF3E36 : 0xFF35E072;
+        for (int c = 0; c < corners.length; c++) {
+            float px = corners[c][0], pz = corners[c][1], dx = corners[c][2];
+            float y = .16f;
+            float poleH = 6.3f;
+            b.cylinder(px, y + poleH * .5f, pz, .11f, poleH, 6, 0xFF363E44, false, .48f);
+            // Cantilever arm extending over the north-south avenue.
+            float armLen = 4.6f;
+            b.box(px + dx * armLen * .5f, y + poleH - .18f, pz,
+                    armLen, .14f, .14f, 0xFF3E474E, .48f);
+            // Primary overhead signal housing facing north/south traffic.
+            float hx = px + dx * (armLen - .7f);
+            b.box(hx, y + poleH - .82f, pz, .38f, 1.05f, .28f, 0xFF23282D, .32f);
+            // Red, amber, and green signal lenses on both faces (emissive active lens!).
+            for (float faceZ : new float[]{-.16f, .16f}) {
+                b.box(hx, y + poleH - .52f, pz + faceZ, .20f, .20f, .04f,
+                        nsGreen ? 0xFF4D1E1D : nsColor, nsGreen ? .2f : 2.0f);
+                b.box(hx, y + poleH - .82f, pz + faceZ, .20f, .20f, .04f,
+                        0xFF5A4519, .2f);
+                b.box(hx, y + poleH - 1.12f, pz + faceZ, .20f, .20f, .04f,
+                        nsGreen ? nsColor : 0xFF1A462B, nsGreen ? 2.0f : .2f);
+            }
+            // Side-mounted signal head facing east-west cross-street.
+            b.box(px, y + 4.2f, pz, .28f, .92f, .36f, 0xFF23282D, .32f);
+            for (float faceX : new float[]{-.16f, .16f}) {
+                b.box(px + faceX, y + 4.46f, pz, .04f, .18f, .18f,
+                        !nsGreen ? 0xFF4D1E1D : ewColor, !nsGreen ? .2f : 2.0f);
+                b.box(px + faceX, y + 3.94f, pz, .04f, .18f, .18f,
+                        !nsGreen ? ewColor : 0xFF1A462B, !nsGreen ? 2.0f : .2f);
+            }
+        }
+    }
+
+    private static void appendSidewalkTree(Builder b, float x, float y, float z, float h) {
+        b.box(x, y + .14f, z, 1.65f, .28f, 1.65f, 0xFF7B8284, .12f);
+        b.box(x, y + .26f, z, 1.35f, .06f, 1.35f, 0xFF4B3D30, .05f);
+        b.cylinder(x, y + .26f + h * .24f, z, .14f, h * .48f, 6, 0xFF664E38, false, .06f);
+        b.cylinder(x, y + .26f + h * .64f, z, h * .28f, h * .38f, 7, 0xFF46734D, false, .08f);
+        cone(b, x, y + .26f + h * .86f, z, h * .27f, h * .28f, 0xFF598758, 7);
+    }
+
+    private static void appendFireHydrant(Builder b, float x, float y, float z) {
+        b.cylinder(x, y + .34f, z, .14f, .68f, 6, 0xFFC53430, false, .38f);
+        b.box(x, y + .48f, z, .36f, .10f, .12f, 0xFFC53430, .38f);
+        b.cylinder(x, y + .72f, z, .16f, .10f, 6, 0xFFCFD6D8, false, .55f);
+    }
+
+    private static void appendParkBench(Builder b, float x, float y, float z, boolean alongZ) {
+        float w = alongZ ? .62f : 2.1f;
+        float d = alongZ ? 2.1f : .62f;
+        b.box(x, y + .44f, z, w, .08f, d, 0xFF8B6240, .14f);
+        b.box(x, y + .22f, z, w * .85f, .44f, d * .85f, 0xFF3A4248, .42f);
+    }
+
+    private static void appendBusShelter(Builder b, float x, float y, float z, float facingX) {
+        b.box(x, y + 2.52f, z, 1.65f, .12f, 4.6f, 0xFF3E4A52, .45f);
+        b.box(x - facingX * .72f, y + 1.26f, z, .08f, 2.45f, 4.3f, 0xFF7CA4B4, .62f);
+        for (float dz : new float[]{-2.05f, 2.05f}) {
+            b.box(x - facingX * .72f, y + 1.26f, z + dz, .12f, 2.52f, .12f, 0xFF394248, .52f);
+            b.box(x + facingX * .68f, y + 1.26f, z + dz, .10f, 2.52f, .10f, 0xFF394248, .52f);
+        }
+        b.box(x - facingX * .28f, y + .48f, z, .48f, .09f, 2.8f, 0xFF9C7248, .18f);
+        b.box(x - facingX * .64f, y + 1.35f, z + 1.4f, .10f, 1.45f, .95f, 0xFFE8C14D, 2.0f);
+    }
+
+    /** Builds one multi-story urban structure with lobby, windows, trim, and rooftop details. */
+    private static void appendCityBuilding(Builder b, CityDistrict.Building bd) {
+        float x = bd.x, z = bd.z, w = bd.width, d = bd.depth, h = bd.height;
+        float baseY = CityDistrict.insideDistrict(x, z) ? .16f : Simulation.terrainHeight(x, z);
+
+        if (bd.style == CityDistrict.STYLE_SKYSCRAPER) {
+            float lobbyH = 4.6f;
+            // Granite ground-floor lobby plinth & entrance canopy.
+            b.box(x, baseY + lobbyH * .5f, z, w, lobbyH, d, 0xFF475159, .22f);
+            b.box(x, baseY + lobbyH * .44f, z, w + .08f, lobbyH * .55f, d - 2.6f, 0xFF283D4A, .68f);
+            b.box(x, baseY + lobbyH * .44f, z, w - 2.6f, lobbyH * .55f, d + .08f, 0xFF283D4A, .68f);
+            b.box(x, baseY + lobbyH + .12f, z, w + .8f, .24f, d + .8f, bd.trimColor, .35f);
+
+            // Main tower shaft (slightly inset above lobby plinth).
+            float shaftH = h - lobbyH;
+            float sw = w * .94f, sd = d * .94f;
+            b.box(x, baseY + lobbyH + shaftH * .5f, z, sw, shaftH, sd, bd.wallColor, .20f);
+
+            // Continuous sleek reflective glass curtain bands every 3.6 m.
+            int bands = Math.max(3, (int) (shaftH / 3.6f));
+            float bandStep = shaftH / bands;
+            int glassColor = (bd.seed & 1) == 0 ? 0xFF2C4557 : 0xFF344F60;
+            for (int f = 0; f < bands; f++) {
+                float fy = baseY + lobbyH + (f + .52f) * bandStep;
+                float bandH = bandStep * .58f;
+                b.box(x, fy, z, sw + .12f, bandH, sd - 1.2f, glassColor, .68f);
+                b.box(x, fy, z, sw - 1.2f, bandH, sd + .12f, glassColor, .68f);
+                // Select warm lit office floors glow at dusk/night!
+                if (Math.floorMod(bd.seed * 7 + f * 3, 5) == 0) {
+                    float litOffX = ((f & 1) == 0 ? -.22f : .22f) * sw;
+                    b.box(x + litOffX, fy, z, sw * .26f, bandH * .76f, sd + .18f,
+                            0xFFFFE29E, 2.0f);
+                    b.box(x, fy, z + ((f & 1) == 0 ? .20f : -.20f) * sd,
+                            sw + .18f, bandH * .76f, sd * .26f, 0xFFE8F1FF, 2.0f);
+                }
+            }
+            // Corner architectural concrete pilasters.
+            for (float sx : new float[]{-1f, 1f}) {
+                for (float sz : new float[]{-1f, 1f}) {
+                    b.box(x + sx * (sw * .5f - .25f), baseY + lobbyH + shaftH * .5f,
+                            z + sz * (sd * .5f - .25f), .75f, shaftH + .2f, .75f,
+                            bd.wallColor, .18f);
+                }
+            }
+            // Rooftop parapet, stepped penthouse crown, and spire.
+            b.box(x, baseY + h + .35f, z, sw + .5f, .70f, sd + .5f, bd.trimColor, .32f);
+            float crownH = Math.min(7.5f, h * .14f);
+            b.box(x, baseY + h + .70f + crownH * .5f, z, sw * .58f, crownH, sd * .58f,
+                    bd.trimColor, .28f);
+            if (h > 42f) {
+                b.cylinder(x, baseY + h + crownH + 5.5f, z, .14f, 10f, 6, 0xFFB8C0C4, false, .55f);
+                b.box(x, baseY + h + crownH + 10.6f, z, .34f, .34f, .34f, 0xFFFF3A32, 2.0f);
+            }
+            return;
+        }
+
+        if (bd.style == CityDistrict.STYLE_APARTMENT) {
+            float shopH = 4.0f;
+            // Ground-floor mixed-use storefront + colored wrap awning.
+            b.box(x, baseY + shopH * .5f, z, w, shopH, d, 0xFF51585E, .16f);
+            b.box(x, baseY + 1.9f, z, w + .08f, 2.2f, d - 2.4f, 0xFF2B3F4C, .58f);
+            b.box(x, baseY + 1.9f, z, w - 2.4f, 2.2f, d + .08f, 0xFF2B3F4C, .58f);
+            b.box(x, baseY + 3.45f, z, w + 1.2f, .38f, d + 1.2f, bd.accentColor, .18f);
+
+            // Brick/concrete residential upper mass.
+            float upperH = h - shopH;
+            b.box(x, baseY + shopH + upperH * .5f, z, w - .2f, upperH, d - .2f, bd.wallColor, .12f);
+            int floors = Math.max(2, (int) (upperH / 3.2f));
+            float step = upperH / floors;
+            for (int f = 0; f < floors; f++) {
+                float fy = baseY + shopH + (f + .52f) * step;
+                // Recessed window strips on all 4 facades.
+                int colsX = Math.max(2, (int) (w / 4.8f));
+                for (int c = 0; c < colsX; c++) {
+                    float wx = x - w * .38f + (colsX == 1 ? 0f : c * (w * .76f / (colsX - 1)));
+                    boolean lit = Math.floorMod(bd.seed + f * 5 + c * 3, 7) == 0;
+                    b.box(wx, fy, z, 1.85f, 1.45f, d + .04f,
+                            lit ? 0xFFFFDF95 : 0xFF2D3F4B, lit ? 2.0f : .52f);
+                }
+                int colsZ = Math.max(2, (int) (d / 4.8f));
+                for (int c = 0; c < colsZ; c++) {
+                    float wz = z - d * .38f + (colsZ == 1 ? 0f : c * (d * .76f / (colsZ - 1)));
+                    boolean lit = Math.floorMod(bd.seed + f * 3 + c * 7, 7) == 0;
+                    b.box(x, fy, wz, w + .04f, 1.45f, 1.85f,
+                            lit ? 0xFFFFDF95 : 0xFF2D3F4B, lit ? 2.0f : .52f);
+                }
+            }
+            // Roof cornice & rooftop HVAC/water tank.
+            b.box(x, baseY + h + .25f, z, w + .55f, .50f, d + .55f, bd.trimColor, .18f);
+            b.box(x - w * .22f, baseY + h + 1.15f, z + d * .18f,
+                    3.2f, 1.4f, 2.6f, 0xFF8C9498, .25f);
+            if (bd.rooftopSign) appendRooftopSign(b, x, baseY + h + .5f, z, w, bd.accentColor);
+            return;
+        }
+
+        if (bd.style == CityDistrict.STYLE_PARKING_DECK) {
+            int decks = 4;
+            float deckH = h / decks;
+            b.box(x, baseY + h * .5f, z, w - 1.2f, h - .4f, d - 1.2f, 0xFF353D42, .08f);
+            for (int f = 0; f <= decks; f++) {
+                float fy = baseY + f * deckH;
+                b.box(x, fy + .55f, z, w, 1.10f, d, 0xFFB2B8B8, .10f);
+                if (f < decks) {
+                    b.box(x, fy + 1.12f, z, w + .06f, .10f, d + .06f, 0xFFE5B946, .18f);
+                }
+            }
+            // Corner stair/elevator tower.
+            b.box(x + w * .38f, baseY + (h + 2.8f) * .5f, z + d * .36f,
+                    5.2f, h + 2.8f, 5.2f, 0xFF7D888E, .22f);
+            return;
+        }
+
+        if (bd.style == CityDistrict.STYLE_WAREHOUSE) {
+            b.box(x, baseY + h * .5f, z, w, h, d, bd.wallColor, .18f);
+            b.box(x, baseY + h + .28f, z, w + .6f, .56f, d + .6f, 0xFF566068, .32f);
+            b.box(x, baseY + h * .76f, z, w + .10f, .95f, d + .10f, bd.accentColor, .24f);
+            // Roll-up loading bay doors facing the highway/street.
+            for (int bay = -1; bay <= 1; bay++) {
+                float bz = z + bay * (d * .26f);
+                b.box(x - w * .5f - .04f, baseY + 2.2f, bz, .08f, 4.1f, 3.6f, 0xFF39434B, .35f);
+                b.box(x + w * .5f + .04f, baseY + 2.2f, bz, .08f, 4.1f, 3.6f, 0xFF39434B, .35f);
+            }
+            return;
+        }
+
+        // STYLE_RETAIL: vibrant corner shop / diner / showroom with bright storefront & sign.
+        b.box(x, baseY + h * .5f, z, w, h, d, bd.wallColor, .14f);
+        b.box(x, baseY + 2.1f, z, w + .08f, 2.7f, d - 2.0f, 0xFF2E4958, .62f);
+        b.box(x, baseY + 2.1f, z, w - 2.0f, 2.7f, d + .08f, 0xFF2E4958, .62f);
+        // Warm interior glow visible through retail glass.
+        b.box(x, baseY + 2.1f, z, w + .10f, 1.3f, d * .42f, 0xFFFFE5AE, 2.0f);
+        b.box(x, baseY + 3.9f, z, w + 1.5f, .44f, d + 1.5f, bd.accentColor, .20f);
+        b.box(x, baseY + h + .26f, z, w + .45f, .52f, d + .45f, bd.trimColor, .20f);
+        if (bd.rooftopSign) appendRooftopSign(b, x, baseY + h + .52f, z, w, bd.accentColor);
+    }
+
+    private static void appendRooftopSign(Builder b, float x, float y, float z,
+                                          float buildingW, int color) {
+        float signW = Math.min(11f, buildingW * .66f);
+        b.box(x - signW * .32f, y + 1.4f, z, .22f, 2.8f, .22f, 0xFF475056, .45f);
+        b.box(x + signW * .32f, y + 1.4f, z, .22f, 2.8f, .22f, 0xFF475056, .45f);
+        b.box(x, y + 2.8f, z, signW, 2.3f, .28f, color, .26f);
+        b.box(x, y + 2.8f, z, signW * .78f, .45f, .34f, 0xFFF2F5F0, 2.0f);
     }
 
     private static void roadStripe(Builder b, float x0, float y0, float z0,

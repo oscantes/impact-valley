@@ -31,6 +31,8 @@ public final class RoadNetwork {
     public static final int TEST_SLALOM = 17;
     public static final int TEST_SKIDPAD_ACCESS = 18;
     public static final int TEST_SKIDPAD = 19;
+    public static final int CITY_STREET = 20;
+    public static final int CITY_BOULEVARD = 21;
 
     public static final int SURFACE_ASPHALT = 0;
     public static final int SURFACE_GRAVEL = 1;
@@ -141,7 +143,34 @@ public final class RoadNetwork {
             new Route(TEST_SKIDPAD_ACCESS, 7.5f, SURFACE_ASPHALT, 2, 1,
                     HandlingTestArea.SKIDPAD_X, 680f,
                     HandlingTestArea.SKIDPAD_X,
-                    HandlingTestArea.SKIDPAD_Z + HandlingTestArea.SKIDPAD_RADIUS)
+                    HandlingTestArea.SKIDPAD_Z + HandlingTestArea.SKIDPAD_RADIUS),
+            // Downtown city grid west of the northbound highway. North-south
+            // avenues use CITY_BOULEVARD and east-west streets use CITY_STREET
+            // so every crossing joins automatically in the navigation graph.
+            new Route(CITY_BOULEVARD, CityDistrict.AVENUE_HALF_WIDTH[0], SURFACE_ASPHALT,
+                    CityDistrict.AVENUE_LANES[0], 1,
+                    -78f, 450f, -78f, 555f, -78f, 660f, -78f, 765f, -78f, 870f),
+            new Route(CITY_BOULEVARD, CityDistrict.AVENUE_HALF_WIDTH[1], SURFACE_ASPHALT,
+                    CityDistrict.AVENUE_LANES[1], 1,
+                    -162f, 450f, -162f, 555f, -162f, 660f, -162f, 765f, -162f, 870f),
+            new Route(CITY_BOULEVARD, CityDistrict.AVENUE_HALF_WIDTH[2], SURFACE_ASPHALT,
+                    CityDistrict.AVENUE_LANES[2], 1,
+                    -246f, 450f, -246f, 555f, -246f, 660f, -246f, 765f, -246f, 870f),
+            new Route(CITY_STREET, CityDistrict.STREET_HALF_WIDTH[0], SURFACE_ASPHALT,
+                    CityDistrict.STREET_LANES[0], 1,
+                    -246f, 450f, -162f, 450f, -78f, 450f, 0f, 450f),
+            new Route(CITY_STREET, CityDistrict.STREET_HALF_WIDTH[1], SURFACE_ASPHALT,
+                    CityDistrict.STREET_LANES[1], 1,
+                    -246f, 555f, -162f, 555f, -78f, 555f),
+            new Route(CITY_STREET, CityDistrict.STREET_HALF_WIDTH[2], SURFACE_ASPHALT,
+                    CityDistrict.STREET_LANES[2], 1,
+                    -246f, 660f, -162f, 660f, -78f, 660f, 0f, 660f),
+            new Route(CITY_STREET, CityDistrict.STREET_HALF_WIDTH[3], SURFACE_ASPHALT,
+                    CityDistrict.STREET_LANES[3], 1,
+                    -246f, 765f, -162f, 765f, -78f, 765f),
+            new Route(CITY_STREET, CityDistrict.STREET_HALF_WIDTH[4], SURFACE_ASPHALT,
+                    CityDistrict.STREET_LANES[4], 1,
+                    -246f, 870f, -162f, 870f, -78f, 870f, 0f, 870f)
     };
 
     // Rectangular feature footprints can be drawn or given collision proxies.
@@ -374,6 +403,7 @@ public final class RoadNetwork {
             else dirtEdge = Math.min(dirtEdge, edge);
         }
         float terrain = rawTerrain(x, z) * smoothstep(0f, TERRAIN_BLEND, pavedEdge);
+        terrain *= 1f - CityDistrict.plateauFactor(x, z);
         // Trails settle into the hillside but retain small climbs and cambers.
         terrain *= 1f - .32f * (1f - smoothstep(0f, 4f, dirtEdge));
         // A short surviving crash-facility dirt launch ramp.
