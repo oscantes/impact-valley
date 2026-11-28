@@ -576,6 +576,11 @@ public final class Simulation {
             result.add(new Obstacle(HandlingTestArea.slalomConeX(gate),
                     HandlingTestArea.slalomGateZ(gate),
                     .42f, .42f, .76f, Obstacle.CONE));
+        for (CityDistrict.Building building : CityDistrict.BUILDINGS) {
+            result.add(new Obstacle(building.x, building.z,
+                    building.width, building.depth, building.height,
+                    Obstacle.BUILDING));
+        }
         return result.toArray(new Obstacle[0]);
     }
 
@@ -832,6 +837,22 @@ public final class Simulation {
     /** Resets only the player's car, keeping traffic, obstacles, weather, and clock intact. */
     public void resetCar() {
         resetCarState();
+    }
+
+    /**
+     * Repairs and resets the player's car upright and stationary at its latest position
+     * and heading, keeping traffic, obstacles, weather, and clock intact.
+     */
+    public void resetCarInPlace() {
+        float keepX = car.x;
+        float keepY = car.y;
+        float keepZ = car.z;
+        float keepYaw = car.yaw;
+        resetCarState();
+        car.x = keepX;
+        car.z = keepZ;
+        car.y = RoadNetwork.drivingSurfaceHeight(keepX, keepZ, keepY) + 1.075f;
+        car.yaw = keepYaw;
     }
 
     private void resetCarState() {

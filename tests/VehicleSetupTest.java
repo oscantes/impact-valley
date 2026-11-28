@@ -13,7 +13,50 @@ public final class VehicleSetupTest {
         handbrakeLatchesWhenStationaryAndIsMomentaryWhenMoving();
         controlBindingsDefaultDpadLeftResetAndRebindPersistence();
         vehicleRewindRestoresPreviousPlacementWithoutResettingEnvironment();
+        resetCarInPlaceRepairsAndKeepsLatestPosition();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void resetCarInPlaceRepairsAndKeepsLatestPosition() {
+        Simulation simulation = new Simulation();
+        simulation.weather.step(240f);
+        double savedClock = simulation.weather.elapsedSeconds();
+        simulation.car.x = 144f;
+        simulation.car.z = 420f;
+        simulation.car.y = Simulation.terrainHeight(144f, 420f) + 3.5f;
+        simulation.car.yaw = 1.25f;
+        simulation.car.pitch = 0.7f;
+        simulation.car.roll = 2.8f;
+        simulation.car.speedKmh = 95f;
+        simulation.car.structuralHealth = 0.2f;
+        simulation.car.engineHealth = 0.03f;
+        simulation.car.detachedParts[Simulation.PART_FRONT_BUMPER].active = true;
+        Simulation.Obstacle obstacle = Simulation.OBSTACLES[0];
+        float savedObsX = obstacle.x + 2.8f;
+        obstacle.x = savedObsX;
+        obstacle.integrity = 0.3f;
+        Simulation.TrafficCar traffic = simulation.trafficCars[0];
+        float savedTrafficZ = traffic.z + 15f;
+        traffic.z = savedTrafficZ;
+
+        simulation.resetCarInPlace();
+
+        check(Math.abs(simulation.car.x - 144f) < 1e-4f
+                        && Math.abs(simulation.car.z - 420f) < 1e-4f
+                        && Math.abs(simulation.car.yaw - 1.25f) < 1e-4f,
+                "resetCarInPlace must keep the car's latest x/z/yaw position");
+        check(simulation.car.pitch == 0f && simulation.car.roll == 0f
+                        && simulation.car.speedKmh == 0f,
+                "resetCarInPlace must upright and stop the car");
+        check(simulation.car.structuralHealth == 1f && simulation.car.engineHealth == 1f
+                        && !simulation.car.detachedParts[Simulation.PART_FRONT_BUMPER].active,
+                "resetCarInPlace must fully repair damage and reattach detached parts");
+        check(simulation.car.ignitionOn && simulation.car.engineRunning,
+                "resetCarInPlace must leave the engine running and ready to drive");
+        check(simulation.weather.elapsedSeconds() == savedClock
+                        && obstacle.x == savedObsX && obstacle.integrity == 0.3f
+                        && traffic.z == savedTrafficZ,
+                "resetCarInPlace must not reset environment obstacles, traffic, or weather");
     }
 
     private static void vehicleRewindRestoresPreviousPlacementWithoutResettingEnvironment() {

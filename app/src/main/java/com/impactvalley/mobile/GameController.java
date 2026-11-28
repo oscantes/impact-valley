@@ -1294,24 +1294,26 @@ public final class GameController implements HudOverlay.Actions {
         releaseTransientControls();
         synchronized (simulation) {
             replay.clear();
-            rewindBuffer.clear();
-            if (challenges.selected >= 0 || handlingSession != null) simulation.reset();
-            else simulation.resetCar();
-            vehicleSetup.apply(simulation.car);
-            if (challenges.selected >= 0) {
-                positionAtChallenge(challenges.selected);
-                challenges.start(challenges.selected, simulation.car);
-            } else if (handlingSession != null) {
-                positionAtHandling(handlingSession.telemetry().mode);
-                handlingSession.reset();
-                recordedAcceleration = recordedBraking = -1f;
-                recordedHandlingFinish = false;
+            if (challenges.selected >= 0 || handlingSession != null) {
+                rewindBuffer.clear();
+                simulation.reset();
+                vehicleSetup.apply(simulation.car);
+                if (challenges.selected >= 0) {
+                    positionAtChallenge(challenges.selected);
+                    challenges.start(challenges.selected, simulation.car);
+                } else {
+                    positionAtHandling(handlingSession.telemetry().mode);
+                    handlingSession.reset();
+                    recordedAcceleration = recordedBraking = -1f;
+                    recordedHandlingFinish = false;
+                }
+                rewindBuffer.record(simulation.car, 0f);
             } else {
-                positionAtSpawn(activeSpawnIndex);
+                simulation.resetCarInPlace();
+                vehicleSetup.apply(simulation.car);
             }
             replanRouteFromCar();
             replay.record(simulation, 0f);
-            rewindBuffer.record(simulation.car, 0f);
         }
         renderer.exitFreeCamera();
         renderer.resetVisualPose();
