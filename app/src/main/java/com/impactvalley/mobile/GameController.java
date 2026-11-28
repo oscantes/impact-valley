@@ -81,6 +81,8 @@ public final class GameController implements HudOverlay.Actions {
     private float gpHandbrake;
     private float gpOrbitX;
     private float gpOrbitY;
+    private float gpLeftDeadzone = 0.18f;
+    private float gpRightDeadzone = 0.20f;
     private long previousFrameNanos;
     private float accumulator;
     private Simulation.DamageEvent lastSoundImpact;
@@ -134,6 +136,11 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("manual_gearbox", false),
                 preferences.getBoolean("auto_wipers", true),
                 preferences.getBoolean("menu_clicks", true));
+        gpLeftDeadzone = clamp(preferences.getFloat("gp_deadzone_left", 0.18f),
+                0f, HudOverlay.MAX_STICK_DEADZONE);
+        gpRightDeadzone = clamp(preferences.getFloat("gp_deadzone_right", 0.20f),
+                0f, HudOverlay.MAX_STICK_DEADZONE);
+        overlay.setGamepadDeadzones(gpLeftDeadzone, gpRightDeadzone);
         int savedVehicleType = clampInt(preferences.getInt("vehicle_type", 0), 0, 2);
         synchronized (simulation) {
             simulation.selectVehicle(savedVehicleType);
@@ -286,13 +293,31 @@ public final class GameController implements HudOverlay.Actions {
 
     public void setGamepadAnalog(float steer, float throttle, float brake, float handbrake,
                                  float orbitX, float orbitY) {
-        gpSteer = clamp(steer, -1f, 1f);
+        gpSteer = applyAxisDeadzone(steer, gpLeftDeadzone);
         gpThrottle = clamp(throttle, 0f, 1f);
         gpBrake = clamp(brake, 0f, 1f);
         gpHandbrake = clamp(handbrake, 0f, 1f);
-        gpOrbitX = clamp(orbitX, -1f, 1f);
-        gpOrbitY = clamp(orbitY, -1f, 1f);
+        float rx = Float.isFinite(orbitX) ? clamp(orbitX, -1f, 1f) : 0f;
+        float ry = Float.isFinite(orbitY) ? clamp(orbitY, -1f, 1f) : 0f;
+        float rMag = (float) Math.hypot(rx, ry);
+        if (rMag <= gpRightDeadzone || rMag <= 0.0001f) {
+            gpOrbitX = 0f;
+            gpOrbitY = 0f;
+        } else {
+            float scaled = Math.min(1f, (rMag - gpRightDeadzone) / Math.max(0.01f, 1f - gpRightDeadzone));
+            gpOrbitX = (rx / rMag) * scaled;
+            gpOrbitY = (ry / rMag) * scaled;
+        }
         overlay.setGamepadInputPreview(gpSteer, gpThrottle, gpBrake, gpHandbrake);
+    }
+
+    private static float applyAxisDeadzone(float value, float deadzone) {
+        if (!Float.isFinite(value)) return 0f;
+        float clamped = clamp(value, -1f, 1f);
+        float mag = Math.abs(clamped);
+        if (mag <= deadzone) return 0f;
+        float scaled = Math.min(1f, (mag - deadzone) / Math.max(0.01f, 1f - deadzone));
+        return clamped < 0f ? -scaled : scaled;
     }
 
     public boolean onGamepadButtonDown(int button) {
@@ -573,6 +598,12 @@ public final class GameController implements HudOverlay.Actions {
             overlay.showGarage();
         } else if (overlay.isOnGarage()) {
             overlay.closeGarage();
+        } else if (overlay.isOnSettings()) {
+            overlay.closeSettings();
+        } else if (overlay.isOnMap()) {
+            overlay.closeMap();
+        } else if (overlay.isOnChallenges()) {
+            overlay.closeChallenges();
         } else if (!overlay.isOnMainMenu()) {
             overlay.showMainMenu();
         } else {
@@ -956,6 +987,15 @@ public final class GameController implements HudOverlay.Actions {
     @Override
     public void onSteeringSensitivityChanged(float sensitivity) {
         preferences.putFloat("steering_sensitivity", sensitivity);
+        preferences.flush();
+    }
+
+    @Override
+    public void onGamepadDeadzoneChanged(float leftDeadzone, float rightDeadzone) {
+        gpLeftDeadzone = clamp(leftDeadzone, 0f, HudOverlay.MAX_STICK_DEADZONE);
+        gpRightDeadzone = clamp(rightDeadzone, 0f, HudOverlay.MAX_STICK_DEADZONE);
+        preferences.putFloat("gp_deadzone_left", gpLeftDeadzone);
+        preferences.putFloat("gp_deadzone_right", gpRightDeadzone);
         preferences.flush();
     }
 

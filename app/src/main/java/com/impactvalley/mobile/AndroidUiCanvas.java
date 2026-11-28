@@ -23,6 +23,7 @@ public final class AndroidUiCanvas implements UiCanvas {
     @Override public void save() { canvas.save(); }
     @Override public void restore() { canvas.restore(); }
     @Override public void translate(float dx, float dy) { canvas.translate(dx, dy); }
+    @Override public void rotate(float degrees) { canvas.rotate(degrees); }
     @Override public void scale(float sx, float sy) { canvas.scale(sx, sy); }
     @Override public void clipRect(float left, float top, float right, float bottom) {
         canvas.clipRect(left, top, right, bottom);

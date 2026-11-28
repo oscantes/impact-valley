@@ -21,6 +21,7 @@ public interface UiCanvas {
     void save();
     void restore();
     void translate(float dx, float dy);
+    void rotate(float degrees);
     void scale(float sx, float sy);
     void clipRect(float left, float top, float right, float bottom);
 

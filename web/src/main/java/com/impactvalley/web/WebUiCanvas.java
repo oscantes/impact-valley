@@ -48,6 +48,7 @@ public final class WebUiCanvas implements UiCanvas {
     @Override public void save() { jsSave(ctx); }
     @Override public void restore() { jsRestore(ctx); }
     @Override public void translate(float dx, float dy) { jsTranslate(ctx, dx, dy); }
+    @Override public void rotate(float degrees) { jsRotate(ctx, degrees * DEG_TO_RAD); }
     @Override public void scale(float sx, float sy) { jsScale(ctx, sx, sy); }
     @Override public void clipRect(float left, float top, float right, float bottom) {
         jsClipRect(ctx, left, top, right - left, bottom - top);
@@ -136,6 +137,9 @@ public final class WebUiCanvas implements UiCanvas {
 
     @JSBody(params = {"ctx", "dx", "dy"}, script = "ctx.translate(dx, dy);")
     private static native void jsTranslate(JSObject ctx, float dx, float dy);
+
+    @JSBody(params = {"ctx", "rad"}, script = "ctx.rotate(rad);")
+    private static native void jsRotate(JSObject ctx, float rad);
 
     @JSBody(params = {"ctx", "sx", "sy"}, script = "ctx.scale(sx, sy);")
     private static native void jsScale(JSObject ctx, float sx, float sy);

@@ -196,18 +196,18 @@ public final class MainActivity extends Activity
                 && event.getAction() == MotionEvent.ACTION_MOVE) {
             InputDevice device = event.getDevice();
             controller.setGamepadConnected(true, device != null ? device.getName() : "Gamepad");
-            float stickX = deadzone(event.getAxisValue(MotionEvent.AXIS_X), 0.12f);
+            float stickX = event.getAxisValue(MotionEvent.AXIS_X);
             float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
             float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
-            gpSteer = stickX != 0f ? stickX : (hatX < -0.5f ? -1f : hatX > 0.5f ? 1f : 0f);
+            gpSteer = hatX < -0.5f ? -1f : hatX > 0.5f ? 1f : stickX;
             float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
                     event.getAxisValue(MotionEvent.AXIS_GAS));
             float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
                     event.getAxisValue(MotionEvent.AXIS_BRAKE));
             gpThrottle = deadzone(rt, 0.04f);
             gpBrake = deadzone(lt, 0.04f);
-            gpOrbitX = deadzone(event.getAxisValue(MotionEvent.AXIS_Z), 0.15f);
-            gpOrbitY = deadzone(event.getAxisValue(MotionEvent.AXIS_RZ), 0.15f);
+            gpOrbitX = event.getAxisValue(MotionEvent.AXIS_Z);
+            gpOrbitY = event.getAxisValue(MotionEvent.AXIS_RZ);
             int hatDir = hatX < -0.5f ? 1 : hatX > 0.5f ? 2 : hatY > 0.5f ? 3 : 0;
             if (hatDir != 0 && hatDir != gpPrevHatDir) {
                 if (hatDir == 1) controller.onGamepadButtonDown(GameController.GP_DPAD_LEFT);
