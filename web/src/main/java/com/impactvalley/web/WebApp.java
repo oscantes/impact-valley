@@ -12,6 +12,7 @@ public final class WebApp implements GameController.Host {
 
     private final JSObject glCanvas;
     private final JSObject hudCanvas;
+    private final WebGlApi glApi;
     private final WebUiCanvas uiCanvas;
     private final WebAudioEngine audio;
     private final GameController controller;
@@ -22,6 +23,9 @@ public final class WebApp implements GameController.Host {
     private boolean hudDirty = true;
     private boolean glDirty = true;
     private boolean continuousRender;
+    private boolean glContextLost;
+    private double lastShiftVibrateMs;
+    private double lastImpactVibrateMs;
 
     public static void main(String[] args) {
         JSObject glCanvas = jsGetElement("gl-canvas");
@@ -52,9 +56,9 @@ public final class WebApp implements GameController.Host {
     private WebApp(JSObject glCanvas, JSObject hudCanvas, JSObject glCtx, JSObject hudCtx) {
         this.glCanvas = glCanvas;
         this.hudCanvas = hudCanvas;
+        this.glApi = new WebGlApi(glCtx);
         this.uiCanvas = new WebUiCanvas(hudCtx);
         this.audio = new WebAudioEngine();
-        WebGlApi glApi = new WebGlApi(glCtx);
         WebPreferences prefs = new WebPreferences();
         this.controller = new GameController(
                 glApi, audio, prefs, this,
@@ -72,6 +76,7 @@ public final class WebApp implements GameController.Host {
         glDirty = true;
 
         jsRegisterHandlers(
+                glCanvas,
                 hudCanvas,
                 this::onResize,
                 this::onPointerDown,
@@ -81,7 +86,10 @@ public final class WebApp implements GameController.Host {
                 this::onKeyDown,
                 this::onKeyUp,
                 this::onVisibilityHidden,
+                this::onVisibilityVisible,
                 this::onDeviceTilt,
+                this::onContextLost,
+                this::onContextRestored,
                 this::onAnimationFrame);
         jsHideLoading();
     }
@@ -158,7 +166,25 @@ public final class WebApp implements GameController.Host {
     }
 
     private void onVisibilityHidden() {
+        jsSetWakeLock(false);
         controller.pauseForInterruption();
+        hudDirty = true;
+    }
+
+    private void onVisibilityVisible() {
+        if (continuousRender) jsSetWakeLock(true);
+    }
+
+    private void onContextLost() {
+        glContextLost = true;
+    }
+
+    private void onContextRestored() {
+        glContextLost = false;
+        glApi.resetHandles();
+        controller.renderer.onSurfaceCreated();
+        controller.renderer.onSurfaceChanged(pixelWidth, pixelHeight);
+        glDirty = true;
         hudDirty = true;
     }
 
@@ -171,7 +197,7 @@ public final class WebApp implements GameController.Host {
         long frameNanos = (long) (timestampMs * 1_000_000.0);
         controller.tick(frameNanos);
         multiplayer.tick(timestampMs);
-        if (continuousRender || glDirty) {
+        if (!glContextLost && (continuousRender || glDirty)) {
             if (controller.isSceneRendering()) {
                 controller.renderer.onDrawFrame();
             }
@@ -215,6 +241,34 @@ public final class WebApp implements GameController.Host {
         this.glDirty = true;
         this.hudDirty = true;
         jsUpdateDrivingUiHint(continuous);
+        jsSetWakeLock(continuous);
+    }
+
+    @Override
+    public void onHapticGearShift(int newGear) {
+        double now = jsNowMs();
+        if (now - lastShiftVibrateMs < 95.0) return;
+        lastShiftVibrateMs = now;
+        jsVibratePulse(14);
+    }
+
+    @Override
+    public void onHapticImpact(float strength) {
+        double now = jsNowMs();
+        if (now - lastImpactVibrateMs < 115.0) return;
+        lastImpactVibrateMs = now;
+        if (strength < 0.36f) {
+            jsVibratePulse(22);
+        } else if (strength < 0.70f) {
+            jsVibratePattern(36, 18, 24);
+        } else {
+            jsVibratePattern(65, 22, 48);
+        }
+    }
+
+    @Override
+    public void onTiltModeSelected() {
+        jsRequestTiltPermission();
     }
 
     @Override
@@ -291,12 +345,51 @@ public final class WebApp implements GameController.Host {
     @JSBody(script = "if (window.__ivmToggleFullscreen) window.__ivmToggleFullscreen();")
     private static native void jsToggleFullscreen();
 
-    @JSBody(params = {"hud", "onResize", "onDown", "onMove", "onUp", "onCancel",
-                      "onKeyDown", "onKeyUp", "onHidden", "onTilt", "onFrame"},
+    @JSBody(script = "return performance.now ? performance.now() : Date.now();")
+    private static native double jsNowMs();
+
+    @JSBody(params = {"ms"},
+            script = "try { if (navigator.vibrate) navigator.vibrate(ms); } catch (err) {}")
+    private static native void jsVibratePulse(int ms);
+
+    @JSBody(params = {"a", "b", "c"},
+            script = "try { if (navigator.vibrate) navigator.vibrate([a, b, c]); } catch (err) {}")
+    private static native void jsVibratePattern(int a, int b, int c);
+
+    @JSBody(script = "try {"
+            + "if (typeof DeviceOrientationEvent !== 'undefined'"
+            + "    && typeof DeviceOrientationEvent.requestPermission === 'function') {"
+            + "  DeviceOrientationEvent.requestPermission().catch(function() {});"
+            + "}"
+            + "} catch (err) {}")
+    private static native void jsRequestTiltPermission();
+
+    @JSBody(params = {"active"},
+            script = "try {"
+            + "if (!navigator.wakeLock) return;"
+            + "if (active) {"
+            + "  if (!window.__ivmWakeLock) {"
+            + "    navigator.wakeLock.request('screen').then(function(lock) {"
+            + "      window.__ivmWakeLock = lock;"
+            + "      lock.addEventListener('release', function() { window.__ivmWakeLock = null; });"
+            + "    }).catch(function() {});"
+            + "  }"
+            + "} else if (window.__ivmWakeLock) {"
+            + "  window.__ivmWakeLock.release().catch(function() {});"
+            + "  window.__ivmWakeLock = null;"
+            + "}"
+            + "} catch (err) {}")
+    private static native void jsSetWakeLock(boolean active);
+
+    @JSBody(params = {"glCanvas", "hud", "onResize", "onDown", "onMove", "onUp", "onCancel",
+                      "onKeyDown", "onKeyUp", "onHidden", "onVisible", "onTilt",
+                      "onCtxLost", "onCtxRestored", "onFrame"},
             script = "var scheduleResize = function() {"
                     + "  onResize();"
                     + "  setTimeout(function() { onResize(); }, 180);"
                     + "};"
+                    + "glCanvas.addEventListener('webglcontextlost', function(ev) { ev.preventDefault(); onCtxLost(); });"
+                    + "glCanvas.addEventListener('webglcontextrestored', function() { onCtxRestored(); });"
                     + "window.addEventListener('resize', scheduleResize);"
                     + "window.addEventListener('orientationchange', scheduleResize);"
                     + "document.addEventListener('fullscreenchange', scheduleResize);"
@@ -330,7 +423,9 @@ public final class WebApp implements GameController.Host {
                     + "  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;"
                     + "  if (onKeyUp(ev.code)) ev.preventDefault();"
                     + "});"
-                    + "document.addEventListener('visibilitychange', function() { if (document.hidden) onHidden(); });"
+                    + "document.addEventListener('visibilitychange', function() {"
+                    + "  if (document.hidden) onHidden(); else onVisible();"
+                    + "});"
                     + "window.addEventListener('blur', function() { onHidden(); });"
                     + "window.addEventListener('deviceorientation', function(ev) {"
                     + "  if (ev.beta == null) return;"
@@ -340,7 +435,8 @@ public final class WebApp implements GameController.Host {
                     + "});"
                     + "function loop(ts) { onFrame(ts); requestAnimationFrame(loop); }"
                     + "requestAnimationFrame(loop);")
-    private static native void jsRegisterHandlers(JSObject hud,
+    private static native void jsRegisterHandlers(JSObject glCanvas,
+                                                  JSObject hud,
                                                   VoidCallback onResize,
                                                   PointerCallback onDown,
                                                   PointerCallback onMove,
@@ -349,6 +445,9 @@ public final class WebApp implements GameController.Host {
                                                   KeyDownCallback onKeyDown,
                                                   KeyUpCallback onKeyUp,
                                                   VoidCallback onHidden,
+                                                  VoidCallback onVisible,
                                                   FloatCallback onTilt,
+                                                  VoidCallback onCtxLost,
+                                                  VoidCallback onCtxRestored,
                                                   FrameCallback onFrame);
 }

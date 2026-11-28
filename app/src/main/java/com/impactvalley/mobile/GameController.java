@@ -22,6 +22,9 @@ public final class GameController implements HudOverlay.Actions {
         void requestRender();
         void requestOverlayRedraw();
         void onExitRequested();
+        default void onHapticGearShift(int newGear) { }
+        default void onHapticImpact(float strength) { }
+        default void onTiltModeSelected() { }
     }
 
     private static final float FIXED_STEP = 1f / 60f;
@@ -61,6 +64,7 @@ public final class GameController implements HudOverlay.Actions {
     private long previousFrameNanos;
     private float accumulator;
     private Simulation.DamageEvent lastSoundImpact;
+    private int lastHapticGear = Integer.MIN_VALUE;
     private int activeSpawnIndex;
 
     public GameController(GlApi gl, AudioOutput audio, PreferenceStore preferences,
@@ -321,12 +325,18 @@ public final class GameController implements HudOverlay.Actions {
                         Simulation.DamageEvent latest = car.damageEvents.isEmpty() ? null
                                 : car.damageEvents.get(car.damageEvents.size() - 1);
                         if (latest != null && latest != lastSoundImpact) {
-                            audio.impact(clamp(latest.depth / 0.48f, 0.18f, 1f),
+                            float impactNorm = clamp(latest.depth / 0.48f, 0.18f, 1f);
+                            audio.impact(impactNorm,
                                     latest.localY > 0.35f ? AudioOutput.IMPACT_GLASS
                                             : AudioOutput.IMPACT_METAL, latest.localX);
+                            host.onHapticImpact(impactNorm);
                         }
                         lastSoundImpact = latest;
                     }
+                    if (lastHapticGear != Integer.MIN_VALUE && car.gear != lastHapticGear) {
+                        host.onHapticGearShift(car.gear);
+                    }
+                    lastHapticGear = car.gear;
                     accumulator -= FIXED_STEP;
                     if (steps == 5) accumulator = 0f;
                     renderer.renderInterpolation = clamp(
@@ -464,6 +474,7 @@ public final class GameController implements HudOverlay.Actions {
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;
+        lastHapticGear = simulation.car.gear;
         navigator.clear();
         overlay.showGame();
         if (audio != null) audio.start();
@@ -487,6 +498,7 @@ public final class GameController implements HudOverlay.Actions {
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;
+        lastHapticGear = simulation.car.gear;
         navigator.clear();
         overlay.showGame();
         if (audio != null) audio.start();
@@ -513,6 +525,7 @@ public final class GameController implements HudOverlay.Actions {
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;
+        lastHapticGear = simulation.car.gear;
         navigator.clear();
         overlay.showGame();
         if (audio != null) audio.start();
@@ -683,6 +696,7 @@ public final class GameController implements HudOverlay.Actions {
         }
         renderer.resetVisualPose();
         lastSoundImpact = null;
+        lastHapticGear = simulation.car.gear;
     }
 
     @Override
@@ -744,6 +758,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setTiltSteer(0f);
         preferences.putInt("control_mode", mode);
         preferences.flush();
+        if (mode == HudOverlay.CONTROLS_TILT) host.onTiltModeSelected();
     }
 
     @Override
@@ -999,8 +1014,10 @@ public final class GameController implements HudOverlay.Actions {
         synchronized (simulation) {
             simulation.applyRemoteBump(dvx, dvz, impactStrength);
         }
-        if (audio != null && impactStrength > 1.8f) {
-            audio.impact(clamp(impactStrength / 14f, 0.2f, 1f), AudioOutput.IMPACT_METAL, 0f);
+        if (impactStrength > 1.8f) {
+            float norm = clamp(impactStrength / 14f, 0.2f, 1f);
+            if (audio != null) audio.impact(norm, AudioOutput.IMPACT_METAL, 0f);
+            host.onHapticImpact(norm);
         }
     }
 

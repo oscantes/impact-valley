@@ -32,6 +32,24 @@ public final class WebGlApi implements GlApi {
         this.gl = gl;
     }
 
+    /** Clears all cached WebGL object handle tables after a context loss/restore cycle. */
+    public void resetHandles() {
+        shaders = new JSObject[16];
+        shaderCount = 1;
+        programs = new JSObject[8];
+        programCount = 1;
+        uniforms = new JSObject[32];
+        uniformCount = 1;
+        vaos = new JSObject[256];
+        freeVaos = new int[64];
+        freeVaoCount = 0;
+        vaoCount = 1;
+        buffers = new JSObject[256];
+        freeBuffers = new int[64];
+        freeBufferCount = 0;
+        bufferCount = 1;
+    }
+
     private static JSObject[] ensureCapacity(JSObject[] array, int index) {
         if (index < array.length) return array;
         JSObject[] grown = new JSObject[array.length * 2];
