@@ -209,6 +209,9 @@ public final class WebApp implements GameController.Host {
     private void onGamepadAnalog(float steer, float throttle, float brake,
                                  float handbrake, float orbitX, float orbitY) {
         controller.setGamepadAnalog(steer, throttle, brake, handbrake, orbitX, orbitY);
+        if (controller.overlay.isOnSettings()) {
+            hudDirty = true;
+        }
     }
 
     private void onGamepadButton(int button) {
@@ -554,8 +557,10 @@ public final class WebApp implements GameController.Host {
                     + "  var throttle = dz(btnVal(btns, 7), 0.04);"
                     + "  var brake = dz(btnVal(btns, 6), 0.04);"
                     + "  var handbrake = (btnDown(btns, 0) || btnDown(btns, 1)) ? 1 : 0;"
-                    + "  var orbitX = axes.length > 2 && isFinite(axes[2]) ? axes[2] : 0;"
-                    + "  var orbitY = axes.length > 3 && isFinite(axes[3]) ? axes[3] : 0;"
+                    + "  var rsXIdx = 2, rsYIdx = 3;"
+                    + "  if (pad.mapping !== 'standard' && axes.length >= 5) { rsXIdx = 3; rsYIdx = 4; }"
+                    + "  var orbitX = axes.length > rsXIdx && isFinite(axes[rsXIdx]) ? axes[rsXIdx] : 0;"
+                    + "  var orbitY = axes.length > rsYIdx && isFinite(axes[rsYIdx]) ? axes[rsYIdx] : 0;"
                     + "  onGpAnalog(steer, throttle, brake, handbrake, orbitX, orbitY);"
                     + "  var mask = 0;"
                     + "  if (btnDown(btns, 0)) mask |= 1 << 0;"

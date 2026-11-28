@@ -45,6 +45,7 @@ public final class HudOverlay {
         void onShiftRequested(int direction);
         void onSteeringSensitivityChanged(float sensitivity);
         void onGamepadDeadzoneChanged(float leftDeadzone, float rightDeadzone);
+        void onGamepadRecenterRequested();
         void onSoundVolumeChanged(float volume);
         void onUpgradeChanged(int part, int level);
         void onVehicleChanged(int vehicleType);
@@ -167,7 +168,7 @@ public final class HudOverlay {
     private static final int ROLE_STEERING_SLIDER = 12;
     private static final int ROLE_LEFT_DEADZONE = 13;
     private static final int ROLE_RIGHT_DEADZONE = 14;
-    public static final float MAX_STICK_DEADZONE = 0.45f;
+    public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
         CHALLENGES, SETTINGS,
@@ -225,7 +226,7 @@ public final class HudOverlay {
     private float brakePedalFactor = 1f;
     private float sensitivity = 0.68f;
     private float leftStickDeadzone = 0.18f;
-    private float rightStickDeadzone = 0.20f;
+    private float rightStickDeadzone = 0.25f;
     private float volume = 0.8f;
     private final int[] upgradeLevels = new int[12];
     private final float[] trafficMapCoordinates;
@@ -243,6 +244,11 @@ public final class HudOverlay {
     private float gamepadThrottlePreview;
     private float gamepadBrakePreview;
     private float gamepadHandbrakePreview;
+    private float gamepadRawLeftX;
+    private float gamepadRawRightX;
+    private float gamepadRawRightY;
+    private float gamepadOrbitPreviewX;
+    private float gamepadOrbitPreviewY;
     private boolean leftPressed;
     private boolean rightPressed;
     private boolean gasPressed;
@@ -419,6 +425,11 @@ public final class HudOverlay {
             gamepadThrottlePreview = 0f;
             gamepadBrakePreview = 0f;
             gamepadHandbrakePreview = 0f;
+            gamepadRawLeftX = 0f;
+            gamepadRawRightX = 0f;
+            gamepadRawRightY = 0f;
+            gamepadOrbitPreviewX = 0f;
+            gamepadOrbitPreviewY = 0f;
         }
         invalidate();
     }
@@ -428,6 +439,15 @@ public final class HudOverlay {
         gamepadThrottlePreview = clamp(throttle, 0f, 1f);
         gamepadBrakePreview = clamp(brake, 0f, 1f);
         gamepadHandbrakePreview = clamp(handbrake, 0f, 1f);
+    }
+
+    public void setGamepadStickTelemetry(float rawLeftX, float rawRightX, float rawRightY,
+                                         float filteredOrbitX, float filteredOrbitY) {
+        gamepadRawLeftX = clamp(rawLeftX, -1f, 1f);
+        gamepadRawRightX = clamp(rawRightX, -1f, 1f);
+        gamepadRawRightY = clamp(rawRightY, -1f, 1f);
+        gamepadOrbitPreviewX = clamp(filteredOrbitX, -1f, 1f);
+        gamepadOrbitPreviewY = clamp(filteredOrbitY, -1f, 1f);
     }
 
     public void showGame() { changeScreen(Screen.GAME); }
@@ -1157,8 +1177,14 @@ public final class HudOverlay {
                 CYAN, faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, "RS", 1475f, 877f, 23f, LIME, faceBold, UiCanvas.ALIGN_LEFT);
         drawSlider(canvas, 1535f, 838f, 1930f, rightStickDeadzone / MAX_STICK_DEADZONE, LIME);
-        label(canvas, Math.round(rightStickDeadzone * 100f) + "%", 2020f, 877f, 24f,
+        label(canvas, Math.round(rightStickDeadzone * 100f) + "%", 2005f, 877f, 24f,
                 LIME, faceBold, UiCanvas.ALIGN_LEFT);
+        round(canvas, 2095f, 838f, 2275f, 896f, 16f,
+                gamepadConnected ? UiCanvas.rgb(20, 103, 111) : PANEL);
+        strokeRound(canvas, 2095f, 838f, 2275f, 896f, 16f,
+                gamepadConnected ? CYAN : UiCanvas.argb(90, 98, 143, 153), 2f);
+        label(canvas, "RECENTER", 2185f, 875f, 19f,
+                gamepadConnected ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
         drawGamepadSettingsFooter(canvas);
     }
@@ -1182,6 +1208,17 @@ public final class HudOverlay {
         label(canvas, statusText, left + 48f, top + 34f, 20f,
                 gamepadConnected ? LIME : highlightWarn ? ORANGE : MUTED,
                 faceBold, UiCanvas.ALIGN_LEFT);
+        if (gamepadConnected) {
+            int rawLsPct = Math.round(Math.abs(gamepadRawLeftX) * 100f);
+            int rawRsPct = Math.round(Math.min(1f,
+                    (float) Math.hypot(gamepadRawRightX, gamepadRawRightY)) * 100f);
+            boolean lsActive = Math.abs(gamepadSteerPreview) > 0.005f;
+            boolean rsActive = Math.hypot(gamepadOrbitPreviewX, gamepadOrbitPreviewY) > 0.005f;
+            String live = "LIVE  LS " + rawLsPct + "% (" + (lsActive ? "ACTIVE" : "DEAD")
+                    + ")   RS " + rawRsPct + "% (" + (rsActive ? "ACTIVE" : "DEAD") + ")";
+            label(canvas, live, right - 24f, top + 34f, 18f,
+                    (lsActive || rsActive) ? ORANGE : CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+        }
         label(canvas,
                 "LS: STEER  \u2022  RT/LT: GAS/BRAKE  \u2022  A: HANDBRAKE  \u2022  LB/RB: SHIFT  \u2022  Y: CAMERA  \u2022  X: REPAIR  \u2022  RS: ORBIT  \u2022  START: PAUSE",
                 left + 48f, top + 65f, 16.5f, gamepadConnected ? WHITE : MUTED,
@@ -2851,6 +2888,9 @@ public final class HudOverlay {
             } else if (in(x, y, 1505f, 836f, 1965f, 898f)) {
                 pointers.put(id, ROLE_RIGHT_DEADZONE);
                 setRightStickDeadzone(((x - 1535f) / 395f) * MAX_STICK_DEADZONE);
+            } else if (in(x, y, 2095f, 836f, 2275f, 898f) && gamepadConnected) {
+                menuClick();
+                actions.onGamepadRecenterRequested();
             }
         }
     }

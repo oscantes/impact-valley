@@ -81,8 +81,14 @@ public final class GameController implements HudOverlay.Actions {
     private float gpHandbrake;
     private float gpOrbitX;
     private float gpOrbitY;
+    private float gpRawLeftX;
+    private float gpRawRightX;
+    private float gpRawRightY;
+    private float gpLeftCenter;
+    private float gpRightCenterX;
+    private float gpRightCenterY;
     private float gpLeftDeadzone = 0.18f;
-    private float gpRightDeadzone = 0.20f;
+    private float gpRightDeadzone = 0.25f;
     private long previousFrameNanos;
     private float accumulator;
     private Simulation.DamageEvent lastSoundImpact;
@@ -138,8 +144,11 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("menu_clicks", true));
         gpLeftDeadzone = clamp(preferences.getFloat("gp_deadzone_left", 0.18f),
                 0f, HudOverlay.MAX_STICK_DEADZONE);
-        gpRightDeadzone = clamp(preferences.getFloat("gp_deadzone_right", 0.20f),
+        gpRightDeadzone = clamp(preferences.getFloat("gp_deadzone_right", 0.25f),
                 0f, HudOverlay.MAX_STICK_DEADZONE);
+        gpLeftCenter = clamp(preferences.getFloat("gp_center_lx", 0f), -0.5f, 0.5f);
+        gpRightCenterX = clamp(preferences.getFloat("gp_center_rx", 0f), -0.5f, 0.5f);
+        gpRightCenterY = clamp(preferences.getFloat("gp_center_ry", 0f), -0.5f, 0.5f);
         overlay.setGamepadDeadzones(gpLeftDeadzone, gpRightDeadzone);
         int savedVehicleType = clampInt(preferences.getInt("vehicle_type", 0), 0, 2);
         synchronized (simulation) {
@@ -293,22 +302,28 @@ public final class GameController implements HudOverlay.Actions {
 
     public void setGamepadAnalog(float steer, float throttle, float brake, float handbrake,
                                  float orbitX, float orbitY) {
-        gpSteer = applyAxisDeadzone(steer, gpLeftDeadzone);
+        gpRawLeftX = Float.isFinite(steer) ? clamp(steer, -1f, 1f) : 0f;
+        gpRawRightX = Float.isFinite(orbitX) ? clamp(orbitX, -1f, 1f) : 0f;
+        gpRawRightY = Float.isFinite(orbitY) ? clamp(orbitY, -1f, 1f) : 0f;
+        float adjLeft = clamp(gpRawLeftX - gpLeftCenter, -1f, 1f);
+        gpSteer = applyAxisDeadzone(adjLeft, gpLeftDeadzone);
         gpThrottle = clamp(throttle, 0f, 1f);
         gpBrake = clamp(brake, 0f, 1f);
         gpHandbrake = clamp(handbrake, 0f, 1f);
-        float rx = Float.isFinite(orbitX) ? clamp(orbitX, -1f, 1f) : 0f;
-        float ry = Float.isFinite(orbitY) ? clamp(orbitY, -1f, 1f) : 0f;
+        float rx = clamp(gpRawRightX - gpRightCenterX, -1f, 1f);
+        float ry = clamp(gpRawRightY - gpRightCenterY, -1f, 1f);
         float rMag = (float) Math.hypot(rx, ry);
         if (rMag <= gpRightDeadzone || rMag <= 0.0001f) {
             gpOrbitX = 0f;
             gpOrbitY = 0f;
         } else {
             float scaled = Math.min(1f, (rMag - gpRightDeadzone) / Math.max(0.01f, 1f - gpRightDeadzone));
-            gpOrbitX = (rx / rMag) * scaled;
-            gpOrbitY = (ry / rMag) * scaled;
+            float curved = scaled * scaled;
+            gpOrbitX = (rx / rMag) * curved;
+            gpOrbitY = (ry / rMag) * curved;
         }
         overlay.setGamepadInputPreview(gpSteer, gpThrottle, gpBrake, gpHandbrake);
+        overlay.setGamepadStickTelemetry(adjLeft, rx, ry, gpOrbitX, gpOrbitY);
     }
 
     private static float applyAxisDeadzone(float value, float deadzone) {
@@ -411,7 +426,18 @@ public final class GameController implements HudOverlay.Actions {
                 && (Math.abs(gpOrbitX) > 0.001f || Math.abs(gpOrbitY) > 0.001f)) {
             float orbitDt = Math.min(0.10f,
                     Math.max(0f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f));
-            renderer.orbitYaw += gpOrbitX * 2.2f * orbitDt;
+            float nextYaw = renderer.orbitYaw + gpOrbitX * 2.2f * orbitDt;
+            int camMode = renderer.cameraMode;
+            if (camMode == 0) {
+                nextYaw = clamp(nextYaw, -0.85f, 0.85f);
+            } else if (camMode == 1 || camMode == 2) {
+                nextYaw = clamp(nextYaw, -1.25f, 1.25f);
+            } else {
+                float pi = (float) Math.PI;
+                while (nextYaw > pi) nextYaw -= 2f * pi;
+                while (nextYaw < -pi) nextYaw += 2f * pi;
+            }
+            renderer.orbitYaw = nextYaw;
             renderer.orbitPitch = clamp(renderer.orbitPitch - gpOrbitY * 1.6f * orbitDt,
                     -0.4f, 1.25f);
             if (overlay.isPausedView()) host.requestRender();
@@ -997,6 +1023,22 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putFloat("gp_deadzone_left", gpLeftDeadzone);
         preferences.putFloat("gp_deadzone_right", gpRightDeadzone);
         preferences.flush();
+        if (gamepadConnected) {
+            setGamepadAnalog(gpRawLeftX, gpThrottle, gpBrake, gpHandbrake, gpRawRightX, gpRawRightY);
+        }
+    }
+
+    @Override
+    public void onGamepadRecenterRequested() {
+        gpLeftCenter = clamp(gpRawLeftX, -0.5f, 0.5f);
+        gpRightCenterX = clamp(gpRawRightX, -0.5f, 0.5f);
+        gpRightCenterY = clamp(gpRawRightY, -0.5f, 0.5f);
+        preferences.putFloat("gp_center_lx", gpLeftCenter);
+        preferences.putFloat("gp_center_rx", gpRightCenterX);
+        preferences.putFloat("gp_center_ry", gpRightCenterY);
+        preferences.flush();
+        setGamepadAnalog(gpRawLeftX, gpThrottle, gpBrake, gpHandbrake, gpRawRightX, gpRawRightY);
+        host.requestOverlayRedraw();
     }
 
     @Override
