@@ -20,6 +20,7 @@ public final class VehicleSoundSynth {
     private static final float TRAFFIC_SINE_SCALE = TRAFFIC_SINE_SIZE / TWO_PI;
     private static final float[] TRAFFIC_SINE = makeTrafficSineTable();
     private static final int EXHAUST_PIPE_SIZE = 512;
+    private static final int RAIN_DROP_VOICES = 8;
 
     /** Snapshot of the physics state for one small audio buffer. */
     public static final class Frame {
@@ -74,10 +75,27 @@ public final class VehicleSoundSynth {
     private final float[] exhaustPipe = new float[EXHAUST_PIPE_SIZE];
     private int exhaustPipeCursor;
     private float tireLowPass, gravelLowPass, windFastLowPass, windSlowLowPass;
-    private float rainFastLeft, rainSlowLeft, rainFastRight, rainSlowRight;
-    private float rainTapLeft, rainTapRight;
-    private float rainRoofLeft, rainRoofRight;
-    private float rainRoofVelocityLeft, rainRoofVelocityRight;
+    private float rainPink0L, rainPink1L, rainPink2L;
+    private float rainPink0R, rainPink1R, rainPink2R;
+    private float rainWashLp1L, rainWashLp2L, rainWashLp1R, rainWashLp2R;
+    private float rainBodyLp1, rainBodyLp2, rainBodyDc;
+    private float rainMidLpL, rainMidLpR;
+    private float rainCabinLp1L, rainCabinLp2L, rainCabinLp1R, rainCabinLp2R;
+    private float rainSwellPhaseA, rainSwellPhaseB;
+    private float rainSwellPhaseC, rainSwellPhaseD;
+    private final float[] rainDropX = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropY = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropOmega = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropChirp = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropDamp = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropSplash = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropSplashDecay = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropPanL = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropPanR = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropCabinWeight = new float[RAIN_DROP_VOICES];
+    private final float[] rainDropOutsideWeight = new float[RAIN_DROP_VOICES];
+    private int rainDropNextVoice;
+    private int rainDropCountdown;
     private float cabinLowPass;
     private float trafficCabinLeft, trafficCabinRight;
     private float trafficBusEnvelopeLeft, trafficBusEnvelopeRight;
@@ -93,6 +111,7 @@ public final class VehicleSoundSynth {
     private int lastGear = 1;
     private int noiseState = 0x59a74c3d;
     private int rainNoiseLeft = 0x2d8c51a7, rainNoiseRight = 0x6e39b42f;
+    private int rainDropRng = 0x3a91c6e5;
     private final float[] trafficPhase = new float[MAX_TRAFFIC];
     private final float[] trafficHz = new float[MAX_TRAFFIC];
     private final float[] trafficTargetHz = new float[MAX_TRAFFIC];
@@ -129,9 +148,16 @@ public final class VehicleSoundSynth {
         contactEnvelope = rattleEnvelope = rattleBurst = 0f;
         panelDisplacement = panelVelocity = intakeSurgeEnvelope = 0f;
         crushCountdown = rattleCountdown = 0;
-        rainTapLeft = rainTapRight = 0f;
-        rainRoofLeft = rainRoofRight = 0f;
-        rainRoofVelocityLeft = rainRoofVelocityRight = 0f;
+        rainPink0L = rainPink1L = rainPink2L = 0f;
+        rainPink0R = rainPink1R = rainPink2R = 0f;
+        rainWashLp1L = rainWashLp2L = rainWashLp1R = rainWashLp2R = 0f;
+        rainBodyLp1 = rainBodyLp2 = rainBodyDc = 0f;
+        rainMidLpL = rainMidLpR = 0f;
+        rainCabinLp1L = rainCabinLp2L = rainCabinLp1R = rainCabinLp2R = 0f;
+        rainDropCountdown = 0;
+        for (int i = 0; i < RAIN_DROP_VOICES; i++) {
+            rainDropX[i] = rainDropY[i] = rainDropSplash[i] = 0f;
+        }
         trafficCabinLeft = trafficCabinRight = 0f;
         trafficBusEnvelopeLeft = trafficBusEnvelopeRight = 0f;
         for (int i = 0; i < trafficActiveCount; i++) {
@@ -466,10 +492,15 @@ public final class VehicleSoundSynth {
             float wind = windLevel * (0.043f * (windFastLowPass - windSlowLowPass)
                     + 0.023f * windSlowLowPass);
 
-            // Two independent rain streams make the roadside wash wide in stereo.
-            // Random roof strikes excite short, damped panel modes. The cabin
-            // hears those close impacts through the shell while its glass and
-            // headliner soften most of the open-air wash.
+            // Multi-layer realistic rainfall:
+            // 1. Stereo pink noise (Paul Kellet 3-pole filter) avoids the thin,
+            //    tinny white-noise hiss of simple single-pole bandpass filters.
+            // 2. Correlated warm low-mid bed (45-340 Hz) provides deep ambient
+            //    downpour weight and space.
+            // 3. 2-pole silky low-passed stereo wash with slow, organic gust
+            //    swells creates natural drifting curtains of rain.
+            // 4. Polyphonic droplet pool synthesizes varied car-roof thumps,
+            //    windshield taps, and upward-chirping wet-pavement/puddle plops.
             float rainfallLeft = 0f;
             float rainfallRight = 0f;
             if (smoothRain > 0.0001f) {
@@ -479,50 +510,192 @@ public final class VehicleSoundSynth {
                 rainNoiseRight ^= rainNoiseRight << 13;
                 rainNoiseRight ^= rainNoiseRight >>> 17;
                 rainNoiseRight ^= rainNoiseRight << 5;
-                float dropLeft = (rainNoiseLeft & 0xffff) * (1f / 32767.5f) - 1f;
-                float dropRight = (rainNoiseRight & 0xffff) * (1f / 32767.5f) - 1f;
-                rainFastLeft += (dropLeft - rainFastLeft) * 0.19f;
-                rainSlowLeft += (dropLeft - rainSlowLeft) * 0.017f;
-                rainFastRight += (dropRight - rainFastRight) * 0.19f;
-                rainSlowRight += (dropRight - rainSlowRight) * 0.017f;
-                int tapThreshold = 1 + (int) (8f * smoothRain);
-                if ((rainNoiseLeft >>> 20) < tapThreshold) {
-                    float strength = 0.56f + 0.44f * Math.abs(dropLeft);
-                    rainTapLeft = Math.max(rainTapLeft, strength);
-                    rainRoofVelocityLeft += 0.085f * strength;
+                float wL = (rainNoiseLeft & 0xffff) * (1f / 32767.5f) - 1f;
+                float wR = (rainNoiseRight & 0xffff) * (1f / 32767.5f) - 1f;
+
+                // Paul Kellet economy 3-pole pinking filters (-3 dB/oct natural slope)
+                rainPink0L = 0.99765f * rainPink0L + wL * 0.0990460f;
+                rainPink1L = 0.96300f * rainPink1L + wL * 0.2965164f;
+                rainPink2L = 0.57000f * rainPink2L + wL * 1.0526913f;
+                float pinkL = (rainPink0L + rainPink1L + rainPink2L + wL * 0.1848f) * 0.22f;
+
+                rainPink0R = 0.99765f * rainPink0R + wR * 0.0990460f;
+                rainPink1R = 0.96300f * rainPink1R + wR * 0.2965164f;
+                rainPink2R = 0.57000f * rainPink2R + wR * 1.0526913f;
+                float pinkR = (rainPink0R + rainPink1R + rainPink2R + wR * 0.1848f) * 0.22f;
+
+                // Slow incommensurate rain-curtain gusts (non-repeating stereo swells)
+                rainSwellPhaseA = wrapPhase(rainSwellPhaseA + TWO_PI * 0.13f / SAMPLE_RATE);
+                rainSwellPhaseB = wrapPhase(rainSwellPhaseB + TWO_PI * 0.29f / SAMPLE_RATE);
+                rainSwellPhaseC = wrapPhase(rainSwellPhaseC + TWO_PI * 0.17f / SAMPLE_RATE);
+                rainSwellPhaseD = wrapPhase(rainSwellPhaseD + TWO_PI * 0.34f / SAMPLE_RATE);
+                float swellL = 1.0f + 0.12f * trafficSine(rainSwellPhaseA)
+                        + 0.06f * trafficSine(rainSwellPhaseB);
+                float swellR = 1.0f + 0.12f * trafficSine(rainSwellPhaseC + 1.4f)
+                        + 0.06f * trafficSine(rainSwellPhaseD + 2.3f);
+
+                // Layer 1: Warm, grounded low-mid downpour bed (110-480 Hz, partially correlated)
+                float monoPink = 0.5f * (pinkL + pinkR);
+                rainBodyLp1 += (monoPink - rainBodyLp1) * 0.068f;
+                rainBodyLp2 += (rainBodyLp1 - rainBodyLp2) * 0.068f;
+                rainBodyDc += (rainBodyLp2 - rainBodyDc) * 0.018f;
+                float deepBed = (rainBodyLp2 - rainBodyDc) * (0.5f * (swellL + swellR));
+
+                // Layer 2: Wide silky stereo shower wash (2-pole LP on pink noise: lush 300 Hz-5 kHz,
+                // rolling off cleanly above 5 kHz with no harsh white-noise fizz)
+                float washAlphaL = 0.34f + 0.18f * smoothRain + 0.04f * (swellL - 1f);
+                float washAlphaR = 0.34f + 0.18f * smoothRain + 0.04f * (swellR - 1f);
+                rainWashLp1L += (pinkL - rainWashLp1L) * washAlphaL;
+                rainWashLp2L += (rainWashLp1L - rainWashLp2L) * washAlphaL;
+                rainWashLp1R += (pinkR - rainWashLp1R) * washAlphaR;
+                rainWashLp2R += (rainWashLp1R - rainWashLp2R) * washAlphaR;
+                // Gentle low-cut (~170 Hz) keeps stereo wash wide and crisp without muddying lows
+                rainMidLpL += (rainWashLp2L - rainMidLpL) * 0.025f;
+                rainMidLpR += (rainWashLp2R - rainMidLpR) * 0.025f;
+                float washBandL = rainWashLp2L - 0.82f * rainMidLpL;
+                float washBandR = rainWashLp2R - 0.82f * rainMidLpR;
+                float stereoWashL = washBandL * swellL;
+                float stereoWashR = washBandR * swellR;
+
+                // Cockpit muffled exterior storm (~560 Hz 2-pole low-pass through glass & shell)
+                rainCabinLp1L += (stereoWashL - rainCabinLp1L) * 0.078f;
+                rainCabinLp2L += (rainCabinLp1L - rainCabinLp2L) * 0.078f;
+                rainCabinLp1R += (stereoWashR - rainCabinLp1R) * 0.078f;
+                rainCabinLp2R += (rainCabinLp1R - rainCabinLp2R) * 0.078f;
+
+                // Layer 3: Polyphonic natural droplets (roof thumps, windshield taps, puddle plops)
+                if (--rainDropCountdown <= 0) {
+                    rainDropRng ^= rainDropRng << 13;
+                    rainDropRng ^= rainDropRng >>> 17;
+                    rainDropRng ^= rainDropRng << 5;
+                    int rA = rainDropRng;
+                    rainDropRng ^= rainDropRng << 13;
+                    rainDropRng ^= rainDropRng >>> 17;
+                    rainDropRng ^= rainDropRng << 5;
+                    int rB = rainDropRng;
+
+                    int v = rainDropNextVoice;
+                    rainDropNextVoice = (v + 1) & (RAIN_DROP_VOICES - 1);
+
+                    float uSize = (rA & 0xffff) * (1f / 65535f);
+                    float uPitch = ((rA >>> 16) & 0xffff) * (1f / 65535f);
+                    float uPan = ((rB & 0xff) * (2f / 255f) - 1f) * 0.82f;
+                    int kind = ((rB >>> 8) & 0xff) % 10;
+
+                    // Power-law drop size: many gentle droplets, occasional heavier impacts
+                    float size = 0.30f + 0.70f * uSize * uSize;
+                    rainDropX[v] = 0f;
+                    rainDropPanL[v] = 0.72f - 0.54f * uPan;
+                    rainDropPanR[v] = 0.72f + 0.54f * uPan;
+
+                    if (kind < 4) {
+                        // Warm damped roof / hood panel thump (210-490 Hz)
+                        float hz = 210f + 280f * uPitch;
+                        rainDropOmega[v] = TWO_PI * hz / SAMPLE_RATE;
+                        rainDropChirp[v] = 0.99985f;
+                        rainDropDamp[v] = 0.9905f + 0.0040f * uSize;
+                        rainDropY[v] = 0.165f * size;
+                        rainDropSplash[v] = 0.30f * size;
+                        rainDropSplashDecay[v] = 0.972f;
+                        rainDropCabinWeight[v] = 1.0f;
+                        rainDropOutsideWeight[v] = 0.28f;
+                    } else if (kind < 7) {
+                        // Crisp yet soft windshield / glass patter (560-1450 Hz)
+                        float hz = 560f + 890f * uPitch;
+                        rainDropOmega[v] = TWO_PI * hz / SAMPLE_RATE;
+                        rainDropChirp[v] = 0.9995f;
+                        rainDropDamp[v] = 0.984f + 0.0060f * uSize;
+                        rainDropY[v] = 0.125f * size;
+                        rainDropSplash[v] = 0.36f * size;
+                        rainDropSplashDecay[v] = 0.966f;
+                        rainDropCabinWeight[v] = 0.85f;
+                        rainDropOutsideWeight[v] = 0.42f;
+                    } else {
+                        // Wet pavement / puddle droplet with subtle upward bubble chirp (720-2100 Hz)
+                        float hz = 720f + 1380f * uPitch;
+                        rainDropOmega[v] = TWO_PI * hz / SAMPLE_RATE;
+                        rainDropChirp[v] = 1.00055f + 0.00060f * uPitch;
+                        rainDropDamp[v] = 0.986f + 0.0055f * uSize;
+                        rainDropY[v] = 0.095f * size;
+                        rainDropSplash[v] = 0.48f * size;
+                        rainDropSplashDecay[v] = 0.978f;
+                        rainDropCabinWeight[v] = 0.12f;
+                        rainDropOutsideWeight[v] = 0.82f;
+                    }
+
+                    // Irregular Poisson-like arrival rate scaled by rain intensity & vehicle speed
+                    float speedFactor = 1f + 0.25f * finite(smoothSpeed / 120f, 0f, 1f);
+                    float dropRate = (26f + 220f * smoothRain * (0.45f + 0.55f * smoothRain))
+                            * speedFactor;
+                    float uWaitA = ((rB >>> 16) & 0xff) * (1f / 255f);
+                    float uWaitB = ((rB >>> 24) & 0xff) * (1f / 255f);
+                    float jitter = 0.16f + 1.68f * (0.35f * uWaitA + 0.65f * uWaitA * uWaitB * 2f);
+                    rainDropCountdown = Math.max(18, (int) ((SAMPLE_RATE / dropRate) * jitter));
                 }
-                if ((rainNoiseRight >>> 20) < tapThreshold) {
-                    float strength = 0.56f + 0.44f * Math.abs(dropRight);
-                    rainTapRight = Math.max(rainTapRight, strength);
-                    rainRoofVelocityRight += 0.078f * strength;
+
+                float dropsOutL = 0f;
+                float dropsOutR = 0f;
+                float dropsCabinL = 0f;
+                float dropsCabinR = 0f;
+                // Band-limited wet splash texture (no harsh raw white noise)
+                float splashNoiseL = washBandL;
+                float splashNoiseR = washBandR;
+                for (int v = 0; v < RAIN_DROP_VOICES; v++) {
+                    float y = rainDropY[v];
+                    float x = rainDropX[v];
+                    float sp = rainDropSplash[v];
+                    if (Math.abs(x) + Math.abs(y) + sp < 0.0004f) continue;
+
+                    // Fast Gordon-Smith (Magic Circle) damped resonator with optional bubble chirp
+                    float omega = rainDropOmega[v];
+                    x += omega * y;
+                    y -= omega * x;
+                    float damp = rainDropDamp[v];
+                    x *= damp;
+                    y *= damp;
+                    omega *= rainDropChirp[v];
+                    if (omega > 0.52f) omega = 0.52f;
+                    rainDropX[v] = x;
+                    rainDropY[v] = y;
+                    rainDropOmega[v] = omega;
+
+                    float bodySig = x;
+                    float spL = sp * splashNoiseL;
+                    float spR = sp * splashNoiseR;
+                    rainDropSplash[v] = sp * rainDropSplashDecay[v];
+
+                    float sigL = (bodySig + spL) * rainDropPanL[v];
+                    float sigR = (bodySig + spR) * rainDropPanR[v];
+                    float outW = rainDropOutsideWeight[v];
+                    float cabW = rainDropCabinWeight[v];
+                    dropsOutL += sigL * outW;
+                    dropsOutR += sigR * outW;
+                    dropsCabinL += sigL * cabW;
+                    dropsCabinR += sigR * cabW;
                 }
-                float roofLeft = rainTapLeft * (dropLeft - rainFastLeft);
-                float roofRight = rainTapRight * (dropRight - rainFastRight);
-                rainTapLeft *= 0.996f;
-                rainTapRight *= 0.996f;
-                rainRoofVelocityLeft = 0.988f * rainRoofVelocityLeft
-                        - 0.008f * rainRoofLeft;
-                rainRoofVelocityRight = 0.987f * rainRoofVelocityRight
-                        - 0.011f * rainRoofRight;
-                rainRoofLeft += rainRoofVelocityLeft;
-                rainRoofRight += rainRoofVelocityRight;
-                float outsideLeft = 0.285f * (rainFastLeft - rainSlowLeft)
-                        + 0.078f * rainSlowLeft + 0.094f * roofLeft
-                        + 0.042f * rainRoofLeft;
-                float outsideRight = 0.285f * (rainFastRight - rainSlowRight)
-                        + 0.078f * rainSlowRight + 0.094f * roofRight
-                        + 0.042f * rainRoofRight;
-                float insideLeft = 0.084f * (rainFastLeft - rainSlowLeft)
-                        + 0.110f * rainSlowLeft + 0.142f * roofLeft
-                        + 0.120f * rainRoofLeft;
-                float insideRight = 0.084f * (rainFastRight - rainSlowRight)
-                        + 0.110f * rainSlowRight + 0.142f * roofRight
-                        + 0.120f * rainRoofRight;
-                float rainGain = smoothRain * (1.45f - 0.45f * smoothRain);
-                rainfallLeft = rainGain * ((1f - smoothCabin) * outsideLeft
-                        + smoothCabin * insideLeft);
-                rainfallRight = rainGain * ((1f - smoothCabin) * outsideRight
-                        + smoothCabin * insideRight);
+
+                // Intensity curves: heavy rain develops deep roar; light drizzle stays delicate with clear drops
+                float bodyCurve = smoothRain * (0.35f + 0.65f * smoothRain);
+                float bedCurve = smoothRain * (0.45f + 0.55f * smoothRain);
+                float dropCurve = smoothRain * (1.30f - 0.30f * smoothRain);
+
+                float outsideLeft = bodyCurve * 0.21f * deepBed
+                        + bedCurve * 0.275f * stereoWashL
+                        + dropCurve * dropsOutL;
+                float outsideRight = bodyCurve * 0.21f * deepBed
+                        + bedCurve * 0.275f * stereoWashR
+                        + dropCurve * dropsOutR;
+                float insideLeft = bodyCurve * 0.16f * deepBed
+                        + bedCurve * 0.195f * rainCabinLp2L
+                        + dropCurve * dropsCabinL;
+                float insideRight = bodyCurve * 0.16f * deepBed
+                        + bedCurve * 0.195f * rainCabinLp2R
+                        + dropCurve * dropsCabinR;
+
+                rainfallLeft = (1f - smoothCabin) * outsideLeft
+                        + smoothCabin * insideLeft;
+                rainfallRight = (1f - smoothCabin) * outsideRight
+                        + smoothCabin * insideRight;
             }
 
             // A collision begins with a short contact snap. The low panel modes

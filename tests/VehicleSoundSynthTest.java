@@ -199,6 +199,28 @@ public final class VehicleSoundSynthTest {
         check(interiorRain < exteriorRain * 0.8,
                 "the cabin should shelter the driver from exterior rain wash: "
                         + interiorRain + "/" + exteriorRain);
+        double outsideHighRatio = highFrequencyEnergy(outsideRain)
+                / Math.max(1.0, exteriorRain * exteriorRain);
+        double insideHighRatio = highFrequencyEnergy(insideRain)
+                / Math.max(1.0, interiorRain * interiorRain);
+        check(outsideHighRatio < 0.28,
+                "exterior rain should have full low-mid body rather than thin high-frequency hiss: "
+                        + outsideHighRatio);
+        check(insideHighRatio < outsideHighRatio * 0.35,
+                "cockpit glass and roof should heavily muffle high-frequency rain hiss: "
+                        + insideHighRatio + "/" + outsideHighRatio);
+
+        frame.cockpit = false;
+        frame.rainIntensity = 1f;
+        short[] stereoRain = renderStereoTail(frame);
+        double lrDiff = 0;
+        for (int i = 0; i < stereoRain.length; i += 2) {
+            double d = stereoRain[i] - stereoRain[i + 1];
+            lrDiff += d * d;
+        }
+        double stereoSpread = Math.sqrt(lrDiff / (stereoRain.length / 2));
+        check(stereoSpread > 1200,
+                "exterior rain should have wide stereo decorrelation: " + stereoSpread);
 
         frame.cockpit = false;
         frame.rainIntensity = 0f;
