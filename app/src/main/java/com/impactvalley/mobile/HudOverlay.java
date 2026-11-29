@@ -1869,7 +1869,7 @@ public final class HudOverlay {
         float w = canvasWidth;
         round(canvas, w - 590f, 20f, w - 25f, 114f, 25f,
                 UiCanvas.argb(175, 6, 23, 31));
-        drawTopPill(canvas, w - 544f, "VIEW RESET", CYAN);
+        drawTopPill(canvas, w - 544f, "RESET VIEW", CYAN);
         drawTopPill(canvas, w - 375f, "RESUME", CYAN);
         drawTopPill(canvas, w - 206f, "MENU", ORANGE);
         round(canvas, w * .5f - 186f, 29f, w * .5f + 186f, 106f, 24f,
@@ -2037,7 +2037,7 @@ public final class HudOverlay {
                     20f, camColor, faceBold, UiCanvas.ALIGN_CENTER);
         }
         drawHudTopPill(canvas, 436f, 144f, "MAP", CYAN);
-        drawHudTopPill(canvas, 594f, 162f, "VIEW RESET", CYAN);
+        drawHudTopPill(canvas, 594f, 162f, "RESET VIEW", CYAN);
         drawHudTopPill(canvas, w - 940f, 142f, "REPLAY", CYAN);
         drawHudTopPill(canvas, w - 786f, 142f, "REPAIR", CYAN);
         drawHudResetTopPill(canvas, w - 632f, 142f);
@@ -2354,7 +2354,7 @@ public final class HudOverlay {
                 375f, 70f, 21f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
         drawTopPill(canvas, w - 375f, "CAMERA", WHITE);
         drawTopPill(canvas, w - 206f, "EXIT", ORANGE);
-        drawTopPill(canvas, w - 544f, "VIEW RESET", CYAN);
+        drawTopPill(canvas, w - 544f, "RESET VIEW", CYAN);
         if (fovToastSeconds > 0f) {
             drawFovBadge(canvas, w * 0.5f, 122f);
         }
