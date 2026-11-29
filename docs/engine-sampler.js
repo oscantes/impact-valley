@@ -44,6 +44,8 @@
   var lastThrottle = 0;
   var lastTipInTime = 0;
   var shiftDipUntil = 0;
+  var downshiftBlipStart = -10;
+  var downshiftBlipRpm = 0;
   var smoothRpm = 900;
   var smoothThrottle = 0;
   var smoothCabin = 0;
@@ -273,9 +275,18 @@
       return;
     }
 
-    // Brief natural torque cut on upshift/downshift
-    if (gear !== lastGear && gear > 0 && lastGear > 0 && rpm > 1400) {
-      shiftDipUntil = now + 0.095;
+    // Separate upshift torque cut vs downshift rev-match throttle blip
+    if (gear !== lastGear && gear > 0 && lastGear > 0 && rpm > 1200) {
+      if (gear > lastGear) {
+        // Upshift: crisp brief ignition cut
+        shiftDipUntil = now + 0.095;
+      } else {
+        // Downshift: sporty rev-match blip + intake bark (no dip)
+        shiftDipUntil = 0;
+        downshiftBlipStart = now;
+        downshiftBlipRpm = Math.min(720, 260 + rpm * 0.085);
+        triggerIntakeBark(now, Math.min(7600, rpm + downshiftBlipRpm), volume * 1.15, cockpit);
+      }
     }
     lastGear = gear;
 
@@ -286,30 +297,44 @@
     }
     lastThrottle = throttle;
 
-    smoothRpm += (rpm - smoothRpm) * 0.34;
+    // Compute downshift rev-match blip envelope (fast 32ms flare, smooth 175ms decay)
+    var blipAge = now - downshiftBlipStart;
+    var blipEnv = 0;
+    if (blipAge >= 0 && blipAge < 0.21) {
+      if (blipAge < 0.032) {
+        blipEnv = blipAge / 0.032;
+      } else {
+        var decayT = (blipAge - 0.032) / 0.178;
+        blipEnv = (1 - decayT) * (1 - decayT);
+      }
+    }
+
+    var rpmTrack = blipEnv > 0.05 ? 0.58 : 0.34;
+    smoothRpm += (rpm - smoothRpm) * rpmTrack;
     smoothThrottle += (throttle - smoothThrottle) * 0.28;
     smoothCabin += ((cockpit ? 1.0 : 0.0) - smoothCabin) * 0.20;
 
     var profile = VEHICLE_PROFILES[vehicleType] || VEHICLE_PROFILES[0];
-    var targetRpm = Math.max(680, Math.min(9200, smoothRpm * profile.rpmScale));
+    var effectiveRpm = smoothRpm + downshiftBlipRpm * blipEnv;
+    var targetRpm = Math.max(680, Math.min(9200, effectiveRpm * profile.rpmScale));
 
     // Pitch-locked two-neighbor updates for both engine-bay and exhaust banks
     updateBank(engSlots, targetRpm, now);
     updateBank(exhSlots, targetRpm, now);
 
     var cab = smoothCabin;
-    var rpmNorm = Math.max(0, Math.min(1, (smoothRpm - 900) / 6300));
-    var load = smoothThrottle;
+    var rpmNorm = Math.max(0, Math.min(1, (effectiveRpm - 900) / 6300));
+    var load = Math.min(1.0, smoothThrottle + 0.85 * blipEnv);
 
     // Authentic cockpit vs exterior layer balance:
     //  - Cockpit: warm intimate engine-bay front + deeper muffled exhaust from rear
     //  - Exterior: bold snarling exhaust rear + crisp engine-bay support
     var engLoad = 0.58 + 0.42 * load;
-    var exhLoad = 0.38 + 0.62 * load;
+    var exhLoad = (0.38 + 0.62 * load) * (1.0 + 0.28 * blipEnv);
     var engLevel = ((1 - cab) * 0.48 + cab * 0.84) * engLoad;
     var exhLevel = ((1 - cab) * 0.96 + cab * 0.50) * exhLoad * profile.exhBias;
-    engBusGain.gain.setTargetAtTime(engLevel, now, 0.025);
-    exhBusGain.gain.setTargetAtTime(exhLevel, now, 0.025);
+    engBusGain.gain.setTargetAtTime(engLevel, now, 0.020);
+    exhBusGain.gain.setTargetAtTime(exhLevel, now, 0.020);
 
     // Dynamic throttle & cabin acoustic filters
     var engCutOut = 2100 + (9800 - 2100) * (0.25 * rpmNorm + 0.75 * load);
@@ -317,19 +342,19 @@
     var exhCutOut = 2300 + (12500 - 2300) * (0.30 * rpmNorm + 0.70 * load);
     var exhCutCab = 580 + (1950 - 580) * (0.38 * rpmNorm + 0.62 * load);
 
-    engFilter.frequency.setTargetAtTime((1 - cab) * engCutOut + cab * engCutCab, now, 0.025);
-    exhFilter.frequency.setTargetAtTime((1 - cab) * exhCutOut + cab * exhCutCab, now, 0.025);
+    engFilter.frequency.setTargetAtTime((1 - cab) * engCutOut + cab * engCutCab, now, 0.020);
+    exhFilter.frequency.setTargetAtTime((1 - cab) * exhCutOut + cab * exhCutCab, now, 0.020);
 
     // Per-vehicle EQ + cabin warmth
     lowShelf.gain.setTargetAtTime(profile.lowGain + cab * 2.2, now, 0.05);
     midPeak.frequency.setTargetAtTime(profile.midFreq, now, 0.05);
     midPeak.gain.setTargetAtTime(profile.midGain + load * 2.2 - cab * 0.8, now, 0.035);
 
-    // Overall engine level with natural RPM energy rise and shift torque dip
-    var shiftScale = now < shiftDipUntil ? 0.42 : 1.0;
+    // Overall engine level with natural RPM energy rise, downshift surge, and upshift dip
+    var shiftScale = now < shiftDipUntil ? 0.42 : (1.0 + 0.14 * blipEnv);
     var rpmLevel = 0.74 + 0.34 * rpmNorm;
     var cabinAtten = 1.0 - 0.14 * cab;
     var targetGain = volume * profile.gain * rpmLevel * cabinAtten * shiftScale * 0.56;
-    masterGain.gain.setTargetAtTime(targetGain, now, 0.022);
+    masterGain.gain.setTargetAtTime(targetGain, now, 0.020);
   };
 })();

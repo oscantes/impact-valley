@@ -269,12 +269,16 @@ public final class VehicleSoundSynth {
         }
         if (shiftCooldown <= 0f && requestedGear != lastGear
                 && requestedGear > 0 && lastGear > 0 && requestedSpeed > 12f) {
-            shiftEnvelope = 0.6f;
-            shiftClunkEnvelope = 0.75f;
-            if (requestedTurboLevel > 0) {
-                blowOffEnvelope = Math.max(blowOffEnvelope, 0.35f * smoothSpool);
+            boolean downshift = requestedGear < lastGear;
+            shiftEnvelope = downshift ? 0.25f : 0.6f;
+            shiftClunkEnvelope = downshift ? 0.85f : 0.75f;
+            if (!downshift && requestedTurboLevel > 0) {
+                blowOffEnvelope = Math.max(blowOffEnvelope, 0.42f * smoothSpool);
             }
-            shiftCooldown = 0.28f;
+            if (downshift && Math.max(smoothRpm, requestedRpm) > 2200f) {
+                overrunEnvelope = Math.max(overrunEnvelope, 0.68f);
+            }
+            shiftCooldown = 0.26f;
         }
         if (shiftCooldown <= 0f && requestedThrottle > 0.55f
                 && lastRequestedThrottle > 0.55f && requestedSpeed > 12f
@@ -418,6 +422,7 @@ public final class VehicleSoundSynth {
                     * rpmEnvelope;
             intakeThroatLowPass += (intakeThroat - intakeThroatLowPass) * 0.19f;
             motor += intakeThroatLowPass * (0.14f + 0.86f * smoothThrottle);
+            float turboMatch = 1f + 0.25f * smoothExternalEngine;
             float compressor = requestedTurboLevel > 0
                     ? smoothSpool * (0.68f + 0.085f * requestedTurboLevel) : 0f;
             float turbo = 0f;
@@ -434,10 +439,10 @@ public final class VehicleSoundSynth {
                 if (requestedVehicle == SPORT_COUPE) {
                     secondTurboPhase = wrapPhase(secondTurboPhase + TWO_PI
                             * (compressorPitch * 1.018f + 8f) / SAMPLE_RATE);
-                    pairedCompressor = 0.013f * (float) Math.sin(secondTurboPhase);
+                    pairedCompressor = 0.019f * (float) Math.sin(secondTurboPhase);
                 }
-                turbo = compressor * (0.020f * whistle + pairedCompressor
-                        + 0.008f * blade + 0.051f * intakeBand);
+                turbo = compressor * turboMatch * (0.030f * whistle + pairedCompressor
+                        + 0.012f * blade + 0.072f * intakeBand);
             }
             float blowOff = 0f;
             if (blowOffEnvelope > 0.001f) {
@@ -446,9 +451,9 @@ public final class VehicleSoundSynth {
                         * blowOffPitch / SAMPLE_RATE);
                 blowOffChordPhase = wrapPhase(blowOffChordPhase + TWO_PI
                         * (blowOffPitch * 1.62f) / SAMPLE_RATE);
-                blowOff = blowOffEnvelope * (0.125f * intakeBand
-                        + 0.034f * (float) Math.sin(blowOffPhase)
-                        + 0.014f * (float) Math.sin(blowOffChordPhase));
+                blowOff = blowOffEnvelope * turboMatch * (0.165f * intakeBand
+                        + 0.044f * (float) Math.sin(blowOffPhase)
+                        + 0.018f * (float) Math.sin(blowOffChordPhase));
                 blowOffEnvelope *= 0.99986f;
             }
             float shiftPop = 0f;
@@ -859,7 +864,8 @@ public final class VehicleSoundSynth {
             float exterior = playerMotor + gearWhine * engineMixScale + turbo + blowOff
                     + shiftPop + backfire + tires + wind;
             cabinLowPass += (exterior - cabinLowPass) * (0.062f + 0.022f * highRevCurve);
-            float interior = 0.82f * cabinLowPass + 0.14f * playerMotor;
+            float interior = 0.82f * cabinLowPass + 0.14f * playerMotor
+                    + 0.44f * turbo + 0.50f * blowOff + 0.28f * backfire;
             float centered = (1f - smoothCabin) * exterior
                     + smoothCabin * interior + interfaceClick;
             if (state.uiOnly) {
