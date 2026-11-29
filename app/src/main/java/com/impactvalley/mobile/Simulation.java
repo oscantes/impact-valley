@@ -1237,13 +1237,26 @@ public final class Simulation {
             speedAdjustedLimit = parkingSteerLimit
                     * (float) Math.pow(limitRatio, speedSensitivity);
         }
+        float bodySideslip = speed > 2.5f
+                ? (float) Math.atan2(bodyRightSpeed, Math.max(2f, Math.abs(bodyFwdSpeed)))
+                : 0f;
+        float absSideslip = Math.abs(bodySideslip);
+        boolean counterSteering = steerInput * bodySideslip > 0.02f && absSideslip > 0.05f;
         float driftAllowance = smoothstep(.12f, .65f, handbrake);
         float steerLimit = Math.min(parkingSteerLimit,
-                speedAdjustedLimit + driftAllowance * parkingSteerLimit * .55f);
+                speedAdjustedLimit + driftAllowance * parkingSteerLimit * .65f);
+        if (counterSteering) {
+            // Always allow enough front-wheel lock to steer past the current slide angle
+            // and catch an oversteer drift regardless of speed-sensitive steering damping.
+            float counterSteerCap = 0.72f * spec.steer * (1f + 0.03f * steeringLevel);
+            steerLimit = Math.min(counterSteerCap,
+                    Math.max(steerLimit, absSideslip + 0.24f));
+        }
         float steerTarget = clamp(steerInput * steerLimit + car.steeringBias,
                 -steerLimit, steerLimit);
+        float steerResponse = (counterSteering ? 16f : 9f) * (1f + 0.10f * steeringLevel);
         car.steerAngle += (steerTarget - car.steerAngle)
-                * Math.min(1f, dt * 8f * (1f + 0.10f * steeringLevel));
+                * Math.min(1f, dt * steerResponse);
         car.visualSteerAngle = car.steerAngle;
         StabilityControlModel.step(car.stabilityState, dt,
                 car.stabilityControlEnabled, bodyFwdSpeed, bodyRightSpeed,
@@ -1418,7 +1431,9 @@ public final class Simulation {
                 float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
                         : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
                 float brakingInput = automaticReverse ? throttle : brake;
-                float hydraulicCommand = brakingInput * (i < 2 ? 1700f : 1350f)
+                // Front-biased brake proportioning (~75% front / 25% rear) matches forward
+                // weight transfer under hard braking so the unloaded rear axle stays planted.
+                float hydraulicCommand = brakingInput * (i < 2 ? 2180f : 720f)
                         * spec.brake * (1f + 0.10f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
                 float parkingCommand = i >= 2
@@ -1430,33 +1445,35 @@ public final class Simulation {
                         hydraulicCommand, parkingCommand,
                         longitudinalSpeed, weather.rainIntensity(), brakeUpgrade);
 
-                // Pacejka Magic Formula lateral curve: realistic radial-tire stiffness
-                // (~100 kN/rad) at small slip angles for straight-line & highway precision,
-                // peaking around ~6.5-7.5 deg, then dropping off smoothly into kinetic
-                // sliding friction (~0.68-0.75) for controllable drifts.
+                // Pacejka Magic Formula lateral curve: crisp radial-tire stiffness at small
+                // slip angles with positive stability margin (rear > front). Front softens
+                // gently at high slip angles for safe turn-in understeer, while rear stays
+                // progressive and catchable when broken loose under power or handbrake.
                 float slipDenom = Math.max(2.0f, Math.abs(longitudinalSpeed));
                 float slipAngle = (float) Math.atan2(lateralSpeed, slipDenom);
                 float absSlipAngle = Math.abs(slipAngle);
-                float pacejkaB = i < 2 ? 23.0f : 25.5f;
-                float pacejkaC = i < 2 ? 1.60f : 1.84f;
-                float pacejkaE = i < 2 ? 0.56f : 0.70f;
+                float pacejkaB = i < 2 ? 27.0f : 32.5f;
+                float pacejkaC = i < 2 ? 1.50f : 1.42f;
+                float pacejkaE = i < 2 ? 0.32f : 0.22f;
                 float bx = pacejkaB * absSlipAngle;
                 float latNorm = (float) Math.sin(pacejkaC
                         * Math.atan(bx - pacejkaE * (bx - Math.atan(bx))));
+                float axleLatCap = i < 2 ? 0.93f : 0.98f;
                 float lowSpeedLatFade = Math.min(1f, Math.abs(lateralSpeed) / 0.14f);
                 float desiredLateralForce = -Math.signum(lateralSpeed)
-                        * maxTireForce * latNorm * lowSpeedLatFade;
+                        * maxTireForce * axleLatCap * latNorm * lowSpeedLatFade;
 
-                // Kamm friction-circle coupling: high longitudinal wheelspin, heavy drive
-                // torque near the grip limit, or brake lockup consumes the friction circle
-                // and reduces lateral capacity so RWD power-oversteer drifts break loose cleanly.
+                // Kamm friction-circle coupling: high wheelspin, heavy throttle past the
+                // grip threshold, or wheel lockup reduces lateral capacity so drifts break
+                // loose smoothly under power while normal braking and turns stay planted.
                 float prevLongSlip = Math.abs(car.powertrain.slipRatio[i]);
                 float driveDemandFrac = clamp(Math.abs(wheelDriveTorque)
                         / Math.max(250f, maxTireForce * WHEEL_RADIUS), 0f, 1.5f);
-                float excessDrive = Math.max(0f, driveDemandFrac - 0.35f);
-                float longLoad = Math.max(prevLongSlip * 1.35f, excessDrive * 1.15f);
-                if (brakingTorque > 80f) longLoad += prevLongSlip * 0.55f;
-                float lateralShare = 1f / (float) Math.sqrt(1f + longLoad * longLoad * 1.85f);
+                float excessDrive = Math.max(0f, driveDemandFrac - 0.30f);
+                float longLoad = Math.max(Math.max(0f, prevLongSlip - 0.06f) * 1.45f,
+                        excessDrive * 1.35f);
+                if (brakingTorque > 80f) longLoad += Math.max(0f, prevLongSlip - 0.14f) * 0.55f;
+                float lateralShare = 1f / (float) Math.sqrt(1f + longLoad * longLoad * 1.65f);
                 if (i >= 2 && handbrake > 0.05f) {
                     // Locked rear tires under handbrake lose lateral hold cleanly while
                     // preserving strong longitudinal sliding drag (~0.35-0.45 G).
@@ -1464,7 +1481,7 @@ public final class Simulation {
                 }
                 // Keep a modest longitudinal margin so unloaded free-rolling inside
                 // wheels stay rolling smoothly through sharp turns without locking up.
-                float maxLateralForWheel = maxTireForce * Math.min(0.96f, lateralShare);
+                float maxLateralForWheel = maxTireForce * Math.min(axleLatCap, lateralShare);
                 float lateralForce = clamp(desiredLateralForce,
                         -maxLateralForWheel, maxLateralForWheel);
 
@@ -1517,7 +1534,7 @@ public final class Simulation {
                 float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
                         : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
                 float brakingInput = automaticReverse ? throttle : brake;
-                float hydraulicCommand = brakingInput * (i < 2 ? 1700f : 1350f)
+                float hydraulicCommand = brakingInput * (i < 2 ? 2180f : 720f)
                         * spec.brake * (1f + .10f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
                 float parkingCommand = i >= 2 ? handbrake * 2150f : 0f;

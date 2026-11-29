@@ -16,7 +16,139 @@ public final class VehicleSetupTest {
         resetCarInPlaceRepairsAndKeepsLatestPosition();
         lateralBreakawayDriftAndControlledBodyRoll();
         handbrakeProvidesStrongRearDecelerationAndDriftInitiation();
+        hardBrakingStaysStableAndCounterSteerCatchesDrift();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void hardBrakingStaysStableAndCounterSteerCatchesDrift() {
+        // 1) Heavy braking with slight steering and all assists OFF must stay stable (no braking spin).
+        Simulation brakeSim = new Simulation();
+        brakeSim.selectVehicle(2);
+        brakeSim.car.absEnabled = false;
+        brakeSim.car.tractionControlEnabled = false;
+        brakeSim.car.stabilityControlEnabled = false;
+        brakeSim.car.speedSensitiveSteering = 0.5f;
+        for (Simulation.TrafficCar traffic : brakeSim.trafficCars) traffic.active = false;
+        brakeSim.car.x = 0f;
+        brakeSim.car.z = 1100f;
+        brakeSim.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls bc = new Simulation.Controls();
+        bc.throttle = 1f;
+        for (int i = 0; i < 400 && brakeSim.car.speedKmh < 110f; i++) {
+            brakeSim.step(1f / 60f, bc);
+        }
+        bc.throttle = 0f;
+        bc.brake = 1f;
+        bc.steer = 0.15f;
+        float peakBrakeSideslip = 0f;
+        for (int i = 0; i < 120 && brakeSim.car.speedKmh > 15f; i++) {
+            brakeSim.step(1f / 60f, bc);
+            float c = (float) Math.cos(brakeSim.car.yaw);
+            float s = (float) Math.sin(brakeSim.car.yaw);
+            float fwd = brakeSim.carVx() * s - brakeSim.carVz() * c;
+            float right = brakeSim.carVx() * c + brakeSim.carVz() * s;
+            float slip = (float) Math.abs(Math.atan2(right, Math.max(3f, Math.abs(fwd))));
+            if (slip > peakBrakeSideslip) peakBrakeSideslip = slip;
+        }
+        check(peakBrakeSideslip < 0.12f,
+                "hard braking with gentle turn should stay stable without spinning: "
+                        + Math.toDegrees(peakBrakeSideslip) + " deg");
+
+        // 2) Heavy coasting turn at speed with assists OFF must track cleanly without
+        //    snap-oversteer drifting.
+        Simulation turnSim = new Simulation();
+        turnSim.selectVehicle(2);
+        turnSim.car.absEnabled = false;
+        turnSim.car.tractionControlEnabled = false;
+        turnSim.car.stabilityControlEnabled = false;
+        turnSim.car.speedSensitiveSteering = 0.5f;
+        for (Simulation.TrafficCar traffic : turnSim.trafficCars) traffic.active = false;
+        turnSim.car.x = 0f;
+        turnSim.car.z = 1100f;
+        turnSim.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls tc = new Simulation.Controls();
+        tc.throttle = 1f;
+        for (int i = 0; i < 400 && turnSim.car.speedKmh < 90f; i++) {
+            turnSim.step(1f / 60f, tc);
+        }
+        tc.throttle = 0f;
+        tc.steer = 1.0f;
+        float peakTurnSideslip = 0f;
+        for (int i = 0; i < 120; i++) {
+            turnSim.step(1f / 60f, tc);
+            float c = (float) Math.cos(turnSim.car.yaw);
+            float s = (float) Math.sin(turnSim.car.yaw);
+            float fwd = turnSim.carVx() * s - turnSim.carVz() * c;
+            float right = turnSim.carVx() * c + turnSim.carVz() * s;
+            float slip = (float) Math.abs(Math.atan2(right, Math.max(3f, Math.abs(fwd))));
+            if (slip > peakTurnSideslip) peakTurnSideslip = slip;
+        }
+        check(peakTurnSideslip < 0.10f,
+                "heavy coasting turn should stay planted without snap-oversteer: "
+                        + Math.toDegrees(peakTurnSideslip) + " deg");
+
+        // 3) Counter-steering during an active drift must turn the wheels past the slide
+        //    and recover significantly cleaner than holding neutral steering.
+        float caughtSlip = runDriftRecovery(true);
+        float uncaughtSlip = runDriftRecovery(false);
+        check(caughtSlip < uncaughtSlip * 0.60f && caughtSlip < 0.14f,
+                "counter-steering should effectively catch a drift: caught="
+                        + Math.toDegrees(caughtSlip) + " deg vs neutral="
+                        + Math.toDegrees(uncaughtSlip) + " deg");
+    }
+
+    private static float runDriftRecovery(boolean counterSteer) {
+        Simulation sim = new Simulation();
+        sim.selectVehicle(2);
+        sim.car.upgradeEngine = 5;
+        sim.car.upgradeTurbo = 5;
+        sim.car.upgradeEcu = 5;
+        sim.car.upgradeDifferential = 3;
+        sim.car.absEnabled = false;
+        sim.car.tractionControlEnabled = false;
+        sim.car.stabilityControlEnabled = false;
+        sim.car.speedSensitiveSteering = 0.50f;
+        for (Simulation.TrafficCar traffic : sim.trafficCars) traffic.active = false;
+        sim.car.x = 0f;
+        sim.car.z = 1100f;
+        sim.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls ctrl = new Simulation.Controls();
+        ctrl.throttle = 1f;
+        for (int i = 0; i < 240 && sim.car.speedKmh < 80f; i++) {
+            sim.step(1f / 60f, ctrl);
+        }
+        // Kick out the tail to the right by steering left + brief handbrake + power.
+        ctrl.steer = -0.9f;
+        ctrl.handbrake = 1f;
+        ctrl.throttle = 0.6f;
+        for (int i = 0; i < 24; i++) sim.step(1f / 60f, ctrl);
+        ctrl.handbrake = 0f;
+        ctrl.throttle = 1f;
+        for (int i = 0; i < 18; i++) sim.step(1f / 60f, ctrl);
+
+        // Now lift throttle and either counter-steer into the slide or stay neutral (0).
+        ctrl.throttle = 0f;
+        float finalSlip = 0f;
+        for (int i = 0; i < 60; i++) {
+            float c = (float) Math.cos(sim.car.yaw);
+            float s = (float) Math.sin(sim.car.yaw);
+            float fwd = sim.carVx() * s - sim.carVz() * c;
+            float right = sim.carVx() * c + sim.carVz() * s;
+            float signedSlip = (float) Math.atan2(right, Math.max(2f, Math.abs(fwd)));
+            if (counterSteer) {
+                ctrl.steer = Math.abs(signedSlip) < 0.05f ? 0f
+                        : Math.max(-1f, Math.min(1f, signedSlip / 0.42f));
+            } else {
+                ctrl.steer = 0f;
+            }
+            sim.step(1f / 60f, ctrl);
+            c = (float) Math.cos(sim.car.yaw);
+            s = (float) Math.sin(sim.car.yaw);
+            fwd = sim.carVx() * s - sim.carVz() * c;
+            right = sim.carVx() * c + sim.carVz() * s;
+            finalSlip = (float) Math.abs(Math.atan2(right, Math.max(2f, Math.abs(fwd))));
+        }
+        return finalSlip;
     }
 
     private static void handbrakeProvidesStrongRearDecelerationAndDriftInitiation() {
@@ -88,7 +220,11 @@ public final class VehicleSetupTest {
             if (sideslip > peakSideslipRad) peakSideslipRad = sideslip;
             if (Math.abs(simulation.car.roll) > peakAbsRoll) peakAbsRoll = Math.abs(simulation.car.roll);
             float frontWheelSpeed = simulation.car.wheelAngularSpeed[0] * PowertrainModel.WHEEL_RADIUS;
-            float frontSlipRatio = Math.abs(frontWheelSpeed - fwd) / Math.max(3f, Math.abs(fwd));
+            float steerAngle = simulation.car.visualSteerAngle;
+            float wheelGroundLongSpeed = fwd * (float) Math.cos(steerAngle)
+                    + right * (float) Math.sin(steerAngle);
+            float frontSlipRatio = Math.abs(frontWheelSpeed - wheelGroundLongSpeed)
+                    / Math.max(3f, Math.abs(wheelGroundLongSpeed));
             if (frontSlipRatio > peakInsideFrontSlipRatio) peakInsideFrontSlipRatio = frontSlipRatio;
         }
         check(peakSideslipRad > 0.14f,
