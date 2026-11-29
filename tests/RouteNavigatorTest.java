@@ -14,6 +14,7 @@ public final class RouteNavigatorTest {
         highwayBeyondGraphEndsKeepsStableGuidance();
         frontageLoopNavigatesFromBothHighwayEnds();
         gravelRouteReportsPhysicalDistance();
+        allMapLocationsFollowDrivableRoads();
         System.out.println("Route navigator tests passed (" + assertions
                 + " assertions)");
     }
@@ -222,6 +223,59 @@ public final class RouteNavigatorTest {
         check(Math.abs(route.distanceRemainingMetres() - physicalMetres) < 10f,
                 "HUD metres should measure driven length, not gravel route penalty: "
                         + route.distanceRemainingMetres() + "/" + physicalMetres);
+    }
+
+    private static void allMapLocationsFollowDrivableRoads() {
+        RouteNavigator route = new RouteNavigator();
+        float[][] locations = {
+                {0f, 15f},
+                {-3.3f, 320f},
+                {3.3f, -355f},
+                {RoadNetwork.parkingStallX(3), RoadNetwork.parkingStallZ(3)},
+                {RoadNetwork.routePointX(7, 10), RoadNetwork.routePointZ(7, 10)},
+                {RoadNetwork.routePointX(5, 5), RoadNetwork.routePointZ(5, 5)},
+                {145f, 1100f},
+                {CityDistrict.SPAWN_X, CityDistrict.SPAWN_Z}
+        };
+        for (int s = 0; s < locations.length; s++) {
+            float sx = locations[s][0], sz = locations[s][1];
+            float sDeck = RoadNetwork.bridgeDeckHeight(sx, sz);
+            float sy = (Float.isNaN(sDeck) ? RoadNetwork.terrainHeight(sx, sz) : sDeck) + 1.075f;
+            for (int g = 0; g < locations.length; g++) {
+                if (s == g) continue;
+                float gx = locations[g][0], gz = locations[g][1];
+                float gDeck = RoadNetwork.bridgeDeckHeight(gx, gz);
+                float gy = Float.isNaN(gDeck) ? RoadNetwork.terrainHeight(gx, gz) : gDeck;
+                check(route.planToPoint(sx, sz, sy, "GOAL_" + g, gx, gz, gy),
+                        "Map spawn " + s + " routes to " + g);
+                int startWp = route.nextWaypointIndex();
+                assertSegmentOnRoad(route.routeStartX(), route.routeStartY(), route.routeStartZ(),
+                        route.waypointX(startWp), route.waypointY(startWp), route.waypointZ(startWp),
+                        "Entry segment " + s + "->" + g + " stays on drivable road");
+                for (int i = startWp; i + 1 < route.waypointCount(); i++) {
+                    assertSegmentOnRoad(
+                            route.waypointX(i), route.waypointY(i), route.waypointZ(i),
+                            route.waypointX(i + 1), route.waypointY(i + 1), route.waypointZ(i + 1),
+                            "Route segment " + i + " (" + s + "->" + g + ") stays on drivable road");
+                }
+            }
+        }
+    }
+
+    private static void assertSegmentOnRoad(float x0, float y0, float z0,
+                                            float x1, float y1, float z1,
+                                            String reason) {
+        float length = (float) Math.hypot(x1 - x0, z1 - z0);
+        if (length < 4f) return;
+        int samples = Math.max(2, (int) Math.ceil(length / 8f));
+        for (int k = 1; k < samples; k++) {
+            float t = k / (float) samples;
+            float mx = x0 + (x1 - x0) * t;
+            float my = y0 + (y1 - y0) * t;
+            float mz = z0 + (z1 - z0) * t;
+            check(RoadNetwork.roadKind(mx, mz, my + 1.075f) != RoadNetwork.OFFROAD,
+                    reason + " at (" + mx + ", " + mz + ")");
+        }
     }
 
     private static void check(boolean condition, String reason) {

@@ -245,9 +245,9 @@ public final class GameRenderer {
     private boolean previousEffectCarValid;
     private EffectMesh skidMesh, particleMesh, weatherMesh, windshieldMesh, navMesh;
     private volatile RouteNavigator routeNavigator;
-    private final float[] navPtsX = new float[128];
-    private final float[] navPtsY = new float[128];
-    private final float[] navPtsZ = new float[128];
+    private final float[] navPtsX = new float[256];
+    private final float[] navPtsY = new float[256];
+    private final float[] navPtsZ = new float[256];
     private int navPointCount;
     private boolean navActive;
     private boolean navArrived;
@@ -524,7 +524,7 @@ public final class GameRenderer {
         particleMesh = new EffectMesh(gl, MAX_PARTICLES * 6);
         weatherMesh = new EffectMesh(gl, MAX_WEATHER_QUADS * 6);
         windshieldMesh = new EffectMesh(gl, 96 * 3 * 6);
-        navMesh = new EffectMesh(gl, 768 * 6);
+        navMesh = new EffectMesh(gl, 1024 * 6);
         clearEffects();
         weatherVisualTime = 0f;
         wiperPhase = wiperAmplitude = 0f;
@@ -988,20 +988,34 @@ public final class GameRenderer {
                 navDestY = nav.destinationY();
                 navDestZ = nav.destinationZ();
                 int wpCount = nav.waypointCount();
-                int startIdx = Math.max(0, nav.nextWaypointIndex() - 1);
+                int startIdx = nav.nextWaypointIndex();
                 int copied = 0;
+                navPtsX[copied] = nav.routeStartX();
+                navPtsY[copied] = nav.routeStartY();
+                navPtsZ[copied] = nav.routeStartZ();
+                copied++;
                 for (int i = startIdx; i < wpCount && copied < navPtsX.length - 1; i++) {
-                    navPtsX[copied] = nav.waypointX(i);
-                    navPtsY[copied] = nav.waypointY(i);
-                    navPtsZ[copied] = nav.waypointZ(i);
+                    float wx = nav.waypointX(i);
+                    float wy = nav.waypointY(i);
+                    float wz = nav.waypointZ(i);
+                    if (Math.hypot(wx - navPtsX[copied - 1], wz - navPtsZ[copied - 1]) < 0.4f) {
+                        continue;
+                    }
+                    navPtsX[copied] = wx;
+                    navPtsY[copied] = wy;
+                    navPtsZ[copied] = wz;
                     copied++;
                 }
-                if (copied == 0 || Math.hypot(navPtsX[copied - 1] - navDestX,
-                        navPtsZ[copied - 1] - navDestZ) > 3f) {
-                    navPtsX[copied] = navDestX;
-                    navPtsY[copied] = navDestY;
-                    navPtsZ[copied] = navDestZ;
-                    copied++;
+                if (copied > 0 && copied < navPtsX.length) {
+                    float endDist = (float) Math.hypot(
+                            navPtsX[copied - 1] - navDestX,
+                            navPtsZ[copied - 1] - navDestZ);
+                    if (endDist > 3f && endDist <= 28f) {
+                        navPtsX[copied] = navDestX;
+                        navPtsY[copied] = navDestY;
+                        navPtsZ[copied] = navDestZ;
+                        copied++;
+                    }
                 }
                 navPointCount = copied;
             } else {
@@ -2174,31 +2188,15 @@ public final class GameRenderer {
         float distAlong = 0f;
         float nextChevronAt = chevronPhase;
 
-        if (!navArrived) {
-            // Start visually just ahead of the car toward the first upcoming waypoint,
-            // then follow every road-graph segment along the route.
-            int firstTarget = navPointCount > 1 ? 1 : 0;
-            float prevX = carX;
-            float prevY = carY - 1.075f;
-            float prevZ = carZ;
-            // If we are very close to segment [0 -> 1], project onto it so the ribbon stays centered on the road.
-            if (navPointCount >= 2) {
-                float sdx = navPtsX[1] - navPtsX[0];
-                float sdz = navPtsZ[1] - navPtsZ[0];
-                float len2 = sdx * sdx + sdz * sdz;
-                if (len2 > 1f) {
-                    float t = clamp(((carX - navPtsX[0]) * sdx + (carZ - navPtsZ[0]) * sdz) / len2, 0f, 1f);
-                    float px = navPtsX[0] + sdx * t;
-                    float pz = navPtsZ[0] + sdz * t;
-                    if (Math.hypot(carX - px, carZ - pz) < 18f) {
-                        prevX = px;
-                        prevY = navPtsY[0] + (navPtsY[1] - navPtsY[0]) * t;
-                        prevZ = pz;
-                    }
-                }
-            }
+        if (!navArrived && navPointCount >= 2) {
+            // Always start strictly on the road-locked route anchor (navPts[0])
+            // and trace every road-graph segment — never draw a straight chord
+            // cutting off-road or through buildings from the car.
+            float prevX = navPtsX[0];
+            float prevY = navPtsY[0];
+            float prevZ = navPtsZ[0];
 
-            for (int seg = firstTarget; seg < navPointCount && distAlong < maxTrailDist; seg++) {
+            for (int seg = 1; seg < navPointCount && distAlong < maxTrailDist; seg++) {
                 float x1 = navPtsX[seg];
                 float y1 = navPtsY[seg];
                 float z1 = navPtsZ[seg];

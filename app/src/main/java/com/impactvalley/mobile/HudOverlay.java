@@ -1207,8 +1207,8 @@ public final class HudOverlay {
             if (hasRoute) {
                 int wpCount = route.waypointCount();
                 int startWp = route.nextWaypointIndex();
-                float prevX = mapScreenX(carX, mapX, mapW);
-                float prevY = mapScreenY(carZ, mapY, mapH);
+                float prevX = mapScreenX(route.routeStartX(), mapX, mapW);
+                float prevY = mapScreenY(route.routeStartZ(), mapY, mapH);
                 for (int i = startWp; i < wpCount; i++) {
                     float wx = mapScreenX(route.waypointX(i), mapX, mapW);
                     float wy = mapScreenY(route.waypointZ(i), mapY, mapH);
@@ -1219,7 +1219,11 @@ public final class HudOverlay {
                 }
                 float destX = mapScreenX(route.destinationX(), mapX, mapW);
                 float destY = mapScreenY(route.destinationZ(), mapY, mapH);
-                line(canvas, prevX, prevY, destX, destY, CYAN, 5f);
+                if (wpCount > 0 && Math.hypot(
+                        route.waypointX(wpCount - 1) - route.destinationX(),
+                        route.waypointZ(wpCount - 1) - route.destinationZ()) <= 28f) {
+                    line(canvas, prevX, prevY, destX, destY, CYAN, 5f);
+                }
                 circleStroke(canvas, destX, destY, 27f, ORANGE, 3.5f);
             }
         }
@@ -2648,7 +2652,8 @@ public final class HudOverlay {
                 if (navigator.hasRoute()) {
                     int wpCount = navigator.waypointCount();
                     int startWp = navigator.nextWaypointIndex();
-                    float prevU = 0f, prevV = 0f;
+                    float prevU = (navigator.routeStartX() - carX) * scale;
+                    float prevV = (navigator.routeStartZ() - carZ) * scale;
                     float bound = halfDiag + 16f;
                     for (int i = startWp; i < wpCount; i++) {
                         float nu = (navigator.waypointX(i) - carX) * scale;
@@ -2663,7 +2668,10 @@ public final class HudOverlay {
                     }
                     float destU = (navigator.destinationX() - carX) * scale;
                     float destV = (navigator.destinationZ() - carZ) * scale;
-                    if (!((prevU < -bound && destU < -bound) || (prevU > bound && destU > bound)
+                    if (wpCount > 0 && Math.hypot(
+                            navigator.waypointX(wpCount - 1) - navigator.destinationX(),
+                            navigator.waypointZ(wpCount - 1) - navigator.destinationZ()) <= 28f
+                            && !((prevU < -bound && destU < -bound) || (prevU > bound && destU > bound)
                             || (prevV < -bound && destV < -bound) || (prevV > bound && destV > bound))) {
                         line(canvas, prevU, prevV, destU, destV, CYAN, 5f);
                     }
