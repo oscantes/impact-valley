@@ -15,7 +15,38 @@ public final class VehicleSetupTest {
         vehicleRewindRestoresPreviousPlacementWithoutResettingEnvironment();
         resetCarInPlaceRepairsAndKeepsLatestPosition();
         lateralBreakawayDriftAndControlledBodyRoll();
+        handbrakeProvidesStrongRearDecelerationAndDriftInitiation();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void handbrakeProvidesStrongRearDecelerationAndDriftInitiation() {
+        Simulation simulation = new Simulation();
+        for (Simulation.TrafficCar traffic : simulation.trafficCars) traffic.active = false;
+        simulation.car.x = 0f;
+        simulation.car.z = 1100f;
+        simulation.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        for (int i = 0; i < 600 && simulation.car.speedKmh < 80f; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        float speedBefore = simulation.car.speedKmh;
+        check(speedBefore >= 78f, "sedan should reach 80 km/h before handbrake test");
+
+        // Pull handbrake straight for 1.5 seconds: should lock rear wheels and shed
+        // substantial speed (~15-30 km/h) without stopping instantaneously.
+        controls.throttle = 0f;
+        controls.handbrake = 1f;
+        for (int i = 0; i < 90; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        float dropKmh = speedBefore - simulation.car.speedKmh;
+        check(dropKmh > 14f && dropKmh < 40f,
+                "1.5s handbrake from 80 km/h should produce realistic 0.30-0.55G deceleration: drop="
+                        + dropKmh + " km/h");
+        check(Math.abs(simulation.car.wheelAngularSpeed[2]) < 5f
+                        && Math.abs(simulation.car.wheelAngularSpeed[3]) < 5f,
+                "moving handbrake should decisively lock the rear wheels");
     }
 
     private static void lateralBreakawayDriftAndControlledBodyRoll() {

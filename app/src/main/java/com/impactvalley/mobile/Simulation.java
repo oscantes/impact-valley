@@ -1413,7 +1413,7 @@ public final class Simulation {
                                 wheelSurface.gravelBlend,
                                 Math.abs(longitudinalSpeed), car.upgradeTires)
                         * (1f - 0.67f * damage);
-                if (i >= 2) grip *= 1f - 0.70f * handbrake * smoothstep(1.5f, 5.0f, speed);
+                if (i >= 2) grip *= 1f - 0.18f * handbrake * smoothstep(1.5f, 5.0f, speed);
                 float maxTireForce = normal * grip;
                 float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
                         : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
@@ -1422,7 +1422,9 @@ public final class Simulation {
                         * spec.brake * (1f + 0.10f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
                 float parkingCommand = i >= 2
-                        ? handbrake * (car.parkingBrakeLatched && speed < 2f ? 2800f : 2150f) : 0f;
+                        ? handbrake * (car.parkingBrakeLatched && speed < 2f
+                        ? 3400f * spec.brake
+                        : 3200f * spec.brake * (1f + 0.08f * brakeUpgrade)) : 0f;
                 float wheelRadiansBefore = car.powertrain.wheelRadians[i];
                 float brakingTorque = BrakeModel.stepWheel(car.brakes, i, dt,
                         hydraulicCommand, parkingCommand,
@@ -1455,6 +1457,11 @@ public final class Simulation {
                 float longLoad = Math.max(prevLongSlip * 1.35f, excessDrive * 1.15f);
                 if (brakingTorque > 80f) longLoad += prevLongSlip * 0.55f;
                 float lateralShare = 1f / (float) Math.sqrt(1f + longLoad * longLoad * 1.85f);
+                if (i >= 2 && handbrake > 0.05f) {
+                    // Locked rear tires under handbrake lose lateral hold cleanly while
+                    // preserving strong longitudinal sliding drag (~0.35-0.45 G).
+                    lateralShare *= 1f - 0.58f * handbrake * smoothstep(1.5f, 5.0f, speed);
+                }
                 // Keep a modest longitudinal margin so unloaded free-rolling inside
                 // wheels stay rolling smoothly through sharp turns without locking up.
                 float maxLateralForWheel = maxTireForce * Math.min(0.96f, lateralShare);
