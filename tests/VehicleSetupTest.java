@@ -14,7 +14,61 @@ public final class VehicleSetupTest {
         controlBindingsDefaultDpadLeftResetAndRebindPersistence();
         vehicleRewindRestoresPreviousPlacementWithoutResettingEnvironment();
         resetCarInPlaceRepairsAndKeepsLatestPosition();
+        lateralBreakawayDriftAndControlledBodyRoll();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void lateralBreakawayDriftAndControlledBodyRoll() {
+        Simulation simulation = new Simulation();
+        simulation.selectVehicle(2); // Vortex Coupe
+        simulation.car.upgradeEngine = 5;
+        simulation.car.upgradeTurbo = 5;
+        simulation.car.upgradeEcu = 5;
+        simulation.car.upgradeDifferential = 3;
+        simulation.car.absEnabled = false;
+        simulation.car.tractionControlEnabled = false;
+        simulation.car.stabilityControlEnabled = false;
+        simulation.car.speedSensitiveSteering = 0.25f;
+        for (Simulation.TrafficCar traffic : simulation.trafficCars) traffic.active = false;
+        simulation.car.x = 0f;
+        simulation.car.z = 1100f;
+        simulation.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        for (int i = 0; i < 180 && simulation.car.speedKmh < 75f; i++) {
+            simulation.step(1f / 60f, controls);
+        }
+        // Turn sharply left under full power with all assists off -> should initiate
+        // genuine lateral slip (power-oversteer drift) without locking the inside front wheel
+        // or leaning excessively.
+        controls.steer = -0.85f;
+        controls.throttle = 1f;
+        float peakSideslipRad = 0f;
+        float peakAbsRoll = 0f;
+        float peakInsideFrontSlipRatio = 0f;
+        for (int i = 0; i < 90; i++) {
+            simulation.step(1f / 60f, controls);
+            float c = (float) Math.cos(simulation.car.yaw);
+            float s = (float) Math.sin(simulation.car.yaw);
+            float fwd = simulation.carVx() * s - simulation.carVz() * c;
+            float right = simulation.carVx() * c + simulation.carVz() * s;
+            float sideslip = (float) Math.abs(Math.atan2(right, Math.max(2f, Math.abs(fwd))));
+            if (sideslip > peakSideslipRad) peakSideslipRad = sideslip;
+            if (Math.abs(simulation.car.roll) > peakAbsRoll) peakAbsRoll = Math.abs(simulation.car.roll);
+            float frontWheelSpeed = simulation.car.wheelAngularSpeed[0] * PowertrainModel.WHEEL_RADIUS;
+            float frontSlipRatio = Math.abs(frontWheelSpeed - fwd) / Math.max(3f, Math.abs(fwd));
+            if (frontSlipRatio > peakInsideFrontSlipRatio) peakInsideFrontSlipRatio = frontSlipRatio;
+        }
+        check(peakSideslipRad > 0.14f,
+                "full-throttle turn with assists off should initiate lateral drift (sideslip > 8 deg): "
+                        + Math.toDegrees(peakSideslipRad) + " deg");
+        check(peakAbsRoll < 0.085f,
+                "sports coupe body roll in sharp turn should stay poised (< 5 deg): "
+                        + Math.toDegrees(peakAbsRoll) + " deg");
+        check(peakInsideFrontSlipRatio < 0.25f,
+                "unloaded inside front wheel should keep rolling instead of locking up: slip="
+                        + peakInsideFrontSlipRatio);
     }
 
     private static void resetCarInPlaceRepairsAndKeepsLatestPosition() {

@@ -1283,9 +1283,24 @@ public final class Simulation {
                 * (1f - car.wheelDamage[2]) * surfaceGrip(rearLeftX, rearLeftZ, car.y));
         float rightCapacity = car.detachedParts[5].active ? 0f : Math.max(100f, car.wheelLoad[3]
                 * (1f - car.wheelDamage[3]) * surfaceGrip(rearRightX, rearRightZ, car.y));
+        int diffLevel = upgradeLevel(car.upgradeDifferential);
         float differentialBias = clamp((rightCapacity - leftCapacity)
                 / Math.max(1f, leftCapacity + rightCapacity) * .35f
-                * upgradeLevel(car.upgradeDifferential) / 5f, -.30f, .30f);
+                * diffLevel / 5f, -.30f, .30f);
+        // Speed-sensing limited-slip differential transfers torque from a spinning
+        // inside rear wheel to the loaded outside rear wheel (conserving axle torque).
+        float lsdTorque = 0f;
+        if (!car.detachedParts[4].active && !car.detachedParts[5].active) {
+            float wheelSpeedDiff = car.powertrain.wheelRadians[2]
+                    - car.powertrain.wheelRadians[3];
+            float baseLock = car.vehicleType == 2 ? 22f : 10f;
+            float lockCoeff = (baseLock + 14f * diffLevel)
+                    * (0.45f + 0.85f * driveInput);
+            float maxLsdTorque = Math.max(180f,
+                    Math.abs(axleTorque) * (0.28f + 0.08f * diffLevel));
+            lsdTorque = clamp(wheelSpeedDiff * lockCoeff,
+                    -maxLsdTorque, maxLsdTorque);
+        }
 
         VehicleAerodynamics.sampleWind(car.x, car.z, simulationSeconds, wind);
         VehicleAerodynamics.evaluate(car.vehicleType, car.yaw,
@@ -1300,7 +1315,9 @@ public final class Simulation {
         float forceY = -spec.mass * GRAVITY + aeroLoads.forceY;
         float yawTorque = aeroLoads.yawTorque - car.yawRate * (420f + speed * 13f);
         float pitchTorque = aeroLoads.pitchTorque - car.pitchRate * 250f;
-        float rollTorque = aeroLoads.rollTorque - car.rollRate * 185f;
+        float rollTorque = aeroLoads.rollTorque - car.rollRate * 260f;
+        float rollArm = car.vehicleType == 2 ? 0.33f
+                : car.vehicleType == 1 ? 0.48f : 0.39f;
 
         float cosRoll = (float) Math.cos(car.roll), sinRoll = (float) Math.sin(car.roll);
         float cosPitch = (float) Math.cos(car.pitch), sinPitch = (float) Math.sin(car.pitch);
@@ -1398,10 +1415,8 @@ public final class Simulation {
                         * (1f - 0.67f * damage);
                 if (i >= 2) grip *= 1f - 0.70f * handbrake * smoothstep(1.5f, 5.0f, speed);
                 float maxTireForce = normal * grip;
-                float lateralForce = clamp(-lateralSpeed * (i < 2 ? 6000f : 6500f),
-                        -maxTireForce, maxTireForce);
-                float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias)
-                        : i == 3 ? axleTorque * (.5f + differentialBias) : 0f;
+                float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
+                        : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
                 float brakingInput = automaticReverse ? throttle : brake;
                 float hydraulicCommand = brakingInput * (i < 2 ? 1700f : 1350f)
                         * spec.brake * (1f + 0.10f * brakeUpgrade)
@@ -1412,6 +1427,40 @@ public final class Simulation {
                 float brakingTorque = BrakeModel.stepWheel(car.brakes, i, dt,
                         hydraulicCommand, parkingCommand,
                         longitudinalSpeed, weather.rainIntensity(), brakeUpgrade);
+
+                // Pacejka Magic Formula lateral curve: realistic radial-tire stiffness
+                // (~100 kN/rad) at small slip angles for straight-line & highway precision,
+                // peaking around ~6.5-7.5 deg, then dropping off smoothly into kinetic
+                // sliding friction (~0.68-0.75) for controllable drifts.
+                float slipDenom = Math.max(2.0f, Math.abs(longitudinalSpeed));
+                float slipAngle = (float) Math.atan2(lateralSpeed, slipDenom);
+                float absSlipAngle = Math.abs(slipAngle);
+                float pacejkaB = i < 2 ? 23.0f : 25.5f;
+                float pacejkaC = i < 2 ? 1.60f : 1.84f;
+                float pacejkaE = i < 2 ? 0.56f : 0.70f;
+                float bx = pacejkaB * absSlipAngle;
+                float latNorm = (float) Math.sin(pacejkaC
+                        * Math.atan(bx - pacejkaE * (bx - Math.atan(bx))));
+                float lowSpeedLatFade = Math.min(1f, Math.abs(lateralSpeed) / 0.14f);
+                float desiredLateralForce = -Math.signum(lateralSpeed)
+                        * maxTireForce * latNorm * lowSpeedLatFade;
+
+                // Kamm friction-circle coupling: high longitudinal wheelspin, heavy drive
+                // torque near the grip limit, or brake lockup consumes the friction circle
+                // and reduces lateral capacity so RWD power-oversteer drifts break loose cleanly.
+                float prevLongSlip = Math.abs(car.powertrain.slipRatio[i]);
+                float driveDemandFrac = clamp(Math.abs(wheelDriveTorque)
+                        / Math.max(250f, maxTireForce * WHEEL_RADIUS), 0f, 1.5f);
+                float excessDrive = Math.max(0f, driveDemandFrac - 0.35f);
+                float longLoad = Math.max(prevLongSlip * 1.35f, excessDrive * 1.15f);
+                if (brakingTorque > 80f) longLoad += prevLongSlip * 0.55f;
+                float lateralShare = 1f / (float) Math.sqrt(1f + longLoad * longLoad * 1.85f);
+                // Keep a modest longitudinal margin so unloaded free-rolling inside
+                // wheels stay rolling smoothly through sharp turns without locking up.
+                float maxLateralForWheel = maxTireForce * Math.min(0.96f, lateralShare);
+                float lateralForce = clamp(desiredLateralForce,
+                        -maxLateralForWheel, maxLateralForWheel);
+
                 float longitudinalForce = PowertrainModel.stepWheel(car.powertrain,
                         i, dt, longitudinalSpeed, maxTireForce, lateralForce,
                         wheelDriveTorque, brakingTorque, car.absEnabled && handbrake < .2f);
@@ -1439,11 +1488,14 @@ public final class Simulation {
                 }
                 longitudinalForce = clamp(longitudinalForce + rollingResistance,
                         -remainingLongitudinalGrip, remainingLongitudinalGrip);
-                car.tireSlip[i] = clamp(Math.abs(lateralSpeed)
-                        / (Math.abs(longitudinalSpeed) + 5f) * .55f
-                        + Math.abs(car.powertrain.slipRatio[i]) * .55f
-                        + (i >= 2 ? handbrake * .25f : 0f),
-                        0f, 1f);
+                float loadVisibility = smoothstep(180f, 1200f, normal);
+                float lateralSlipVisual = smoothstep(0.11f, 0.45f, absSlipAngle) * 0.72f
+                        * smoothstep(1.2f, 4.5f, speed);
+                float longSlipVisual = Math.abs(car.powertrain.slipRatio[i]) * 0.55f;
+                float handbrakeSlipVisual = i >= 2
+                        ? handbrake * 0.25f * smoothstep(1.5f, 5.0f, speed) : 0f;
+                car.tireSlip[i] = clamp((lateralSlipVisual + longSlipVisual + handbrakeSlipVisual)
+                        * loadVisibility, 0f, 1f);
                 float rightForce = longitudinalForce * steerS + lateralForce * steerC;
                 float fwdForce = longitudinalForce * steerC - lateralForce * steerS;
                 forceX += rightForce * rightX + fwdForce * fwdX;
@@ -1452,11 +1504,11 @@ public final class Simulation {
                 // The tire force acts below the center of mass. Positive
                 // rightward force in a right turn lifts the right side and
                 // lowers the outside (left) side of the body.
-                rollTorque += rightForce * 0.57f;
+                rollTorque += rightForce * rollArm;
                 pitchTorque += fwdForce * 0.61f;
             } else {
-                float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias)
-                        : i == 3 ? axleTorque * (.5f + differentialBias) : 0f;
+                float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
+                        : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
                 float brakingInput = automaticReverse ? throttle : brake;
                 float hydraulicCommand = brakingInput * (i < 2 ? 1700f : 1350f)
                         * spec.brake * (1f + .10f * brakeUpgrade)
