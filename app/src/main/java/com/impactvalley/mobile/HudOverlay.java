@@ -770,9 +770,9 @@ public final class HudOverlay {
         canvas.restore();
     }
 
-    private static final float VIRTUAL_MIRROR_W = 560f;
-    private static final float VIRTUAL_MIRROR_H = 164f;
-    private static final float VIRTUAL_MIRROR_TOP = 132f;
+    private static final float VIRTUAL_MIRROR_W = 540f;
+    private static final float VIRTUAL_MIRROR_H = 152f;
+    private static final float VIRTUAL_MIRROR_TOP = 112f;
     private static final float VIRTUAL_MIRROR_INSET = 6f;
 
     /** Shared virtual mirror NDC rect [left, bottom, right, top] matching the HUD bezel. */
@@ -2008,30 +2008,38 @@ public final class HudOverlay {
     private void drawHud(UiCanvas canvas) {
         float w = canvasWidth;
         float h = canvasHeight;
-        round(canvas, 25f, 20f, w - 25f, 114f, 25f, UiCanvas.argb(150, 6, 23, 31));
-        label(canvas, "IMPACT VALLEY", 53f, 66f, 36f, WHITE, faceNarrow,
+        // Sleek top HUD bar hugging the top edge
+        round(canvas, 14f, 12f, w - 14f, 94f, 18f, UiCanvas.argb(188, 7, 19, 27));
+        strokeRound(canvas, 14f, 12f, w - 14f, 94f, 18f,
+                UiCanvas.argb(72, 45, 216, 222), 1.5f);
+        fill(canvas, 34f, 13f, w - 34f, 14.5f, UiCanvas.argb(46, 220, 248, 252));
+        label(canvas, "IMPACT VALLEY", 34f, 51f, 30f, WHITE, faceNarrow,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, "TEST GROUNDS", 55f, 95f, 18f, CYAN, faceBold,
+        label(canvas, "TEST GROUNDS", 35f, 76f, 14.5f, CYAN, faceBold,
                 UiCanvas.ALIGN_LEFT);
         if (rewindingActive) {
-            drawRewindBadge(canvas, w * 0.50f, 34f);
+            drawRewindBadge(canvas, w * 0.50f, 22f);
         } else if (fovToastSeconds > 0f) {
-            drawFovBadge(canvas, w * 0.50f, 34f);
-        } else if (renderer.isFreeCameraActive()) {
-            label(canvas, "FREE CAMERA", w * 0.50f, 77f,
-                    24f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            drawFovBadge(canvas, w * 0.50f, 22f);
         } else {
-            label(canvas, cameraName(renderer.cameraMode), w * 0.50f, 77f,
-                    24f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+            String camLabel = renderer.isFreeCameraActive()
+                    ? "FREE CAMERA" : cameraName(renderer.cameraMode);
+            int camColor = renderer.isFreeCameraActive() ? CYAN : WHITE;
+            round(canvas, w * 0.50f - 146f, 28f, w * 0.50f + 146f, 78f, 14f,
+                    UiCanvas.argb(140, 12, 32, 42));
+            strokeRound(canvas, w * 0.50f - 146f, 28f, w * 0.50f + 146f, 78f, 14f,
+                    UiCanvas.argb(65, 132, 186, 198), 1.2f);
+            label(canvas, camLabel, w * 0.50f, 61f,
+                    20f, camColor, faceBold, UiCanvas.ALIGN_CENTER);
         }
-        drawTopPill(canvas, 548f, "MAP", CYAN);
-        drawTopPill(canvas, 730f, "VIEW RESET", CYAN);
-        drawTopPill(canvas, w - 1051f, "REPLAY", CYAN);
-        drawTopPill(canvas, w - 882f, "REPAIR", CYAN);
-        drawResetTopPill(canvas, w - 713f);
-        drawTopPill(canvas, w - 544f, "CAMERA", WHITE);
-        drawTopPill(canvas, w - 375f, "PAUSE", ORANGE);
-        drawTopPill(canvas, w - 206f, "MENU", WHITE);
+        drawHudTopPill(canvas, 436f, 144f, "MAP", CYAN);
+        drawHudTopPill(canvas, 594f, 162f, "VIEW RESET", CYAN);
+        drawHudTopPill(canvas, w - 940f, 142f, "REPLAY", CYAN);
+        drawHudTopPill(canvas, w - 786f, 142f, "REPAIR", CYAN);
+        drawHudResetTopPill(canvas, w - 632f, 142f);
+        drawHudTopPill(canvas, w - 478f, 142f, "CAMERA", WHITE);
+        drawHudTopPill(canvas, w - 324f, 142f, "PAUSE", ORANGE);
+        drawHudTopPill(canvas, w - 170f, 142f, "MENU", WHITE);
 
         float speed;
         float rpm;
@@ -2108,21 +2116,11 @@ public final class HudOverlay {
             }
         }
         drawRemoteNameplates(canvas, w, h, carX, carZ);
-        round(canvas, 35f, 138f, 560f, 298f, 24f, UiCanvas.argb(142, 6, 23, 31));
-        label(canvas, "STRUCTURE", 60f, 185f, 22f, WHITE, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        meter(canvas, 225f, 163f, 465f, clamp(structure, 0f, 1f),
-                structure < 0.35f ? RED : CYAN);
-        label(canvas, Math.round(clamp(structure, 0f, 1f) * 100f) + "%", 525f,
-                185f, 22f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
-        label(canvas, "ENGINE", 60f, 248f, 22f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        meter(canvas, 225f, 226f, 465f, clamp(engine, 0f, 1f),
-                engine < 0.35f ? RED : CYAN);
-        label(canvas, Math.round(clamp(engine, 0f, 1f) * 100f) + "%", 525f,
-                248f, 22f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
-
-        drawTurboPanel(canvas, turboStage, turboSpool,
-                coolingStage, engineTemperature);
+        drawVehicleTelemetryCard(canvas, structure, engine,
+                turboStage, turboSpool, coolingStage, engineTemperature);
+        drawElectronicsCard(canvas, absOn, absIntervening,
+                tcsOn, tcsIntervening, stabilityEnabled, stabilityIntervening,
+                ignitionOn, engineRunning, starterSeconds, engine, parkingBrakeLatched);
         drawDriveStats(canvas);
         drawWeatherHud(canvas, weatherCondition, rainIntensity, asphaltWetness);
         drawLocalMap(canvas, w, carX, carZ, carYaw);
@@ -2130,178 +2128,210 @@ public final class HudOverlay {
             drawVirtualMirrorBezel(canvas, w);
         }
         drawNavigationHud(canvas, w);
-        drawAssistIndicators(canvas, absOn, absIntervening,
-                tcsOn, tcsIntervening, stabilityEnabled, stabilityIntervening);
-        drawIgnitionIndicator(canvas, ignitionOn, engineRunning, starterSeconds, engine);
-        if (parkingBrakeLatched) {
-            drawParkingBrakeIndicator(canvas);
-        }
         drawChallengeHud(canvas, w);
         if (renderer.cameraMode != 2) {
-            drawGauge(canvas, w * 0.55f, h - 207f, Math.abs(speed), rpm, gear,
+            float gaugeCx = controlMode == CONTROLS_GAMEPAD
+                    ? w - 220f : brakeX() - 315f;
+            drawGauge(canvas, gaugeCx, h - 206f, Math.abs(speed), rpm, gear,
                     selectedVehicle, ecuStage, manualGearbox,
                     ignitionOn, engineRunning, starterSeconds, engine);
         }
         drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
     }
 
-    private void drawAssistIndicators(UiCanvas canvas,
-                                      boolean absOn, boolean absActive,
-                                      boolean tcsOn, boolean tcsActive,
-                                      boolean escOn, boolean escActive) {
-        round(canvas, 578f, 138f, 812f, 298f, 22f, UiCanvas.argb(148, 6, 23, 31));
-        drawAssistPill(canvas, 590f, 150f, 800f, 192f, "ABS", absOn, absActive);
-        drawAssistPill(canvas, 590f, 198f, 800f, 240f, "TCS", tcsOn, tcsActive);
-        drawAssistPill(canvas, 590f, 246f, 800f, 288f, "ESC", escOn, escActive);
+    private void drawHudCard(UiCanvas canvas, float l, float t, float r, float b,
+                             float radius, int accentColor) {
+        round(canvas, l, t, r, b, radius, UiCanvas.argb(176, 7, 20, 29));
+        strokeRound(canvas, l, t, r, b, radius,
+                UiCanvas.argb(72, 132, 186, 198), 1.5f);
+        fill(canvas, l + radius, t + 1f, r - radius, t + 2.2f,
+                UiCanvas.argb(42, 224, 248, 252));
+        if (accentColor != 0) {
+            round(canvas, l + 1.5f, t + 14f, l + 5f, b - 14f, 2f, accentColor);
+        }
     }
 
-    private void drawAssistPill(UiCanvas canvas, float left, float top, float right, float bottom,
+    private void drawVehicleTelemetryCard(UiCanvas canvas, float structure, float engine,
+                                          int turboStage, float turboSpool,
+                                          int coolingStage, float engineTemperature) {
+        float l = 14f, r = 434f;
+        int accent = (structure < 0.35f || engine < 0.35f || engineTemperature >= 135f)
+                ? RED : engineTemperature >= 115f ? ORANGE : CYAN;
+        drawHudCard(canvas, l, 112f, r, 324f, 16f, accent);
+
+        label(canvas, "BODY", l + 20f, 146f, 17f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        slimMeter(canvas, l + 114f, 134f, r - 80f, clamp(structure, 0f, 1f),
+                structure < 0.35f ? RED : CYAN);
+        label(canvas, Math.round(clamp(structure, 0f, 1f) * 100f) + "%",
+                r - 18f, 146f, 18.5f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+
+        label(canvas, "ENGINE", l + 20f, 184f, 17f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        slimMeter(canvas, l + 114f, 172f, r - 80f, clamp(engine, 0f, 1f),
+                engine < 0.35f ? RED : CYAN);
+        label(canvas, Math.round(clamp(engine, 0f, 1f) * 100f) + "%",
+                r - 18f, 184f, 18.5f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+
+        fill(canvas, l + 20f, 204f, r - 18f, 205.5f, UiCanvas.argb(65, 144, 171, 181));
+
+        label(canvas, "TURBO", l + 20f, 234f, 17f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, turboStage > 0 ? "STAGE " + turboStage : "STOCK",
+                r - 18f, 234f, 16.5f, turboStage > 0 ? ORANGE : MUTED,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+        slimMeter(canvas, l + 20f, 248f, r - 96f,
+                turboStage > 0 ? clamp(turboSpool, 0f, 1f) : 0f, ORANGE);
+        label(canvas, turboStage > 0
+                        ? Math.round(clamp(turboSpool, 0f, 1f) * 100f) + "%" : "N/A",
+                r - 18f, 260f, 16.5f, turboStage > 0 ? WHITE : MUTED,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+
+        fill(canvas, l + 20f, 276f, r - 18f, 277.5f, UiCanvas.argb(65, 144, 171, 181));
+
+        label(canvas, "TEMP", l + 20f, 307f, 17f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        int tempColor = engineTemperature >= 135f ? RED
+                : engineTemperature >= 115f ? ORANGE : CYAN;
+        label(canvas, Math.round(engineTemperature) + "\u00B0C  \u2022  COOL " + coolingStage,
+                r - 18f, 307f, 18f, tempColor, faceBold, UiCanvas.ALIGN_RIGHT);
+    }
+
+    private void drawElectronicsCard(UiCanvas canvas,
+                                     boolean absOn, boolean absActive,
+                                     boolean tcsOn, boolean tcsActive,
+                                     boolean escOn, boolean escActive,
+                                     boolean ignitionOn, boolean engineRunning,
+                                     float starterSeconds, float engineHealth,
+                                     boolean parkingBrakeLatched) {
+        drawHudCard(canvas, 14f, 336f, 434f, 452f, 16f,
+                parkingBrakeLatched ? RED : engineRunning ? LIME : ORANGE);
+        drawAssistChip(canvas, 24f, 346f, 148f, 388f, "ABS", absOn, absActive);
+        drawAssistChip(canvas, 162f, 346f, 286f, 388f, "TCS", tcsOn, tcsActive);
+        drawAssistChip(canvas, 300f, 346f, 424f, 388f, "ESC", escOn, escActive);
+        drawIgnitionChip(canvas, 24f, 398f, 286f, 442f,
+                ignitionOn, engineRunning, starterSeconds, engineHealth);
+        drawParkChip(canvas, 300f, 398f, 424f, 442f, parkingBrakeLatched);
+    }
+
+    private void drawAssistChip(UiCanvas canvas, float left, float top, float right, float bottom,
                                 String name, boolean enabled, boolean active) {
         int fillColor;
         int strokeColor;
         float strokeWidth;
         int dotColor;
-        float dotRadius;
         int nameColor;
         int stateColor;
         String stateText;
         if (enabled && active) {
             fillColor = UiCanvas.argb(225, 110, 62, 12);
             strokeColor = ORANGE;
-            strokeWidth = 3f;
+            strokeWidth = 2.4f;
             dotColor = ORANGE;
-            dotRadius = 6.5f;
             nameColor = WHITE;
             stateColor = ORANGE;
-            stateText = "ACTIVE";
+            stateText = "ACT";
         } else if (enabled) {
             fillColor = UiCanvas.argb(175, 12, 46, 54);
             strokeColor = UiCanvas.argb(120, 45, 216, 222);
-            strokeWidth = 1.8f;
+            strokeWidth = 1.5f;
             dotColor = CYAN;
-            dotRadius = 5.5f;
             nameColor = WHITE;
             stateColor = CYAN;
             stateText = "ON";
         } else {
-            fillColor = UiCanvas.argb(135, 12, 22, 28);
-            strokeColor = UiCanvas.argb(85, 144, 171, 181);
-            strokeWidth = 1.5f;
-            dotColor = UiCanvas.argb(120, 144, 171, 181);
-            dotRadius = 4.5f;
+            fillColor = UiCanvas.argb(145, 12, 22, 28);
+            strokeColor = UiCanvas.argb(80, 144, 171, 181);
+            strokeWidth = 1.3f;
+            dotColor = UiCanvas.argb(115, 144, 171, 181);
             nameColor = MUTED;
             stateColor = RED;
             stateText = "OFF";
         }
-        round(canvas, left, top, right, bottom, 12f, fillColor);
-        strokeRound(canvas, left, top, right, bottom, 12f, strokeColor, strokeWidth);
+        round(canvas, left, top, right, bottom, 10f, fillColor);
+        strokeRound(canvas, left, top, right, bottom, 10f, strokeColor, strokeWidth);
         float centerY = (top + bottom) * 0.5f;
-        circle(canvas, left + 18f, centerY, dotRadius, dotColor);
-        label(canvas, name, left + 35f, centerY + 7f, 20f, nameColor,
+        circle(canvas, left + 14f, centerY, 4.5f, dotColor);
+        label(canvas, name, left + 25f, centerY + 6f, 16.5f, nameColor,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, stateText, right - 14f, centerY + 6.5f, 18f, stateColor,
+        label(canvas, stateText, right - 10f, centerY + 5.5f, 15.5f, stateColor,
                 faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
-    private void drawIgnitionIndicator(UiCanvas canvas, boolean ignitionOn,
-                                       boolean engineRunning, float starterSeconds,
-                                       float engineHealth) {
-        round(canvas, 578f, 316f, 812f, 394f, 18f, UiCanvas.argb(148, 6, 23, 31));
+    private void drawIgnitionChip(UiCanvas canvas, float left, float top, float right, float bottom,
+                                  boolean ignitionOn, boolean engineRunning,
+                                  float starterSeconds, float engineHealth) {
         int fillColor;
         int strokeColor;
         float strokeWidth;
         int dotColor;
-        float dotRadius;
-        int nameColor;
         int stateColor;
         String stateText;
-        String hintText;
         if (!ignitionOn) {
-            fillColor = UiCanvas.argb(140, 14, 22, 28);
+            fillColor = UiCanvas.argb(150, 14, 22, 28);
             strokeColor = UiCanvas.argb(115, 248, 103, 91);
-            strokeWidth = 1.8f;
-            dotColor = UiCanvas.argb(120, 144, 171, 181);
-            dotRadius = 4.5f;
-            nameColor = MUTED;
+            strokeWidth = 1.6f;
+            dotColor = RED;
             stateColor = RED;
-            stateText = "OFF";
-            hintText = "TAP: IGN  \u2022  HOLD: START";
+            stateText = "OFF \u2022 HOLD";
         } else if (starterSeconds > 0f) {
             fillColor = UiCanvas.argb(220, 105, 62, 12);
             strokeColor = ORANGE;
-            strokeWidth = 2.8f;
+            strokeWidth = 2.4f;
             dotColor = ORANGE;
-            dotRadius = 6.5f;
-            nameColor = WHITE;
             stateColor = ORANGE;
-            stateText = "START";
-            hintText = "CRANKING ENGINE...";
+            stateText = "CRANKING";
         } else if (engineRunning) {
             fillColor = UiCanvas.argb(180, 12, 54, 42);
             strokeColor = LIME;
-            strokeWidth = 2f;
+            strokeWidth = 1.8f;
             dotColor = LIME;
-            dotRadius = 6f;
-            nameColor = WHITE;
             stateColor = LIME;
-            stateText = "RUN";
-            hintText = "TAP: SHUT OFF";
+            stateText = "RUNNING";
         } else if (engineHealth < 0.07f) {
             fillColor = UiCanvas.argb(210, 96, 26, 22);
             strokeColor = RED;
-            strokeWidth = 2.4f;
+            strokeWidth = 2.2f;
             dotColor = RED;
-            dotRadius = 6f;
-            nameColor = WHITE;
             stateColor = RED;
-            stateText = "STALL";
-            hintText = "ENGINE DAMAGED";
+            stateText = "STALLED";
         } else {
             fillColor = UiCanvas.argb(190, 56, 44, 14);
             strokeColor = ORANGE;
-            strokeWidth = 2.1f;
+            strokeWidth = 1.9f;
             dotColor = ORANGE;
-            dotRadius = 5.8f;
-            nameColor = WHITE;
             stateColor = ORANGE;
-            stateText = "ON";
-            hintText = "TAP: OFF  \u2022  HOLD: START";
+            stateText = "HOLD START";
         }
-        float left = 590f;
-        float top = 324f;
-        float right = 800f;
-        float bottom = 366f;
-        round(canvas, left, top, right, bottom, 12f, fillColor);
+        round(canvas, left, top, right, bottom, 10f, fillColor);
         if (ignitionButtonPressed && !engineRunning && starterSeconds <= 0f
                 && ignitionHoldProgress > 0.01f) {
             float fillRight = left + (right - left) * clamp(ignitionHoldProgress, 0f, 1f);
-            round(canvas, left, top, Math.max(left + 14f, fillRight), bottom, 12f,
+            round(canvas, left, top, Math.max(left + 12f, fillRight), bottom, 10f,
                     UiCanvas.argb(150, 255, 172, 68));
             strokeColor = ORANGE;
-            strokeWidth = 2.6f;
+            strokeWidth = 2.4f;
         } else if (ignitionButtonPressed) {
-            round(canvas, left, top, right, bottom, 12f, UiCanvas.argb(45, 236, 247, 249));
-            strokeWidth += 0.8f;
+            round(canvas, left, top, right, bottom, 10f, UiCanvas.argb(45, 236, 247, 249));
+            strokeWidth += 0.6f;
         }
-        strokeRound(canvas, left, top, right, bottom, 12f, strokeColor, strokeWidth);
+        strokeRound(canvas, left, top, right, bottom, 10f, strokeColor, strokeWidth);
         float centerY = (top + bottom) * 0.5f;
-        circle(canvas, left + 18f, centerY, dotRadius, dotColor);
-        label(canvas, "IGN", left + 35f, centerY + 7f, 20f, nameColor,
+        circle(canvas, left + 16f, centerY, 5f, dotColor);
+        label(canvas, "IGN", left + 28f, centerY + 6f, 17f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, stateText, right - 14f, centerY + 6.5f, 18f, stateColor,
+        label(canvas, stateText, right - 12f, centerY + 6f, 15.5f, stateColor,
                 faceBold, UiCanvas.ALIGN_RIGHT);
-        int hintColor = (ignitionButtonPressed && !engineRunning) || starterSeconds > 0f
-                ? ORANGE : MUTED;
-        label(canvas, hintText, (left + right) * 0.5f, 386f, 12.5f, hintColor,
-                faceBold, UiCanvas.ALIGN_CENTER);
     }
 
-    private void drawParkingBrakeIndicator(UiCanvas canvas) {
-        round(canvas, 578f, 404f, 812f, 452f, 16f, UiCanvas.argb(215, 92, 22, 20));
-        strokeRound(canvas, 578f, 404f, 812f, 452f, 16f, RED, 2.4f);
-        circle(canvas, 604f, 428f, 6.5f, RED);
-        label(canvas, "PARK BRAKE", 622f, 435f, 19.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "ON", 796f, 435f, 18f, RED, faceBold, UiCanvas.ALIGN_RIGHT);
+    private void drawParkChip(UiCanvas canvas, float left, float top, float right, float bottom,
+                              boolean latched) {
+        int fillColor = latched ? UiCanvas.argb(215, 96, 24, 22) : UiCanvas.argb(145, 12, 22, 28);
+        int strokeColor = latched ? RED : UiCanvas.argb(80, 144, 171, 181);
+        round(canvas, left, top, right, bottom, 10f, fillColor);
+        strokeRound(canvas, left, top, right, bottom, 10f, strokeColor, latched ? 2.2f : 1.3f);
+        float centerY = (top + bottom) * 0.5f;
+        circle(canvas, left + 14f, centerY, 4.5f, latched ? RED : UiCanvas.argb(115, 144, 171, 181));
+        label(canvas, "P", left + 26f, centerY + 6f, 17f, latched ? WHITE : MUTED,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, latched ? "PARK" : "OFF", right - 10f, centerY + 5.5f, 15.5f,
+                latched ? RED : MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
     private void drawReplay(UiCanvas canvas) {
@@ -2397,27 +2427,26 @@ public final class HudOverlay {
         CrashChallenges active = challenges;
         if (active == null || active.selected < 0 || active.status == CrashChallenges.IDLE)
             return;
-        float left = width - 820f;
-        float right = width - 35f;
-        round(canvas, left, 472f, right, 610f, 21f,
-                UiCanvas.argb(174, 6, 23, 31));
+        float left = width - 580f;
+        float right = width - 14f;
         CrashChallenges.Challenge challenge = CrashChallenges.challenge(active.selected);
         int accent = active.status == CrashChallenges.COMPLETED ? CYAN
                 : active.status == CrashChallenges.FAILED ? RED : ORANGE;
+        drawHudCard(canvas, left, 412f, right, 538f, 16f, accent);
         label(canvas, active.status == CrashChallenges.RUNNING ? "LIVE TEST" :
                         active.status == CrashChallenges.COMPLETED ? "TEST COMPLETE" :
                                 "TEST ENDED",
-                left + 24f, 507f, 20f, accent, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, challenge.name, right - 24f, 507f, 21f,
+                left + 20f, 444f, 17f, accent, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, challenge.name, right - 18f, 444f, 18f,
                 WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
-        label(canvas, active.progressText(), left + 24f, 548f, 23f,
+        label(canvas, active.progressText(), left + 20f, 480f, 20f,
                 WHITE, faceBold, UiCanvas.ALIGN_LEFT);
         String footer = active.status == CrashChallenges.COMPLETED
-                ? "SCORE " + Math.round(active.resultScore) + "/100  •  RESET TO RETRY"
+                ? "SCORE " + Math.round(active.resultScore) + "/100  \u2022  RESET TO RETRY"
                 : active.status == CrashChallenges.FAILED ? "RESET TO RETRY"
                 : Math.round(active.elapsedSeconds) + " / "
                 + Math.round(challenge.timeLimit) + " SEC";
-        label(canvas, footer, left + 24f, 586f, 19f,
+        label(canvas, footer, left + 20f, 514f, 16.5f,
                 accent, faceBold, UiCanvas.ALIGN_LEFT);
     }
 
@@ -2431,107 +2460,86 @@ public final class HudOverlay {
         }
         DriveSession session = driveSession;
         if (session == null) return;
-        round(canvas, 35f, 519f, 560f, 706f, 24f,
-                UiCanvas.argb(142, 6, 23, 31));
-        label(canvas, "PERFORMANCE", 60f, 561f, 22f, WHITE,
+        float l = 14f, r = 434f;
+        drawHudCard(canvas, l, 464f, r, 606f, 16f,
+                session.isLaunchActive() ? CYAN : UiCanvas.argb(120, 45, 216, 222));
+        label(canvas, "PERFORMANCE", l + 20f, 493f, 17f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, "TOP " + Math.round(session.peakSpeedKmh) + " KM/H",
-                530f, 561f, 20f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
-        fill(canvas, 60f, 576f, 530f, 578f,
-                UiCanvas.argb(100, 144, 171, 181));
-        label(canvas, "0–100", 60f, 610f, 19f, MUTED,
+                r - 18f, 493f, 17.5f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+        fill(canvas, l + 20f, 505f, r - 18f, 506.5f,
+                UiCanvas.argb(65, 144, 171, 181));
+        label(canvas, "0\u2013100", l + 20f, 533f, 16f, MUTED,
                 faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, formattedTime(session.bestZeroToHundredSeconds),
-                265f, 610f, 21f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
-        label(canvas, "1/4 MILE", 306f, 610f, 19f, MUTED,
+                206f, 533f, 18f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "1/4 MI", 232f, 533f, 16f, MUTED,
                 faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, formattedTime(session.bestQuarterMileSeconds),
-                530f, 610f, 21f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
-        label(canvas, "CRASHES  " + session.crashes, 60f, 650f,
-                19f, session.crashes > 0 ? ORANGE : WHITE,
+                r - 18f, 533f, 18f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "CRASHES  " + session.crashes, l + 20f, 563f,
+                16.5f, session.crashes > 0 ? ORANGE : WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, "CLEAN  " + Math.round(session.longestCleanRunMetres) + " M",
-                530f, 650f, 19f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+                r - 18f, 563f, 16.5f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
         if (session.isLaunchActive()) {
             label(canvas, "RUN " + formattedTime(session.currentLaunchSeconds())
-                            + "  •  " + Math.round(session.currentLaunchDistanceMetres()) + " M",
-                    60f, 686f, 20f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+                            + "  \u2022  " + Math.round(session.currentLaunchDistanceMetres()) + " M",
+                    l + 20f, 591f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
         } else {
-            label(canvas, "STOP BRIEFLY TO ARM A TIMED RUN", 60f, 686f,
-                    18f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "STOP BRIEFLY TO ARM TIMED RUN", l + 20f, 591f,
+                    14.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
         }
     }
 
     private void drawHandlingStats(UiCanvas canvas, HandlingTestArea.Telemetry test) {
         String name = test.mode == HandlingTestArea.DRAG ? "DRAG STRIP"
                 : test.mode == HandlingTestArea.SKIDPAD ? "SKIDPAD" : "SLALOM";
-        round(canvas, 35f, 519f, 560f, 706f, 24f,
-                UiCanvas.argb(165, 6, 23, 31));
-        label(canvas, name, 60f, 560f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, test.complete ? "COMPLETE" : "LIVE TEST", 530f, 560f,
-                20f, test.complete ? CYAN : ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
-        fill(canvas, 60f, 576f, 530f, 578f,
-                UiCanvas.argb(100, 144, 171, 181));
-        label(canvas, "TIME " + presetTime(test.elapsedSeconds), 60f, 610f,
-                20f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "TOP " + Math.round(test.peakSpeedKmh) + " KM/H", 530f, 610f,
-                20f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
-        label(canvas, "SLIP " + Math.round(test.averageSlip * 100f) + "%  •  "
+        float l = 14f, r = 434f;
+        drawHudCard(canvas, l, 464f, r, 606f, 16f, test.complete ? CYAN : ORANGE);
+        label(canvas, name, l + 20f, 493f, 17f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, test.complete ? "COMPLETE" : "LIVE TEST", r - 18f, 493f,
+                16.5f, test.complete ? CYAN : ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+        fill(canvas, l + 20f, 505f, r - 18f, 506.5f,
+                UiCanvas.argb(65, 144, 171, 181));
+        label(canvas, "TIME " + presetTime(test.elapsedSeconds), l + 20f, 533f,
+                17f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "TOP " + Math.round(test.peakSpeedKmh) + " KM/H", r - 18f, 533f,
+                17f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "SLIP " + Math.round(test.averageSlip * 100f) + "% \u2022 "
                         + (test.engineTorqueNm < 0f ? "--"
                         : Math.round(test.engineTorqueNm) + " Nm"),
-                60f, 650f, 19f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "G" + test.gear + " / " + test.gearChanges + " SHIFTS  •  ESC "
-                        + presetTime(test.escActiveSeconds), 530f, 650f,
-                19f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+                l + 20f, 563f, 16f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "G" + test.gear + "/" + test.gearChanges + " \u2022 ESC "
+                        + presetTime(test.escActiveSeconds), r - 18f, 563f,
+                15.5f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
         String result = test.mode == HandlingTestArea.DRAG
-                ? "0–100 " + presetTime(test.zeroTo100Seconds)
-                        + "  •  100–0 " + presetDistance(test.brake100to0Meters)
+                ? "0\u2013100 " + presetTime(test.zeroTo100Seconds)
+                        + "  \u2022  100\u20130 " + presetDistance(test.brake100to0Meters)
                 : test.mode == HandlingTestArea.SKIDPAD
-                ? "LAPS " + test.lapCount + "  •  SCORE " + Math.round(test.score)
-                : "GATES " + test.gatesCleared + "/9  •  MISSED " + test.missedGates;
-        label(canvas, result, 60f, 688f, 18f,
+                ? "LAPS " + test.lapCount + "  \u2022  SCORE " + Math.round(test.score)
+                : "GATES " + test.gatesCleared + "/9  \u2022  MISSED " + test.missedGates;
+        label(canvas, result, l + 20f, 591f, 15.5f,
                 test.valid ? CYAN : ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
     }
 
     private void drawWeatherHud(UiCanvas canvas, String condition,
                                 float rain, float wetness) {
-        round(canvas, 35f, 718f, 560f, 786f, 18f,
-                UiCanvas.argb(142, 6, 23, 31));
-        label(canvas, "WEATHER  " + condition, 58f, 748f, 21f,
-                rain > .35f ? ORANGE : CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "ASPHALT " + Math.round(wetness * 100f)
-                        + "% WET  •  RAIN " + Math.round(rain * 100f) + "%",
-                58f, 773f, 18f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        float l = 14f, r = 434f;
+        int accent = rain > .35f ? ORANGE : CYAN;
+        drawHudCard(canvas, l, 618f, r, 672f, 14f, accent);
+        circle(canvas, l + 28f, 645f, 4.5f, accent);
+        label(canvas, condition.toUpperCase(), l + 42f, 652f, 17f,
+                accent, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "WET " + Math.round(wetness * 100f)
+                        + "%  \u2022  RAIN " + Math.round(rain * 100f) + "%",
+                r - 18f, 652f, 16f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
     private static String formattedTime(float seconds) {
         if (!Float.isFinite(seconds)) return "--";
         int tenths = Math.round(seconds * 10f);
         return (tenths / 10) + "." + (tenths % 10) + " S";
-    }
-
-    private void drawTurboPanel(UiCanvas canvas, int turboStage, float turboSpool,
-                                int coolingStage, float engineTemperature) {
-        round(canvas, 35f, 316f, 560f, 502f, 24f, UiCanvas.argb(142, 6, 23, 31));
-        label(canvas, "TURBO BOOST", 60f, 361f, 23f, WHITE, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, turboStage > 0 ? "STAGE " + turboStage : "STOCK", 530f,
-                361f, 21f, turboStage > 0 ? ORANGE : MUTED,
-                faceBold, UiCanvas.ALIGN_RIGHT);
-        meter(canvas, 60f, 378f, 530f,
-                turboStage > 0 ? clamp(turboSpool, 0f, 1f) : 0f, ORANGE);
-        label(canvas, turboStage > 0 ?
-                Math.round(clamp(turboSpool, 0f, 1f) * 100f) + "% SPOOL" :
-                "INSTALL A TURBO IN THE GARAGE", 60f, 422f, 18f,
-                turboStage > 0 ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-        fill(canvas, 60f, 442f, 530f, 444f,
-                UiCanvas.argb(100, 144, 171, 181));
-        label(canvas, "ENGINE TEMP", 60f, 480f, 20f, WHITE,
-                faceBold, UiCanvas.ALIGN_LEFT);
-        int temperatureColor = engineTemperature >= 135f ? RED :
-                engineTemperature >= 115f ? ORANGE : CYAN;
-        label(canvas, Math.round(engineTemperature) + "°C  /  COOLING " + coolingStage,
-                530f, 480f, 20f, temperatureColor, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
     private void drawRemoteNameplates(UiCanvas canvas, float w, float h,
@@ -2560,17 +2568,22 @@ public final class HudOverlay {
 
     private void drawLocalMap(UiCanvas canvas, float width,
                               float carX, float carZ, float carYaw) {
-        float panelL = width - 345f;
-        float panelR = width - 35f;
-        round(canvas, panelL, 138f, panelR, 455f, 24f,
-                UiCanvas.argb(154, 6, 23, 31));
-        label(canvas, "LOCAL MAP", panelL + 23f, 178f, 22f, WHITE,
+        float panelL = width - 314f;
+        float panelR = width - 14f;
+        drawHudCard(canvas, panelL, 112f, panelR, 398f, 16f, 0);
+        int heading = ((Math.round((float) Math.toDegrees(carYaw)) + 180) % 360 + 360) % 360;
+        String compass = COMPASS_POINTS[((heading + 23) / 45) % 8];
+        label(canvas, "LOCAL MAP", panelL + 16f, 139f, 17f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        float left = panelL + 20f;
-        float top = 193f;
-        float right = panelR - 20f;
-        float bottom = 364f;
-        round(canvas, left, top, right, bottom, 12f, UiCanvas.rgb(27, 59, 62));
+        label(canvas, compass + "  " + heading + "\u00B0", panelR - 16f, 139f, 16.5f, CYAN,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+        float left = panelL + 14f;
+        float top = 150f;
+        float right = panelR - 14f;
+        float bottom = 350f;
+        round(canvas, left, top, right, bottom, 12f, UiCanvas.rgb(22, 50, 54));
+        strokeRound(canvas, left, top, right, bottom, 12f,
+                UiCanvas.argb(80, 132, 186, 198), 1.4f);
         float playerX = (left + right) * 0.5f;
         float playerY = (top + bottom) * 0.5f;
         float scale = 1.24f;
@@ -2706,16 +2719,14 @@ public final class HudOverlay {
 
         canvas.restore();
 
-        int heading = ((Math.round((float) Math.toDegrees(carYaw)) + 180) % 360 + 360) % 360;
-        String compass = COMPASS_POINTS[((heading + 23) / 45) % 8];
-        label(canvas, "HEADING " + compass + "  " + heading + "°", panelL + 23f,
-                402f, 19f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
         int metres = Math.round((float) Math.hypot(carX, carZ - 15f));
         String distance = metres >= 1000 ?
                 (metres / 1000) + "." + (metres % 1000 / 100) + " KM" :
                 metres + " M";
-        label(canvas, "FROM START  " + distance, panelL + 23f, 434f,
-                19f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "START  " + distance, panelL + 16f, 381f,
+                16.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "TAP MAP", panelR - 16f, 381f,
+                14.5f, MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
     private void drawVirtualMirrorBezel(UiCanvas canvas, float width) {
@@ -2725,15 +2736,15 @@ public final class HudOverlay {
         float bottom = top + VIRTUAL_MIRROR_H;
         // Transparent center lets the live WebGL rear-view camera show cleanly through.
         strokeRound(canvas, left + 2f, top + 2f, right - 2f, bottom - 2f,
-                14f, UiCanvas.argb(238, 7, 20, 27), 12f);
-        strokeRound(canvas, left - 4f, top - 4f, right + 4f, bottom + 4f,
-                17f, UiCanvas.argb(145, 45, 216, 222), 2f);
-        float tagHalf = 64f;
-        round(canvas, width * 0.5f - tagHalf, top - 11f, width * 0.5f + tagHalf, top + 11f,
-                9f, UiCanvas.argb(230, 8, 24, 32));
-        strokeRound(canvas, width * 0.5f - tagHalf, top - 11f, width * 0.5f + tagHalf, top + 11f,
-                9f, UiCanvas.argb(120, 45, 216, 222), 1.5f);
-        label(canvas, "REAR VIEW", width * 0.5f, top + 5f, 13.5f, CYAN,
+                14f, UiCanvas.argb(242, 7, 19, 26), 11f);
+        strokeRound(canvas, left - 3f, top - 3f, right + 3f, bottom + 3f,
+                16f, UiCanvas.argb(120, 45, 216, 222), 1.8f);
+        float tagHalf = 56f;
+        round(canvas, width * 0.5f - tagHalf, top - 9f, width * 0.5f + tagHalf, top + 9f,
+                8f, UiCanvas.argb(235, 8, 22, 30));
+        strokeRound(canvas, width * 0.5f - tagHalf, top - 9f, width * 0.5f + tagHalf, top + 9f,
+                8f, UiCanvas.argb(115, 45, 216, 222), 1.3f);
+        label(canvas, "REAR VIEW", width * 0.5f, top + 4.5f, 12f, CYAN,
                 faceBold, UiCanvas.ALIGN_CENTER);
     }
 
@@ -2741,47 +2752,45 @@ public final class HudOverlay {
         RouteNavigator route = navigator;
         if (route == null || !route.hasRoute()) return;
 
-        float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 22f;
-        float right = width - 367f;
-        if (right - left < 340f) {
-            left = right - 340f;
+        float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 18f;
+        float right = width - 330f;
+        if (right - left < 330f) {
+            left = right - 330f;
         }
-        float top = 138f;
-        float bottom = 292f;
+        float top = VIRTUAL_MIRROR_TOP;
+        float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
         boolean arrived = route.hasArrived();
         float turnAngle = route.turnAngleRadians();
         int accent = arrived ? LIME : CYAN;
 
-        round(canvas, left, top, right, bottom, 20f, UiCanvas.argb(176, 6, 23, 31));
-        strokeRound(canvas, left, top, right, bottom, 20f,
-                UiCanvas.argb(125, arrived ? 82 : 45, arrived ? 242 : 216, arrived ? 155 : 222), 2f);
+        drawHudCard(canvas, left, top, right, bottom, 16f, accent);
 
         // Left graphical turn-arrow badge
-        float iconL = left + 16f;
-        float iconT = top + 24f;
-        float iconSize = 106f;
-        round(canvas, iconL, iconT, iconL + iconSize, iconT + iconSize, 16f,
-                UiCanvas.argb(205, 11, 36, 46));
-        strokeRound(canvas, iconL, iconT, iconL + iconSize, iconT + iconSize, 16f,
-                UiCanvas.argb(110, 45, 216, 222), 1.5f);
+        float iconL = left + 18f;
+        float iconT = top + 25f;
+        float iconSize = 102f;
+        round(canvas, iconL, iconT, iconL + iconSize, iconT + iconSize, 14f,
+                UiCanvas.argb(215, 11, 34, 44));
+        strokeRound(canvas, iconL, iconT, iconL + iconSize, iconT + iconSize, 14f,
+                UiCanvas.argb(110, arrived ? 82 : 45, arrived ? 242 : 216, arrived ? 155 : 222), 1.5f);
         drawNavigationArrow(canvas, iconL + iconSize * 0.5f, iconT + iconSize * 0.5f,
                 turnAngle, arrived, accent);
 
         // Right concise text & distance
         float textL = iconL + iconSize + 18f;
         label(canvas, route.destinationName(), textL, top + 40f,
-                19f, accent, faceBold, UiCanvas.ALIGN_LEFT);
+                18f, accent, faceBold, UiCanvas.ALIGN_LEFT);
         String shortCue = arrived ? "ARRIVED"
                 : turnAngle > 1.45f ? "U-TURN RIGHT"
                 : turnAngle < -1.45f ? "U-TURN LEFT"
                 : turnAngle > 0.35f ? "TURN RIGHT"
                 : turnAngle < -0.35f ? "TURN LEFT" : "STRAIGHT AHEAD";
         label(canvas, shortCue, textL, top + 84f,
-                28f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+                27f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, arrived ? "0 M" : formatRouteDistance(route.distanceRemainingMetres()),
-                textL, top + 126f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "TAP FOR MAP", right - 18f, top + 125f,
-                15f, MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+                textL, top + 124f, 24f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "TAP FOR MAP", right - 18f, top + 123f,
+                14.5f, MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
     private void drawNavigationArrow(UiCanvas canvas, float cx, float cy,
@@ -2832,31 +2841,89 @@ public final class HudOverlay {
         int rpmArcColor = !ignitionOn ? MUTED
                 : rpm >= redline * 0.94f ? RED
                 : rpm >= redline * 0.86f ? ORANGE : CYAN;
-        circle(canvas, cx, cy, 157f, UiCanvas.argb(166, 6, 23, 31));
-        canvas.strokeArc(cx - 133f, cy - 133f, cx + 133f, cy + 133f,
-                145f, 250f, UiCanvas.argb(110, 180, 213, 219), 10f);
-        canvas.strokeArc(cx - 133f, cy - 133f, cx + 133f, cy + 133f,
-                145f + 0.86f * 250f, 0.14f * 250f,
-                UiCanvas.argb(150, 248, 103, 91), 10f);
-        canvas.strokeArc(cx - 133f, cy - 133f, cx + 133f, cy + 133f,
-                145f, rpmFraction * 250f, rpmArcColor, 13f);
-        label(canvas, Integer.toString(Math.round(speed)), cx, cy + 12f,
-                73f, WHITE, faceNarrow, UiCanvas.ALIGN_CENTER);
-        label(canvas, "KM/H", cx, cy + 46f, 19f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, gear < 0 ? "R" : gear == 0 ? "N" : Integer.toString(gear),
-                cx + 115f, cy - 80f, 34f, ignitionOn ? ORANGE : MUTED,
-                faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, manual ? "SEQ" : "AUTO", cx + 115f, cy - 52f,
-                17f, ignitionOn ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        float outerR = 152f;
+        float arcR = 128f;
+        float startDeg = 162f;
+        float sweepDeg = 216f;
+
+        // Smoked glass dial housing + subtle metallic outer bezel
+        circle(canvas, cx, cy, outerR, UiCanvas.argb(202, 6, 18, 26));
+        circleStroke(canvas, cx, cy, outerR - 1f, UiCanvas.argb(110, 96, 146, 160), 2.4f);
+        circleStroke(canvas, cx, cy, 108f, UiCanvas.argb(38, 180, 213, 219), 1.4f);
+
+        // Background track & redline zone
+        canvas.strokeArc(cx - arcR, cy - arcR, cx + arcR, cy + arcR,
+                startDeg, sweepDeg, UiCanvas.argb(115, 58, 86, 96), 11f);
+        canvas.strokeArc(cx - arcR, cy - arcR, cx + arcR, cy + arcR,
+                startDeg + 0.86f * sweepDeg, 0.14f * sweepDeg,
+                UiCanvas.argb(170, 248, 103, 91), 11f);
+
+        // Radial 1000-RPM tick marks
+        int maxThousand = (int) Math.floor(redline / 1000f);
+        for (int t = 0; t <= maxThousand; t++) {
+            float frac = clamp((t * 1000f) / redline, 0f, 1f);
+            float rad = (float) Math.toRadians(startDeg + frac * sweepDeg);
+            float cos = (float) Math.cos(rad);
+            float sin = (float) Math.sin(rad);
+            int tickColor = frac >= 0.86f ? RED : UiCanvas.argb(150, 198, 224, 232);
+            line(canvas, cx + cos * 110f, cy + sin * 110f,
+                    cx + cos * 120f, cy + sin * 120f, tickColor, 2.2f);
+        }
+
+        // Glowing active RPM arc + live tip dot
+        if (rpmFraction > 0.005f) {
+            int glowColor = !ignitionOn ? UiCanvas.argb(35, 144, 171, 181)
+                    : rpm >= redline * 0.94f ? UiCanvas.argb(58, 248, 103, 91)
+                    : rpm >= redline * 0.86f ? UiCanvas.argb(58, 255, 172, 68)
+                    : UiCanvas.argb(54, 45, 216, 222);
+            canvas.strokeArc(cx - arcR, cy - arcR, cx + arcR, cy + arcR,
+                    startDeg, rpmFraction * sweepDeg, glowColor, 22f);
+            canvas.strokeArc(cx - arcR, cy - arcR, cx + arcR, cy + arcR,
+                    startDeg, rpmFraction * sweepDeg, rpmArcColor, 13f);
+            float tipRad = (float) Math.toRadians(startDeg + rpmFraction * sweepDeg);
+            float tipX = cx + (float) Math.cos(tipRad) * arcR;
+            float tipY = cy + (float) Math.sin(tipRad) * arcR;
+            circle(canvas, tipX, tipY, 7.5f, WHITE);
+            circleStroke(canvas, tipX, tipY, 8.5f, rpmArcColor, 2.2f);
+        }
+
+        // Digital speed center readout
+        label(canvas, Integer.toString(Math.round(speed)), cx, cy + 8f,
+                68f, WHITE, faceNarrow, UiCanvas.ALIGN_CENTER);
+        label(canvas, "KM/H", cx, cy + 38f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+
+        // Live RPM / engine status tucked cleanly opposite the bottom-left gear pod
         String rpmLabel = !ignitionOn ? "IGN OFF"
                 : starterSeconds > 0f ? "STARTING"
-                : !engineRunning ? (engineHealth < 0.07f ? "ENGINE STALLED" : "HOLD TO START")
+                : !engineRunning ? (engineHealth < 0.07f ? "STALLED" : "HOLD START")
                 : Math.round(rpm) + " RPM";
         int rpmColor = !ignitionOn ? RED
                 : starterSeconds > 0f ? ORANGE
                 : !engineRunning ? (engineHealth < 0.07f ? RED : ORANGE)
                 : MUTED;
-        label(canvas, rpmLabel, cx, cy + 103f, 21f, rpmColor,
+        label(canvas, rpmLabel, cx + 28f, cy + 94f, 18.5f, rpmColor,
+                faceBold, UiCanvas.ALIGN_CENTER);
+
+        // Integrated Gear + Transmission Mode pod at the bottom-left of the circle
+        float podL = cx - 160f;
+        float podT = cy + 54f;
+        float podR = cx - 50f;
+        float podB = cy + 144f;
+        float podCx = (podL + podR) * 0.5f;
+        int podBorder = !ignitionOn ? UiCanvas.argb(110, 144, 171, 181)
+                : manual ? ORANGE : CYAN;
+        int gearColor = !ignitionOn ? MUTED
+                : gear < 0 ? RED
+                : manual ? ORANGE : WHITE;
+        round(canvas, podL, podT, podR, podB, 16f, UiCanvas.argb(236, 9, 25, 34));
+        strokeRound(canvas, podL, podT, podR, podB, 16f, podBorder, 2.2f);
+        fill(canvas, podL + 16f, podT + 1f, podR - 16f, podT + 3.2f, podBorder);
+        label(canvas, gear < 0 ? "R" : gear == 0 ? "N" : Integer.toString(gear),
+                podCx, podT + 48f, 40f, gearColor, faceBold, UiCanvas.ALIGN_CENTER);
+        fill(canvas, podL + 16f, podT + 60f, podR - 16f, podT + 61.5f,
+                UiCanvas.argb(72, 144, 171, 181));
+        label(canvas, manual ? "SEQ" : "AUTO", podCx, podT + 82f,
+                15.5f, !ignitionOn ? MUTED : manual ? ORANGE : CYAN,
                 faceBold, UiCanvas.ALIGN_CENTER);
     }
 
@@ -2887,13 +2954,13 @@ public final class HudOverlay {
         } else if (controlMode == CONTROLS_WHEEL) {
             float x = 275f;
             float y = h - 210f;
-            circle(canvas, x, y, 153f, UiCanvas.argb(125, 6, 26, 35));
-            circleStroke(canvas, x, y, 137f, CYAN, 9f);
-            circleStroke(canvas, x, y, 44f, CYAN, 7f);
-            line(canvas, x, y - 44f, x, y - 135f, CYAN, 8f);
-            line(canvas, x - 39f, y + 20f, x - 121f, y + 64f, CYAN, 8f);
-            line(canvas, x + 39f, y + 20f, x + 121f, y + 64f, CYAN, 8f);
-            label(canvas, "STEER", x, y + 193f, 22f, WHITE, faceBold,
+            circle(canvas, x, y, 153f, UiCanvas.argb(145, 6, 24, 34));
+            circleStroke(canvas, x, y, 137f, CYAN, 8f);
+            circleStroke(canvas, x, y, 44f, CYAN, 6.5f);
+            line(canvas, x, y - 44f, x, y - 135f, CYAN, 7.5f);
+            line(canvas, x - 39f, y + 20f, x - 121f, y + 64f, CYAN, 7.5f);
+            line(canvas, x + 39f, y + 20f, x + 121f, y + 64f, CYAN, 7.5f);
+            label(canvas, "STEER", x, y + 190f, 19f, MUTED, faceBold,
                     UiCanvas.ALIGN_CENTER);
         } else if (controlMode == CONTROLS_SLIDER) {
             float left = steeringSliderLeft();
@@ -2901,52 +2968,61 @@ public final class HudOverlay {
             float y = steeringSliderY();
             float center = (left + right) * 0.5f;
             float thumb = center + sliderSteer * (right - left) * 0.5f;
-            round(canvas, 65f, h - 300f, 525f, h - 118f, 26f,
-                    UiCanvas.argb(153, 6, 26, 35));
-            label(canvas, "STEERING SLIDER", center, h - 251f, 23f, WHITE,
+            drawHudCard(canvas, 45f, h - 284f, 525f, h - 112f, 22f, CYAN);
+            label(canvas, "STEERING SLIDER", center, h - 242f, 20f, WHITE,
                     faceBold, UiCanvas.ALIGN_CENTER);
             round(canvas, left, y - 8f, right, y + 8f, 8f,
                     UiCanvas.argb(220, 72, 107, 113));
-            line(canvas, center, y - 25f, center, y + 25f, WHITE, 3f);
+            line(canvas, center, y - 24f, center, y + 24f, WHITE, 2.5f);
             if (sliderSteer != 0f) {
                 round(canvas, Math.min(center, thumb), y - 8f,
                         Math.max(center, thumb), y + 8f, 8f, CYAN);
             }
-            circle(canvas, thumb, y, 29f, CYAN);
-            circleStroke(canvas, thumb, y, 30f, WHITE, 2f);
+            circle(canvas, thumb, y, 28f, CYAN);
+            circleStroke(canvas, thumb, y, 29f, WHITE, 2f);
             label(canvas, "L", left - 24f, y + 8f, 18f, MUTED,
                     faceBold, UiCanvas.ALIGN_CENTER);
             label(canvas, "R", right + 24f, y + 8f, 18f, MUTED,
                     faceBold, UiCanvas.ALIGN_CENTER);
         } else {
-            round(canvas, 65f, h - 295f, 475f, h - 115f, 30f,
-                    UiCanvas.argb(137, 6, 26, 35));
-            label(canvas, "TILT TO STEER", 270f, h - 205f, 31f, WHITE,
+            // Tilt steering indicator: tucked neatly beside left shift buttons when sequential
+            float tiltL = manualGearbox ? 232f : 28f;
+            float tiltR = manualGearbox ? 520f : 386f;
+            float tiltT = h - 196f;
+            float tiltB = h - 86f;
+            float tiltCx = (tiltL + tiltR) * 0.5f;
+            drawHudCard(canvas, tiltL, tiltT, tiltR, tiltB, 18f, CYAN);
+            label(canvas, "TILT STEER", tiltCx, tiltT + 38f, 20f, WHITE,
                     faceBold, UiCanvas.ALIGN_CENTER);
-            meter(canvas, 135f, h - 165f, 405f, (tiltSteer + 1f) * 0.5f, CYAN);
+            slimMeter(canvas, tiltL + 26f, tiltT + 64f, tiltR - 26f,
+                    (tiltSteer + 1f) * 0.5f, CYAN);
+            line(canvas, tiltCx, tiltT + 58f, tiltCx, tiltT + 82f, WHITE, 2f);
         }
         control(canvas, brakeX(), h - 180f, 104f, "BRAKE", brakePressed, RED);
-        label(canvas, manualGearbox ? "STOP" : "REVERSE", brakeX(), h - 126f, 17f, WHITE,
+        label(canvas, manualGearbox ? "STOP" : "REVERSE", brakeX(), h - 126f, 16f, WHITE,
                 faceBold, UiCanvas.ALIGN_CENTER);
         control(canvas, gasX(), h - 180f, 119f, "GO", gasPressed, CYAN);
         control(canvas, w - 190f, h - 425f, 74f, parkingBrakeLatched ? "PARK" : "HB",
                 handbrakePressed || parkingBrakeLatched, parkingBrakeLatched ? RED : ORANGE);
         label(canvas, parkingBrakeLatched ? "PARKING BRAKE" : "HANDBRAKE",
-                w - 190f, h - 331f, 17f, parkingBrakeLatched ? RED : WHITE,
+                w - 190f, h - 333f, 15.5f, parkingBrakeLatched ? RED : MUTED,
                 faceBold, UiCanvas.ALIGN_CENTER);
         if (manualGearbox) {
-            float shiftX = shiftX();
-            control(canvas, shiftX, shiftUpY(), 76f, "UP", false, CYAN);
-            control(canvas, shiftX, shiftDownY(), 76f, "DOWN", false, ORANGE);
-            label(canvas, "SEQUENTIAL  R  N  1–6", shiftX, shiftUpY() - 103f,
-                    19f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+            float sx = shiftX();
+            float sr = shiftButtonRadius();
+            control(canvas, sx, shiftUpY(), sr, "UP", false, CYAN);
+            control(canvas, sx, shiftDownY(), sr, "DOWN", false, ORANGE);
+            label(canvas, "SHIFT", sx, shiftUpY() - sr - 14f,
+                    15.5f, MUTED, faceBold, UiCanvas.ALIGN_CENTER);
             if (shiftWarningSeconds > 0f) {
-                label(canvas, shiftWarning, shiftX, shiftDownY() + 109f,
-                        19f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
+                float warnX = controlMode == CONTROLS_TILT ? 376f : sx;
+                float warnY = controlMode == CONTROLS_TILT ? h - 216f : shiftUpY() - sr - 42f;
+                label(canvas, shiftWarning, warnX, warnY,
+                        18f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
             }
         }
-        label(canvas, "SWIPE CENTER TO ORBIT CAMERA", w * 0.5f, h - 29f,
-                19f, UiCanvas.argb(170, 236, 247, 249), face, UiCanvas.ALIGN_CENTER);
+        label(canvas, "SWIPE CENTER TO ORBIT CAMERA", w * 0.5f, h - 22f,
+                15f, UiCanvas.argb(120, 220, 238, 244), face, UiCanvas.ALIGN_CENTER);
     }
 
     private void drawGamepadDrivingHud(UiCanvas canvas, String shiftWarning,
@@ -3050,36 +3126,49 @@ public final class HudOverlay {
         }
     }
 
-    private void drawResetTopPill(UiCanvas canvas, float x) {
-        int bg = rewindingActive ? UiCanvas.argb(225, 110, 62, 12) : UiCanvas.argb(175, 15, 36, 44);
-        int border = (rewindingActive || resetButtonPressed) ? ORANGE : UiCanvas.argb(92, 45, 216, 222);
-        round(canvas, x, 37f, x + 156f, 96f, 18f, bg);
+    private void drawHudResetTopPill(UiCanvas canvas, float x, float pillW) {
+        int bg = rewindingActive ? UiCanvas.argb(225, 110, 62, 12) : UiCanvas.argb(178, 13, 33, 42);
+        int border = (rewindingActive || resetButtonPressed)
+                ? ORANGE : UiCanvas.argb(95, 132, 186, 198);
+        round(canvas, x, 24f, x + pillW, 82f, 14f, bg);
         if (resetButtonPressed && !rewindingActive && resetHoldProgress > 0.01f) {
-            float fillRight = x + 156f * clamp(resetHoldProgress, 0f, 1f);
-            round(canvas, x, 37f, Math.max(x + 18f, fillRight), 96f, 18f,
-                    UiCanvas.argb(140, 255, 172, 68));
+            float fillRight = x + pillW * clamp(resetHoldProgress, 0f, 1f);
+            round(canvas, x, 24f, Math.max(x + 14f, fillRight), 82f, 14f,
+                    UiCanvas.argb(145, 255, 172, 68));
         }
-        strokeRound(canvas, x, 37f, x + 156f, 96f, 18f, border,
-                (rewindingActive || resetButtonPressed) ? 2.6f : 2f);
-        label(canvas, rewindingActive ? "REWIND" : "RESET", x + 78f, 76f, 20f,
+        strokeRound(canvas, x, 24f, x + pillW, 82f, 14f, border,
+                (rewindingActive || resetButtonPressed) ? 2.4f : 1.5f);
+        label(canvas, rewindingActive ? "REWIND" : "RESET", x + pillW * 0.5f, 60f, 18.5f,
                 rewindingActive ? ORANGE : WHITE, faceBold, UiCanvas.ALIGN_CENTER);
     }
 
+    private void drawHudTopPill(UiCanvas canvas, float x, float pillW, String text, int color) {
+        int border = color == ORANGE ? UiCanvas.argb(120, 255, 172, 68)
+                : color == CYAN ? UiCanvas.argb(105, 45, 216, 222)
+                : UiCanvas.argb(95, 160, 198, 208);
+        round(canvas, x, 24f, x + pillW, 82f, 14f, UiCanvas.argb(178, 13, 33, 42));
+        strokeRound(canvas, x, 24f, x + pillW, 82f, 14f, border, 1.5f);
+        fill(canvas, x + 14f, 25f, x + pillW - 14f, 26.2f, UiCanvas.argb(38, 224, 248, 252));
+        label(canvas, text, x + pillW * 0.5f, 60f, 18.5f, color, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
     private void drawTopPill(UiCanvas canvas, float x, String text, int color) {
-        round(canvas, x, 37f, x + 156f, 96f, 18f, UiCanvas.argb(175, 15, 36, 44));
-        strokeRound(canvas, x, 37f, x + 156f, 96f, 18f,
-                UiCanvas.argb(92, 45, 216, 222), 2f);
-        label(canvas, text, x + 78f, 76f, 20f, color, faceBold, UiCanvas.ALIGN_CENTER);
+        int border = color == ORANGE ? UiCanvas.argb(120, 255, 172, 68)
+                : UiCanvas.argb(100, 45, 216, 222);
+        round(canvas, x, 37f, x + 156f, 96f, 16f, UiCanvas.argb(182, 13, 33, 42));
+        strokeRound(canvas, x, 37f, x + 156f, 96f, 16f, border, 1.8f);
+        label(canvas, text, x + 78f, 75f, 19.5f, color, faceBold, UiCanvas.ALIGN_CENTER);
     }
 
     private void control(UiCanvas canvas, float x, float y, float r, String text,
                          boolean pressed, int accent) {
-        circle(canvas, x, y, r, pressed ? UiCanvas.argb(205, 23, 75, 81) :
-                UiCanvas.argb(138, 8, 30, 39));
-        circleStroke(canvas, x, y, r - 3f, pressed ? WHITE : accent, pressed ? 7f : 4f);
-        label(canvas, text, x, y + (text.length() == 1 ? 22f : 11f),
-                text.length() == 1 ? 65f : 27f, pressed ? WHITE : accent,
-                faceBold, UiCanvas.ALIGN_CENTER);
+        circle(canvas, x, y, r, pressed ? UiCanvas.argb(215, 23, 75, 84) :
+                UiCanvas.argb(156, 7, 22, 31));
+        circleStroke(canvas, x, y, r - 10f, UiCanvas.argb(42, 220, 245, 250), 1.6f);
+        circleStroke(canvas, x, y, r - 2.5f, pressed ? WHITE : accent, pressed ? 6f : 3.5f);
+        label(canvas, text, x, y + (text.length() == 1 ? 21f : 10f),
+                text.length() == 1 ? 62f : (r < 74f ? 23f : 26f),
+                pressed ? WHITE : accent, faceBold, UiCanvas.ALIGN_CENTER);
     }
 
     private void menuButton(UiCanvas canvas, float l, float t, float r, float b,
@@ -3175,9 +3264,22 @@ public final class HudOverlay {
     private void meter(UiCanvas canvas, float left, float top, float right,
                        float value, int accent) {
         round(canvas, left, top, right, top + 18f, 9f,
-                UiCanvas.argb(192, 60, 84, 90));
+                UiCanvas.argb(192, 32, 54, 62));
         if (value > 0f) round(canvas, left, top,
                 left + (right - left) * clamp(value, 0f, 1f), top + 18f, 9f, accent);
+    }
+
+    private void slimMeter(UiCanvas canvas, float left, float top, float right,
+                           float value, int accent) {
+        float h = 12f;
+        round(canvas, left, top, right, top + h, 6f, UiCanvas.argb(200, 18, 38, 46));
+        strokeRound(canvas, left, top, right, top + h, 6f,
+                UiCanvas.argb(55, 144, 171, 181), 1f);
+        float clamped = clamp(value, 0f, 1f);
+        if (clamped > 0.005f) {
+            float fillR = Math.max(left + h, left + (right - left) * clamped);
+            round(canvas, left, top, fillR, top + h, 6f, accent);
+        }
     }
 
     public void onPointerDown(int id, float px, float py, int widthPx, int heightPx) {
@@ -3287,70 +3389,65 @@ public final class HudOverlay {
     private void touchGameDown(int id, float x, float y) {
         float w = canvasWidth;
         float h = canvasHeight;
-        if (y >= 30f && y <= 104f) {
-            if (between(x, 548f, 704f)) { menuClick(); actions.onMapRequested(); return; }
-            if (between(x, 730f, 886f)) { menuClick(); actions.onCameraViewReset(); return; }
-            if (between(x, w - 206f, w - 50f)) { menuClick(); actions.onMenuRequested(); return; }
-            if (between(x, w - 375f, w - 219f)) { menuClick(); actions.onPauseRequested(); return; }
-            if (between(x, w - 544f, w - 388f)) { menuClick(); actions.onCamera(); return; }
-            if (between(x, w - 713f, w - 557f)) {
+        if (y >= 16f && y <= 92f) {
+            if (between(x, 436f, 580f)) { menuClick(); actions.onMapRequested(); return; }
+            if (between(x, 594f, 756f)) { menuClick(); actions.onCameraViewReset(); return; }
+            if (between(x, w - 170f, w - 28f)) { menuClick(); actions.onMenuRequested(); return; }
+            if (between(x, w - 324f, w - 182f)) { menuClick(); actions.onPauseRequested(); return; }
+            if (between(x, w - 478f, w - 336f)) { menuClick(); actions.onCamera(); return; }
+            if (between(x, w - 632f, w - 490f)) {
                 boolean firstPress = !hasRole(ROLE_RESET);
                 pointers.put(id, ROLE_RESET);
                 if (firstPress) actions.onResetButtonDown();
                 return;
             }
-            if (between(x, w - 882f, w - 726f)) { menuClick(); actions.onRepair(); return; }
-            if (between(x, w - 1051f, w - 895f)) { menuClick(); actions.onReplayRequested(); return; }
+            if (between(x, w - 786f, w - 644f)) { menuClick(); actions.onRepair(); return; }
+            if (between(x, w - 940f, w - 798f)) { menuClick(); actions.onReplayRequested(); return; }
         }
-        if (in(x, y, w - 345f, 138f, w - 35f, 455f)) {
+        if (in(x, y, w - 314f, 112f, w - 14f, 398f)) {
             menuClick();
             actions.onMapRequested();
             return;
         }
         if (navigator != null && navigator.hasRoute()) {
-            float navL = Math.min(w - 367f - 340f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 22f);
-            if (in(x, y, navL, 138f, w - 367f, 292f)) {
+            float navL = Math.min(w - 330f - 330f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 18f);
+            if (in(x, y, navL, VIRTUAL_MIRROR_TOP, w - 330f, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H)) {
                 menuClick();
                 actions.onMapRequested();
                 return;
             }
         }
-        if (in(x, y, 590f, 150f, 800f, 192f)) {
+        if (in(x, y, 24f, 346f, 148f, 388f)) {
             menuClick();
             absEnabled = !absEnabled;
             actions.onAbsChanged(absEnabled);
             return;
         }
-        if (in(x, y, 590f, 198f, 800f, 240f)) {
+        if (in(x, y, 162f, 346f, 286f, 388f)) {
             menuClick();
             tractionControlEnabled = !tractionControlEnabled;
             actions.onTractionControlChanged(tractionControlEnabled);
             return;
         }
-        if (in(x, y, 590f, 246f, 800f, 288f)) {
+        if (in(x, y, 300f, 346f, 424f, 388f)) {
             menuClick();
             stabilityControlEnabled = !stabilityControlEnabled;
             actions.onStabilityControlChanged(stabilityControlEnabled);
             return;
         }
-        if (in(x, y, 578f, 316f, 812f, 394f)) {
+        if (in(x, y, 24f, 398f, 286f, 442f)) {
             boolean firstPress = !hasRole(ROLE_IGNITION);
             pointers.put(id, ROLE_IGNITION);
             if (firstPress) actions.onIgnitionButtonDown();
             return;
         }
-        if (in(x, y, 578f, 404f, 812f, 452f)) {
-            boolean latched;
-            synchronized (simulation) {
-                latched = simulation.car.parkingBrakeLatched;
-            }
-            if (latched) {
-                actions.onParkingBrakeToggle();
-                return;
-            }
+        if (in(x, y, 300f, 398f, 424f, 442f)) {
+            menuClick();
+            actions.onParkingBrakeToggle();
+            return;
         }
         if (renderer.isFreeCameraActive()) {
-            if (y > 115f && !hasRole(ROLE_ORBIT)) {
+            if (y > 96f && !hasRole(ROLE_ORBIT)) {
                 pointers.put(id, ROLE_ORBIT);
                 lastOrbitX = x;
                 lastOrbitY = y;
@@ -3359,7 +3456,7 @@ public final class HudOverlay {
             return;
         }
         if (controlMode == CONTROLS_GAMEPAD) {
-            if (y > 115f && !hasRole(ROLE_ORBIT)) {
+            if (y > 96f && !hasRole(ROLE_ORBIT)) {
                 pointers.put(id, ROLE_ORBIT);
                 lastOrbitX = x;
                 lastOrbitY = y;
@@ -3368,11 +3465,12 @@ public final class HudOverlay {
             return;
         }
         if (manualGearbox) {
-            if (distance(x, y, shiftX(), shiftUpY()) <= 87f) {
+            float hitR = shiftButtonRadius() + 12f;
+            if (distance(x, y, shiftX(), shiftUpY()) <= hitR) {
                 actions.onShiftRequested(1);
                 return;
             }
-            if (distance(x, y, shiftX(), shiftDownY()) <= 87f) {
+            if (distance(x, y, shiftX(), shiftDownY()) <= hitR) {
                 actions.onShiftRequested(-1);
                 return;
             }
@@ -3961,9 +4059,10 @@ public final class HudOverlay {
                 controlLayout == 2 ? 495f : 420f);
     }
 
-    private float shiftX() { return brakeX() - 230f; }
-    private float shiftUpY() { return canvasHeight - 510f; }
-    private float shiftDownY() { return canvasHeight - 305f; }
+    private float shiftButtonRadius() { return controlMode == CONTROLS_TILT ? 68f : 66f; }
+    private float shiftX() { return controlMode == CONTROLS_TILT ? 136f : brakeX(); }
+    private float shiftUpY() { return controlMode == CONTROLS_TILT ? canvasHeight - 306f : canvasHeight - 538f; }
+    private float shiftDownY() { return controlMode == CONTROLS_TILT ? canvasHeight - 140f : canvasHeight - 378f; }
 
     private static String cameraName(int mode) {
         switch (mode) {
