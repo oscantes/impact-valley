@@ -373,6 +373,29 @@ public final class Simulation {
         private float vx, vy, vz;
         private float yawRate, pitchRate, rollRate, steerAngle;
         private float bodyImpactCooldown, debrisImpactCooldown, shiftCooldown;
+        /** Pre-step pose from the latest fixed physics tick for smooth display interpolation. */
+        public float renderPrevX, renderPrevY, renderPrevZ, renderPrevYaw, renderPrevPitch, renderPrevRoll;
+        public boolean renderPrevValid;
+
+        void captureRenderPrev() {
+            renderPrevX = x;
+            renderPrevY = y;
+            renderPrevZ = z;
+            renderPrevYaw = yaw;
+            renderPrevPitch = pitch;
+            renderPrevRoll = roll;
+            renderPrevValid = true;
+        }
+
+        void invalidateRenderPrev() {
+            renderPrevX = x;
+            renderPrevY = y;
+            renderPrevZ = z;
+            renderPrevYaw = yaw;
+            renderPrevPitch = pitch;
+            renderPrevRoll = roll;
+            renderPrevValid = false;
+        }
 
         /** Smoothly samples the 3D structural cage at a body mesh vertex. */
         public void sampleStructuralDisplacement(float lx, float ly, float lz, float[] out, int offset) {
@@ -419,6 +442,9 @@ public final class Simulation {
     /** A route-following sedan with velocity and persistent collision damage. */
     public static final class TrafficCar {
         public float x, y, z, yaw, speedKmh, damage, wheelSpin;
+        /** Pre-step pose from the latest fixed physics tick for smooth display interpolation. */
+        public float renderPrevX, renderPrevY, renderPrevZ, renderPrevYaw, renderPrevWheelSpin;
+        public boolean renderPrevValid;
         public int paintIndex;
         public boolean active = true;
         /** Updated at the physics rate, so brake lamps do not depend on display refresh. */
@@ -467,6 +493,25 @@ public final class Simulation {
             brakeLightSeconds = 0f;
             waypoint = startWaypoint;
             active = true;
+            invalidateRenderPrev();
+        }
+
+        void captureRenderPrev() {
+            renderPrevX = x;
+            renderPrevY = y;
+            renderPrevZ = z;
+            renderPrevYaw = yaw;
+            renderPrevWheelSpin = wheelSpin;
+            renderPrevValid = true;
+        }
+
+        void invalidateRenderPrev() {
+            renderPrevX = x;
+            renderPrevY = y;
+            renderPrevZ = z;
+            renderPrevYaw = yaw;
+            renderPrevWheelSpin = wheelSpin;
+            renderPrevValid = false;
         }
 
         private void updateBrakeLight(float previousSpeedKmh, float previousX,
@@ -853,12 +898,14 @@ public final class Simulation {
         car.z = keepZ;
         car.y = RoadNetwork.drivingSurfaceHeight(keepX, keepZ, keepY) + 1.075f;
         car.yaw = keepYaw;
+        car.invalidateRenderPrev();
     }
 
     private void resetCarState() {
         car.x = 0f;
         car.z = 15f;
         car.y = terrainHeight(car.x, car.z) + 1.075f;
+        car.invalidateRenderPrev();
         car.yaw = car.pitch = car.roll = 0f;
         car.vx = car.vy = car.vz = 0f;
         car.yawRate = car.pitchRate = car.rollRate = car.steerAngle = 0f;
@@ -1029,6 +1076,15 @@ public final class Simulation {
     public void step(float dt, Controls controls) {
         if (!(dt > 0f) || Float.isNaN(dt)) return;
         dt = Math.min(dt, 0.05f);
+        car.captureRenderPrev();
+        for (TrafficCar traffic : trafficCars) {
+            if (traffic.active) traffic.captureRenderPrev();
+            else traffic.renderPrevValid = false;
+        }
+        for (RemotePlayer remote : remotePlayers) {
+            if (remote.active) remote.captureRenderPrev();
+            else remote.renderPrevValid = false;
+        }
         weather.step(dt);
         int slices = Math.max(1, (int) Math.ceil(dt * 120f));
         float h = dt / slices;

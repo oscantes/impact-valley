@@ -62,6 +62,61 @@ final class CameraPoseModel {
         }
     }
 
+    /**
+     * Authoritative 1-step interval supplied directly by the fixed-step simulation
+     * so the player car, camera, and every AI/remote car interpolate over the exact
+     * same physics interval even if a frame executes two physics steps.
+     */
+    void captureInterval(float prevX, float prevY, float prevZ,
+                         float prevYaw, float prevPitch, float prevRoll,
+                         float x, float y, float z,
+                         float yaw, float pitch, float roll,
+                         boolean prevValid) {
+        current.set(x, y, z, yaw, pitch, roll);
+        if (!prevValid || isTeleport(prevX, prevY, prevZ, prevYaw, x, y, z, yaw)) {
+            previous.set(current);
+        } else {
+            previous.set(prevX, prevY, prevZ, prevYaw, prevPitch, prevRoll);
+        }
+        ready = true;
+    }
+
+    static boolean isTeleport(float prevX, float prevY, float prevZ, float prevYaw,
+                              float x, float y, float z, float yaw) {
+        float dx = x - prevX;
+        float dy = y - prevY;
+        float dz = z - prevZ;
+        return dx * dx + dy * dy + dz * dz > 36f
+                || Math.abs(shortestAngle(prevYaw, yaw)) > 1.65f;
+    }
+
+    /**
+     * Interpolates a moving traffic or remote vehicle across the latest physics
+     * interval using the same sub-frame fraction as the player car and camera.
+     * Snaps cleanly on spawn, recycle, or teleport.
+     */
+    static void interpolateActorPose(float prevX, float prevY, float prevZ,
+                                     float prevYaw, float prevWheelSpin,
+                                     float x, float y, float z,
+                                     float yaw, float wheelSpin,
+                                     boolean prevValid, float fraction,
+                                     float[] outPose) {
+        if (!prevValid || isTeleport(prevX, prevY, prevZ, prevYaw, x, y, z, yaw)) {
+            outPose[0] = x;
+            outPose[1] = y;
+            outPose[2] = z;
+            outPose[3] = yaw;
+            outPose[4] = wheelSpin;
+            return;
+        }
+        float t = clamp(fraction, 0f, 1f);
+        outPose[0] = lerp(prevX, x, t);
+        outPose[1] = lerp(prevY, y, t);
+        outPose[2] = lerp(prevZ, z, t);
+        outPose[3] = prevYaw + shortestAngle(prevYaw, yaw) * t;
+        outPose[4] = lerp(prevWheelSpin, wheelSpin, t);
+    }
+
     void sample(float fraction, Pose output) {
         float t = clamp(fraction, 0f, 1f);
         output.set(

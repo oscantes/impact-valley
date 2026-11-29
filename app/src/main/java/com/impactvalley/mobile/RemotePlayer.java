@@ -15,6 +15,11 @@ public final class RemotePlayer {
     public float steer;
     public float wheelSpin;
     public float speedKmh;
+    /** Pre-step pose from the latest fixed physics tick for smooth display interpolation. */
+    public float renderPrevX, renderPrevY, renderPrevZ;
+    public float renderPrevYaw, renderPrevPitch, renderPrevRoll;
+    public float renderPrevSteer, renderPrevWheelSpin;
+    public boolean renderPrevValid;
 
     // Latest network snapshot target
     public float targetX, targetY, targetZ;
@@ -54,6 +59,31 @@ public final class RemotePlayer {
         headlights = false;
         timeSincePacket = 0f;
         bumpCooldown = 0f;
+        invalidateRenderPrev();
+    }
+
+    public void captureRenderPrev() {
+        renderPrevX = x;
+        renderPrevY = y;
+        renderPrevZ = z;
+        renderPrevYaw = yaw;
+        renderPrevPitch = pitch;
+        renderPrevRoll = roll;
+        renderPrevSteer = steer;
+        renderPrevWheelSpin = wheelSpin;
+        renderPrevValid = true;
+    }
+
+    public void invalidateRenderPrev() {
+        renderPrevX = x;
+        renderPrevY = y;
+        renderPrevZ = z;
+        renderPrevYaw = yaw;
+        renderPrevPitch = pitch;
+        renderPrevRoll = roll;
+        renderPrevSteer = steer;
+        renderPrevWheelSpin = wheelSpin;
+        renderPrevValid = false;
     }
 
     public void applyNetworkState(String peerId, String playerName,
@@ -100,6 +130,7 @@ public final class RemotePlayer {
             this.pitch = npitch;
             this.roll = nroll;
             this.steer = nsteer;
+            invalidateRenderPrev();
         }
     }
 

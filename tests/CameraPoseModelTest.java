@@ -12,6 +12,7 @@ public final class CameraPoseModelTest {
         chaseOrbitKeepsTheCarAtItsCenter();
         followRigKeepsCarCenteredAtHighSpeed();
         freeRigDetachesAndFliesAlongViewBasis();
+        actorInterpolationMatchesPlayerIntervalAndSnapsOnRecycle();
         System.out.println("Camera pose model tests passed");
     }
 
@@ -193,6 +194,35 @@ public final class CameraPoseModelTest {
         rig.rotate(0f, 5f);
         check(rig.pitch <= CameraPoseModel.FreeRig.MAX_PITCH + 1e-4f,
                 "free cam pitch must clamp below vertical pole");
+    }
+
+    private static void actorInterpolationMatchesPlayerIntervalAndSnapsOnRecycle() {
+        CameraPoseModel playerModel = new CameraPoseModel();
+        CameraPoseModel.Pose playerDrawn = new CameraPoseModel.Pose();
+        float[] npcDrawn = new float[5];
+
+        // Side-by-side cars moving at identical speed (30 m/s -> 0.5m per 60 Hz step)
+        playerModel.captureInterval(0f, 1.075f, 0f, 0f, 0f, 0f,
+                0f, 1.075f, -0.5f, 0f, 0f, 0f, true);
+        for (float t : new float[]{0f, 0.25f, 0.5f, 0.75f, 1f}) {
+            playerModel.sample(t, playerDrawn);
+            CameraPoseModel.interpolateActorPose(
+                    3.2f, 1.075f, 0f, 3.10f, 10f,
+                    3.2f, 1.075f, -0.5f, -3.10f, 11.4f,
+                    true, t, npcDrawn);
+            close(npcDrawn[2] - playerDrawn.z, 0f,
+                    "moving traffic car must have zero longitudinal jitter relative to player at t=" + t);
+            check(Math.abs(npcDrawn[3]) > 3f,
+                    "traffic yaw interpolation must follow short path across +/-pi");
+        }
+        close(npcDrawn[4], 11.4f, "wheelSpin reaches latest tick at t=1");
+
+        // Highway recycle teleport (> 6m jump) must snap cleanly instead of streaking
+        CameraPoseModel.interpolateActorPose(
+                3f, 1.075f, -450f, 0f, 50f,
+                3f, 1.075f, 380f, 0f, 51f,
+                true, 0.5f, npcDrawn);
+        close(npcDrawn[2], 380f, "recycled traffic car must snap immediately");
     }
 
     private static void chaseOrbitKeepsTheCarAtItsCenter() {
