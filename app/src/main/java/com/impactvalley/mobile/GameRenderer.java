@@ -166,6 +166,9 @@ public final class GameRenderer {
     private float[] nodeState = new float[0];
     private boolean nodeStateValid;
     private float carX, carY, carZ, carYaw, carPitch, carRoll, speed, rpm, visualSteer;
+    private float carPrevX, carPrevY, carPrevZ, carPrevYaw, carPrevPitch, carPrevRoll;
+    private boolean carPrevValid;
+    private final float[] actorInterpPose = new float[5];
     private int gear;
     private float glassDamage, frontBumperDamage, rearBumperDamage, aeroDamage;
     private final float[] detachedPartPose =
@@ -196,6 +199,8 @@ public final class GameRenderer {
     private static final class RemoteSnapshot {
         boolean active;
         float x, y, z, yaw, pitch, roll, steer, wheelSpin, damage;
+        float prevX, prevY, prevZ, prevYaw, prevPitch, prevRoll, prevSteer, prevWheelSpin;
+        boolean prevValid;
         int vehicleType, paintIndex, detachedMask;
         boolean brakeLight, headlights;
     }
@@ -238,7 +243,15 @@ public final class GameRenderer {
     private int skidCursor, particleCursor, effectRandom = 0x25C6B5D1;
     private float effectTime, previousEffectCarX, previousEffectCarZ;
     private boolean previousEffectCarValid;
-    private EffectMesh skidMesh, particleMesh, weatherMesh, windshieldMesh;
+    private EffectMesh skidMesh, particleMesh, weatherMesh, windshieldMesh, navMesh;
+    private volatile RouteNavigator routeNavigator;
+    private final float[] navPtsX = new float[128];
+    private final float[] navPtsY = new float[128];
+    private final float[] navPtsZ = new float[128];
+    private int navPointCount;
+    private boolean navActive;
+    private boolean navArrived;
+    private float navDestX, navDestY, navDestZ;
 
     public GameRenderer(Simulation simulation, GlApi gl) {
         this.gl = gl;
@@ -251,6 +264,11 @@ public final class GameRenderer {
     public void setReplayBuffer(ReplayBuffer replay) {
         replayBuffer = replay;
         replayFrame = replay == null ? null : replay.newFrame();
+    }
+
+    /** Shares the live road-graph route navigator for 3D road guidance chevrons and trail. */
+    public void setRouteNavigator(RouteNavigator navigator) {
+        routeNavigator = navigator;
     }
 
     public void nextCamera() {
@@ -506,6 +524,7 @@ public final class GameRenderer {
         particleMesh = new EffectMesh(gl, MAX_PARTICLES * 6);
         weatherMesh = new EffectMesh(gl, MAX_WEATHER_QUADS * 6);
         windshieldMesh = new EffectMesh(gl, 96 * 3 * 6);
+        navMesh = new EffectMesh(gl, 768 * 6);
         clearEffects();
         weatherVisualTime = 0f;
         wiperPhase = wiperAmplitude = 0f;
@@ -588,13 +607,17 @@ public final class GameRenderer {
         previousFrameNanos = now;
         snapshot();
         int requestedPoseReset = poseResetGeneration;
-        if (requestedPoseReset != appliedPoseResetGeneration) {
+        boolean poseReset = requestedPoseReset != appliedPoseResetGeneration;
+        if (poseReset) {
             poseModel.reset();
             cameraReady = false;
             appliedPoseResetGeneration = requestedPoseReset;
         }
         if (!snapshotIsReplay) {
-            poseModel.capture(carX, carY, carZ, carYaw, carPitch, carRoll, now);
+            poseModel.captureInterval(carPrevX, carPrevY, carPrevZ,
+                    carPrevYaw, carPrevPitch, carPrevRoll,
+                    carX, carY, carZ, carYaw, carPitch, carRoll,
+                    !poseReset && carPrevValid);
             poseModel.sample(snapshotInterpolation, renderPose);
             carX = renderPose.x;
             carY = renderPose.y;
@@ -602,6 +625,40 @@ public final class GameRenderer {
             carYaw = renderPose.yaw;
             carPitch = renderPose.pitch;
             carRoll = renderPose.roll;
+            for (TrafficSnapshot npc : traffic) {
+                if (!npc.active) continue;
+                CameraPoseModel.interpolateActorPose(
+                        npc.prevX, npc.prevY, npc.prevZ, npc.prevYaw, npc.prevWheelSpin,
+                        npc.x, npc.y, npc.z, npc.yaw, npc.wheelSpin,
+                        !poseReset && npc.prevValid, snapshotInterpolation, actorInterpPose);
+                npc.x = actorInterpPose[0];
+                npc.y = actorInterpPose[1];
+                npc.z = actorInterpPose[2];
+                npc.yaw = actorInterpPose[3];
+                npc.wheelSpin = actorInterpPose[4];
+            }
+            for (RemoteSnapshot remote : remotes) {
+                if (!remote.active) continue;
+                boolean valid = !poseReset && remote.prevValid
+                        && !CameraPoseModel.isTeleport(
+                        remote.prevX, remote.prevY, remote.prevZ, remote.prevYaw,
+                        remote.x, remote.y, remote.z, remote.yaw);
+                if (valid) {
+                    float t = clamp(snapshotInterpolation, 0f, 1f);
+                    remote.x = remote.prevX + (remote.x - remote.prevX) * t;
+                    remote.y = remote.prevY + (remote.y - remote.prevY) * t;
+                    remote.z = remote.prevZ + (remote.z - remote.prevZ) * t;
+                    remote.yaw = remote.prevYaw
+                            + CameraPoseModel.shortestAngle(remote.prevYaw, remote.yaw) * t;
+                    remote.pitch = remote.prevPitch
+                            + CameraPoseModel.shortestAngle(remote.prevPitch, remote.pitch) * t;
+                    remote.roll = remote.prevRoll
+                            + CameraPoseModel.shortestAngle(remote.prevRoll, remote.roll) * t;
+                    remote.steer = remote.prevSteer + (remote.steer - remote.prevSteer) * t;
+                    remote.wheelSpin = remote.prevWheelSpin
+                            + (remote.wheelSpin - remote.prevWheelSpin) * t;
+                }
+            }
         }
         float focusX = carX;
         float focusZ = carZ;
@@ -620,6 +677,7 @@ public final class GameRenderer {
         prepareEffectMeshes();
         prepareWeatherMesh();
         prepareWindshieldMesh(dt);
+        prepareNavMesh();
         float storm = clamp(weatherCloud * .56f + weatherRain * .42f, 0f, 1f);
         float daylight = clamp((weatherLight - .10f) / .58f, 0f, 1f);
         float horizonR = mix(.018f, .69f - .29f * storm, daylight);
@@ -666,6 +724,13 @@ public final class GameRenderer {
         draw(details, model, 1f, 1f, 1f);
         drawCityChunks(model, focusX, focusZ, 860f);
         drawEffects(skidMesh);
+        if (navMesh != null && navMesh.count > 0) {
+            gl.glDepthMask(false);
+            gl.glUniform1f(uLight, Math.max(weatherLight, 1.38f));
+            drawEffects(navMesh);
+            gl.glUniform1f(uLight, weatherLight);
+            gl.glDepthMask(true);
+        }
         for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
             Simulation.Obstacle obstacle = Simulation.OBSTACLES[i];
             if (!obstacleActive[i]) continue;
@@ -869,6 +934,9 @@ public final class GameRenderer {
             }
             carX = (float) car.x; carY = (float) car.y; carZ = (float) car.z;
             carYaw = (float) car.yaw; carPitch = (float) car.pitch; carRoll = (float) car.roll;
+            carPrevX = car.renderPrevX; carPrevY = car.renderPrevY; carPrevZ = car.renderPrevZ;
+            carPrevYaw = car.renderPrevYaw; carPrevPitch = car.renderPrevPitch;
+            carPrevRoll = car.renderPrevRoll; carPrevValid = car.renderPrevValid;
             speed = (float) car.speedKmh;
             rpm = (float) car.rpm;
             gear = car.gear;
@@ -912,6 +980,35 @@ public final class GameRenderer {
                 obstacleActive[i] = obstacle.active;
                 obstacleIntegrity[i] = obstacle.integrity;
             }
+            RouteNavigator nav = routeNavigator;
+            if (nav != null && nav.hasRoute()) {
+                navActive = true;
+                navArrived = nav.hasArrived();
+                navDestX = nav.destinationX();
+                navDestY = nav.destinationY();
+                navDestZ = nav.destinationZ();
+                int wpCount = nav.waypointCount();
+                int startIdx = Math.max(0, nav.nextWaypointIndex() - 1);
+                int copied = 0;
+                for (int i = startIdx; i < wpCount && copied < navPtsX.length - 1; i++) {
+                    navPtsX[copied] = nav.waypointX(i);
+                    navPtsY[copied] = nav.waypointY(i);
+                    navPtsZ[copied] = nav.waypointZ(i);
+                    copied++;
+                }
+                if (copied == 0 || Math.hypot(navPtsX[copied - 1] - navDestX,
+                        navPtsZ[copied - 1] - navDestZ) > 3f) {
+                    navPtsX[copied] = navDestX;
+                    navPtsY[copied] = navDestY;
+                    navPtsZ[copied] = navDestZ;
+                    copied++;
+                }
+                navPointCount = copied;
+            } else {
+                navActive = false;
+                navArrived = false;
+                navPointCount = 0;
+            }
             if (traffic.length != simulation.trafficCars.length) {
                 traffic = new TrafficSnapshot[simulation.trafficCars.length];
                 for (int i = 0; i < traffic.length; i++) traffic[i] = new TrafficSnapshot();
@@ -925,6 +1022,10 @@ public final class GameRenderer {
                 destination.damage = source.damage; destination.active = source.active;
                 destination.brakeLight = source.brakeLight;
                 destination.racing = source.racing;
+                destination.prevX = source.renderPrevX; destination.prevY = source.renderPrevY;
+                destination.prevZ = source.renderPrevZ; destination.prevYaw = source.renderPrevYaw;
+                destination.prevWheelSpin = source.renderPrevWheelSpin;
+                destination.prevValid = source.renderPrevValid;
             }
             for (int i = 0; i < remotes.length && i < simulation.remotePlayers.length; i++) {
                 RemotePlayer src = simulation.remotePlayers[i];
@@ -934,6 +1035,10 @@ public final class GameRenderer {
                 dst.x = src.x; dst.y = src.y; dst.z = src.z;
                 dst.yaw = src.yaw; dst.pitch = src.pitch; dst.roll = src.roll;
                 dst.steer = src.steer; dst.wheelSpin = src.wheelSpin;
+                dst.prevX = src.renderPrevX; dst.prevY = src.renderPrevY; dst.prevZ = src.renderPrevZ;
+                dst.prevYaw = src.renderPrevYaw; dst.prevPitch = src.renderPrevPitch;
+                dst.prevRoll = src.renderPrevRoll; dst.prevSteer = src.renderPrevSteer;
+                dst.prevWheelSpin = src.renderPrevWheelSpin; dst.prevValid = src.renderPrevValid;
                 dst.vehicleType = src.vehicleType; dst.paintIndex = src.paintIndex;
                 dst.detachedMask = src.detachedMask; dst.damage = src.damage;
                 dst.brakeLight = src.brakeLight; dst.headlights = src.headlights;
@@ -2056,6 +2161,178 @@ public final class GameRenderer {
         gl.glBindVertexArray(0);
     }
 
+    /** Builds BeamNG-style 3D road GPS ribbon, animated forward chevrons, and destination beacon. */
+    private void prepareNavMesh() {
+        if (navMesh == null) return;
+        navMesh.begin();
+        if (!navActive || navPointCount < 1 || snapshotIsReplay) return;
+
+        final float maxTrailDist = 225f;
+        final float ribbonHalfW = 0.92f;
+        final float chevronSpacing = 14f;
+        final float chevronPhase = (weatherVisualTime * 12f) % chevronSpacing;
+        float distAlong = 0f;
+        float nextChevronAt = chevronPhase;
+
+        if (!navArrived) {
+            // Start visually just ahead of the car toward the first upcoming waypoint,
+            // then follow every road-graph segment along the route.
+            int firstTarget = navPointCount > 1 ? 1 : 0;
+            float prevX = carX;
+            float prevY = carY - 1.075f;
+            float prevZ = carZ;
+            // If we are very close to segment [0 -> 1], project onto it so the ribbon stays centered on the road.
+            if (navPointCount >= 2) {
+                float sdx = navPtsX[1] - navPtsX[0];
+                float sdz = navPtsZ[1] - navPtsZ[0];
+                float len2 = sdx * sdx + sdz * sdz;
+                if (len2 > 1f) {
+                    float t = clamp(((carX - navPtsX[0]) * sdx + (carZ - navPtsZ[0]) * sdz) / len2, 0f, 1f);
+                    float px = navPtsX[0] + sdx * t;
+                    float pz = navPtsZ[0] + sdz * t;
+                    if (Math.hypot(carX - px, carZ - pz) < 18f) {
+                        prevX = px;
+                        prevY = navPtsY[0] + (navPtsY[1] - navPtsY[0]) * t;
+                        prevZ = pz;
+                    }
+                }
+            }
+
+            for (int seg = firstTarget; seg < navPointCount && distAlong < maxTrailDist; seg++) {
+                float x1 = navPtsX[seg];
+                float y1 = navPtsY[seg];
+                float z1 = navPtsZ[seg];
+                float dx = x1 - prevX;
+                float dz = z1 - prevZ;
+                float segLen = (float) Math.hypot(dx, dz);
+                if (segLen < 0.5f) {
+                    prevX = x1; prevY = y1; prevZ = z1;
+                    continue;
+                }
+                float dirX = dx / segLen;
+                float dirZ = dz / segLen;
+                float perpX = -dirZ;
+                float perpZ = dirX;
+                int steps = Math.max(1, (int) Math.ceil(segLen / 8.5f));
+                float stepLen = segLen / steps;
+                for (int s = 0; s < steps && distAlong < maxTrailDist; s++) {
+                    float t0 = s / (float) steps;
+                    float t1 = (s + 1) / (float) steps;
+                    float ax = prevX + dx * t0;
+                    float az = prevZ + dz * t0;
+                    float ayHint = prevY + (y1 - prevY) * t0 + 1.075f;
+                    float bx = prevX + dx * t1;
+                    float bz = prevZ + dz * t1;
+                    float byHint = prevY + (y1 - prevY) * t1 + 1.075f;
+
+                    float segMidDist = distAlong + stepLen * 0.5f;
+                    float fade = clamp(1f - segMidDist / maxTrailDist, 0.12f, 1f);
+                    if (segMidDist > 3.2f) {
+                        float ay = RoadNetwork.drivingSurfaceHeight(ax, az, ayHint) + 0.085f;
+                        float by = RoadNetwork.drivingSurfaceHeight(bx, bz, byHint) + 0.085f;
+                        navMesh.quad(
+                                ax - perpX * ribbonHalfW, ay, az - perpZ * ribbonHalfW,
+                                ax + perpX * ribbonHalfW, ay, az + perpZ * ribbonHalfW,
+                                bx + perpX * ribbonHalfW, by, bz + perpZ * ribbonHalfW,
+                                bx - perpX * ribbonHalfW, by, bz - perpZ * ribbonHalfW,
+                                0xFF2DD8DE, 0.36f * fade, 0.25f);
+                    }
+
+                    // Place animated glowing directional chevrons along the segment.
+                    while (nextChevronAt < distAlong + stepLen) {
+                        float localDist = nextChevronAt - distAlong;
+                        if (nextChevronAt > 5.0f && nextChevronAt < maxTrailDist - 4f) {
+                            float ct = (s * stepLen + localDist) / segLen;
+                            float cx = prevX + dx * ct;
+                            float cz = prevZ + dz * ct;
+                            float cHint = prevY + (y1 - prevY) * ct + 1.075f;
+                            float cFade = clamp(1f - nextChevronAt / maxTrailDist, 0.18f, 1f);
+                            addRoadChevron(cx, cz, cHint, dirX, dirZ, perpX, perpZ, cFade);
+                        }
+                        nextChevronAt += chevronSpacing;
+                    }
+                    distAlong += stepLen;
+                }
+                prevX = x1; prevY = y1; prevZ = z1;
+            }
+        }
+
+        // Destination ground ring and tall vertical beacon when within view range.
+        float destDist = (float) Math.hypot(navDestX - carX, navDestZ - carZ);
+        if (destDist < 260f) {
+            float pulse = 0.85f + 0.15f * (float) Math.sin(weatherVisualTime * 4.5f);
+            float baseY = RoadNetwork.drivingSurfaceHeight(navDestX, navDestZ, navDestY + 1.075f);
+            float innerR = 3.2f * pulse;
+            float outerR = 4.6f * pulse;
+            int ringColor = navArrived ? 0xFF52F29B : 0xFFFFAC44;
+            int segments = 16;
+            for (int i = 0; i < segments; i++) {
+                float a0 = (float) (i * 2.0 * Math.PI / segments);
+                float a1 = (float) ((i + 1) * 2.0 * Math.PI / segments);
+                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+                float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+                navMesh.quad(
+                        navDestX + c0 * innerR, baseY + 0.12f, navDestZ + s0 * innerR,
+                        navDestX + c0 * outerR, baseY + 0.12f, navDestZ + s0 * outerR,
+                        navDestX + c1 * outerR, baseY + 0.12f, navDestZ + s1 * outerR,
+                        navDestX + c1 * innerR, baseY + 0.12f, navDestZ + s1 * innerR,
+                        ringColor, 0.82f, 0.45f);
+            }
+            // Translucent vertical light pillar for easy long-range landmark spotting.
+            float pillarR = 0.85f;
+            float pillarH = 19f;
+            int sides = 6;
+            for (int i = 0; i < sides; i++) {
+                float a0 = (float) (i * 2.0 * Math.PI / sides);
+                float a1 = (float) ((i + 1) * 2.0 * Math.PI / sides);
+                float x0 = navDestX + (float) Math.cos(a0) * pillarR;
+                float z0 = navDestZ + (float) Math.sin(a0) * pillarR;
+                float x1 = navDestX + (float) Math.cos(a1) * pillarR;
+                float z1 = navDestZ + (float) Math.sin(a1) * pillarR;
+                navMesh.quad(
+                        x0, baseY + 0.15f, z0,
+                        x1, baseY + 0.15f, z1,
+                        x1, baseY + pillarH, z1,
+                        x0, baseY + pillarH, z0,
+                        ringColor, 0.24f, 0.3f);
+            }
+        }
+
+        navMesh.upload();
+    }
+
+    private void addRoadChevron(float cx, float cz, float yHint,
+                                float dirX, float dirZ, float perpX, float perpZ,
+                                float fade) {
+        float halfSpan = 1.45f;
+        float tipFwd = 1.25f;
+        float tailBack = 0.75f;
+        float armThick = 0.56f;
+
+        float tipX = cx + dirX * tipFwd;
+        float tipZ = cz + dirZ * tipFwd;
+        float innerTipX = cx + dirX * (tipFwd - armThick * 1.15f);
+        float innerTipZ = cz + dirZ * (tipFwd - armThick * 1.15f);
+
+        float tipY = RoadNetwork.drivingSurfaceHeight(tipX, tipZ, yHint) + 0.125f;
+        float innerTipY = RoadNetwork.drivingSurfaceHeight(innerTipX, innerTipZ, yHint) + 0.125f;
+
+        for (float side : new float[]{-1f, 1f}) {
+            float wingOutX = cx - dirX * tailBack + perpX * (side * halfSpan);
+            float wingOutZ = cz - dirZ * tailBack + perpZ * (side * halfSpan);
+            float wingInX = cx - dirX * (tailBack + armThick) + perpX * (side * (halfSpan - armThick * 0.6f));
+            float wingInZ = cz - dirZ * (tailBack + armThick) + perpZ * (side * (halfSpan - armThick * 0.6f));
+            float outY = RoadNetwork.drivingSurfaceHeight(wingOutX, wingOutZ, yHint) + 0.125f;
+            float inY = RoadNetwork.drivingSurfaceHeight(wingInX, wingInZ, yHint) + 0.125f;
+            navMesh.quad(
+                    tipX, tipY, tipZ,
+                    wingOutX, outY, wingOutZ,
+                    wingInX, inY, wingInZ,
+                    innerTipX, innerTipY, innerTipZ,
+                    0xFF9BF9FC, 0.86f * fade, 0.65f);
+        }
+    }
+
     /** A single depth-free sky triangle keeps clouds behind every world mesh. */
     private void drawSky(float horizonR, float horizonG, float horizonB) {
         drawSkyWithView(horizonR, horizonG, horizonB,
@@ -2472,8 +2749,9 @@ public final class GameRenderer {
     /** Immutable for the GL frame after copying mutable physics fields under the sim lock. */
     private static final class TrafficSnapshot {
         float x, y, z, yaw, speedKmh, wheelSpin, damage;
+        float prevX, prevY, prevZ, prevYaw, prevWheelSpin;
         int paintIndex;
-        boolean active, brakeLight, racing;
+        boolean active, brakeLight, racing, prevValid;
     }
 
     private static final class SkidSegment {

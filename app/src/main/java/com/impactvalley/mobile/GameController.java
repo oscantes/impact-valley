@@ -79,7 +79,6 @@ public final class GameController implements HudOverlay.Actions {
     private final VehicleRewindBuffer.Sample rewindSample = new VehicleRewindBuffer.Sample();
     private boolean replayRunning;
     private boolean replayReturnToPause;
-    private boolean routeReturnToPause;
 
     private final VehicleSetup vehicleSetup;
     private final ControlBindings bindings = new ControlBindings();
@@ -155,6 +154,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setGaragePresets(garagePresets);
         overlay.setChallenges(challenges);
         overlay.setRouteNavigator(navigator);
+        renderer.setRouteNavigator(navigator);
         overlay.setDamageReport(damageReport);
         bindings.load(preferences);
         overlay.setControlBindings(bindings);
@@ -850,7 +850,8 @@ public final class GameController implements HudOverlay.Actions {
             accumulator = 0f;
         }
         synchronized (simulation) {
-            renderer.renderInterpolation = overlay.isDriving() && previousFrameNanos != 0L
+            renderer.renderInterpolation = overlay.isDriving()
+                    && previousFrameNanos != 0L && !rewindingActive
                     ? clamp(accumulator / FIXED_STEP, 0f, 1f) : 1f;
         }
         previousFrameNanos = frameTimeNanos;
@@ -1090,8 +1091,6 @@ public final class GameController implements HudOverlay.Actions {
     public void handleBackNavigation() {
         if (overlay.isReplaying()) {
             onReplayExitRequested();
-        } else if (overlay.isOnRouteMenu()) {
-            onRouteMenuClosed();
         } else if (overlay.isOnDamageMenu()) {
             onDamageClosed();
         } else if (overlay.isDriving()) {
@@ -1109,7 +1108,7 @@ public final class GameController implements HudOverlay.Actions {
         } else if (overlay.isOnSettings()) {
             overlay.closeSettings();
         } else if (overlay.isOnMap()) {
-            overlay.closeMap();
+            onMapClosed();
         } else if (overlay.isOnChallenges()) {
             overlay.closeChallenges();
         } else if (!overlay.isOnMainMenu()) {
@@ -1243,35 +1242,44 @@ public final class GameController implements HudOverlay.Actions {
         overlay.showPauseMenu();
         if (audio != null) audio.pause();
     }
-    @Override public void onRouteRequested() {
-        routeReturnToPause = overlay.isPaused();
-        keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
-        overlay.showRouteMenu();
+    @Override public void onMapRequested() {
+        releaseTransientControls();
+        overlay.showMapFromDrive();
         if (audio != null) audio.pause();
         accumulator = 0f;
         previousFrameNanos = 0L;
     }
-    @Override public void onDestinationSelected(int destination) {
+    @Override public void onNavigateToSpawn(int spawnIndex) {
+        int clamped = clampInt(spawnIndex, 0, HudOverlay.mapSpawnCount() - 1);
+        float goalX = HudOverlay.mapSpawnX(clamped);
+        float goalZ = HudOverlay.mapSpawnZ(clamped);
+        float goalY = HudOverlay.mapSpawnY(clamped);
+        String goalName = HudOverlay.mapSpawnName(clamped);
         synchronized (simulation) {
             Simulation.Car car = simulation.car;
-            navigator.plan(car.x, car.z, car.y, destination);
+            navigator.planToPoint(car.x, car.z, car.y, goalName, goalX, goalZ, goalY);
             navigator.update(car.x, car.z, car.y, car.yaw);
         }
-        onRouteMenuClosed();
-    }
-    @Override public void onRouteCleared() {
-        navigator.clear();
-        host.requestOverlayRedraw();
-    }
-    @Override public void onRouteMenuClosed() {
-        if (routeReturnToPause) overlay.showPauseMenu();
-        else {
-            overlay.showGame();
-            if (audio != null && active) audio.start();
-        }
-        routeReturnToPause = false;
+        overlay.showGame();
         accumulator = 0f;
         previousFrameNanos = 0L;
+        if (audio != null && active) audio.start();
+        host.requestOverlayRedraw();
+    }
+    @Override public void onRouteCleared() {
+        synchronized (simulation) {
+            navigator.clear();
+        }
+        host.requestOverlayRedraw();
+    }
+    @Override public void onMapClosed() {
+        boolean returningToDrive = overlay.isMapReturnToDrive();
+        overlay.closeMap();
+        if (returningToDrive) {
+            accumulator = 0f;
+            previousFrameNanos = 0L;
+            if (audio != null && active) audio.start();
+        }
     }
     @Override public void onDamageRequested() {
         synchronized (simulation) {
@@ -1953,10 +1961,8 @@ public final class GameController implements HudOverlay.Actions {
 
     private void replanRouteFromCar() {
         if (!navigator.hasRoute()) return;
-        int destination = navigator.destinationIndex();
         Simulation.Car car = simulation.car;
-        navigator.plan(car.x, car.z, car.y, destination);
-        navigator.update(car.x, car.z, car.y, car.yaw);
+        navigator.replan(car.x, car.z, car.y, car.yaw);
     }
 
     /** Enters free drive configured for a multiplayer room (staggered spawn offset by slot). */

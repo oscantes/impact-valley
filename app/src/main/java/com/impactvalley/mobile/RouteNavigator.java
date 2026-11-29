@@ -159,6 +159,9 @@ public final class RouteNavigator {
     private final boolean[] visited = new boolean[GRAPH.points.length];
     private final int[] path = new int[GRAPH.points.length];
     private int destinationIndex = -1;
+    private boolean hasCustomGoal;
+    private String customGoalName;
+    private float customGoalX, customGoalY, customGoalZ;
     private int pathLength;
     private int next;
     private float distanceRemaining;
@@ -174,16 +177,34 @@ public final class RouteNavigator {
         return DESTINATIONS[index];
     }
 
-    public boolean hasRoute() { return destinationIndex >= 0 && pathLength > 0; }
+    public boolean hasRoute() { return (destinationIndex >= 0 || hasCustomGoal) && pathLength > 0; }
 
     public int destinationIndex() { return destinationIndex; }
 
     public String destinationName() {
+        if (hasCustomGoal && customGoalName != null) return customGoalName;
         return destinationIndex < 0 ? "FREE DRIVE"
                 : DESTINATIONS[destinationIndex].name;
     }
 
+    public float destinationX() {
+        return hasCustomGoal ? customGoalX
+                : destinationIndex >= 0 ? DESTINATIONS[destinationIndex].x : Float.NaN;
+    }
+
+    public float destinationY() {
+        return hasCustomGoal ? customGoalY
+                : destinationIndex >= 0 ? DESTINATIONS[destinationIndex].y : Float.NaN;
+    }
+
+    public float destinationZ() {
+        return hasCustomGoal ? customGoalZ
+                : destinationIndex >= 0 ? DESTINATIONS[destinationIndex].z : Float.NaN;
+    }
+
     public int waypointCount() { return pathLength; }
+
+    public int nextWaypointIndex() { return hasRoute() ? Math.min(next, pathLength - 1) : 0; }
 
     public float waypointX(int index) { return GRAPH.points[path[checkedPath(index)]].x; }
 
@@ -207,6 +228,8 @@ public final class RouteNavigator {
 
     public void clear() {
         destinationIndex = -1;
+        hasCustomGoal = false;
+        customGoalName = null;
         pathLength = next = 0;
         distanceRemaining = 0f;
         arrived = false;
@@ -215,8 +238,55 @@ public final class RouteNavigator {
     /** Finds a shortest drivable centerline route. Call on a new destination. */
     public boolean plan(float startX, float startZ, float startY, int destination) {
         Destination goal = destination(destination);
+        if (!computePath(startX, startZ, startY, goal.x, goal.z, goal.y)) return false;
+        destinationIndex = destination;
+        hasCustomGoal = false;
+        customGoalName = null;
+        next = pathLength > 1 ? 1 : 0;
+        arrived = false;
+        lastRouteCheckX = startX;
+        lastRouteCheckZ = startZ;
+        update(startX, startZ, startY, 0f);
+        return true;
+    }
+
+    /** Finds a shortest drivable centerline route to any named map location. */
+    public boolean planToPoint(float startX, float startZ, float startY,
+                               String label, float goalX, float goalZ, float goalY) {
+        if (!computePath(startX, startZ, startY, goalX, goalZ, goalY)) return false;
+        destinationIndex = -1;
+        hasCustomGoal = true;
+        customGoalName = label == null ? "DESTINATION" : label;
+        customGoalX = goalX;
+        customGoalY = goalY;
+        customGoalZ = goalZ;
+        next = pathLength > 1 ? 1 : 0;
+        arrived = false;
+        lastRouteCheckX = startX;
+        lastRouteCheckZ = startZ;
+        update(startX, startZ, startY, 0f);
+        return true;
+    }
+
+    /** Replans the current active route from a new vehicle pose. */
+    public void replan(float startX, float startZ, float startY, float yaw) {
+        if (!hasRoute()) return;
+        if (hasCustomGoal) {
+            if (planToPoint(startX, startZ, startY, customGoalName,
+                    customGoalX, customGoalZ, customGoalY)) {
+                update(startX, startZ, startY, yaw);
+            }
+        } else if (destinationIndex >= 0) {
+            if (plan(startX, startZ, startY, destinationIndex)) {
+                update(startX, startZ, startY, yaw);
+            }
+        }
+    }
+
+    private boolean computePath(float startX, float startZ, float startY,
+                                float goalX, float goalZ, float goalY) {
         int startNode = nearest(startX, startZ, startY);
-        int goalNode = nearest(goal.x, goal.z, goal.y);
+        int goalNode = nearest(goalX, goalZ, goalY);
         int count = GRAPH.points.length;
         for (int i = 0; i < count; i++) {
             shortest[i] = Float.POSITIVE_INFINITY;
@@ -266,12 +336,6 @@ public final class RouteNavigator {
             path[i] = path[opposite];
             path[opposite] = temporary;
         }
-        destinationIndex = destination;
-        next = pathLength > 1 ? 1 : 0;
-        arrived = false;
-        lastRouteCheckX = startX;
-        lastRouteCheckZ = startZ;
-        update(startX, startZ, startY, 0f);
         return true;
     }
 
@@ -281,9 +345,11 @@ public final class RouteNavigator {
         playerX = x;
         playerZ = z;
         playerYaw = yaw;
-        Destination destination = DESTINATIONS[destinationIndex];
-        float directDistance = (float) Math.hypot(x - destination.x, z - destination.z);
-        arrived = directDistance < 18f && Math.abs(y - destination.y) < 2.3f;
+        float goalX = destinationX();
+        float goalY = destinationY();
+        float goalZ = destinationZ();
+        float directDistance = (float) Math.hypot(x - goalX, z - goalZ);
+        arrived = directDistance < 18f && Math.abs(y - goalY) < 2.3f;
         if (arrived) {
             distanceRemaining = 0f;
             return;
@@ -292,8 +358,13 @@ public final class RouteNavigator {
             // Re-anchor to the road actually chosen by the driver. plan() sets
             // the route-check point before its own initial update, so the new
             // path cannot immediately trigger another reroute.
-            int goal = destinationIndex;
-            if (plan(x, z, y, goal)) playerYaw = yaw;
+            if (hasCustomGoal) {
+                if (planToPoint(x, z, y, customGoalName, customGoalX, customGoalZ, customGoalY))
+                    playerYaw = yaw;
+            } else {
+                int goal = destinationIndex;
+                if (plan(x, z, y, goal)) playerYaw = yaw;
+            }
             return;
         }
         // Rejoin a later waypoint when the driver takes a shortcut, resumes at
@@ -325,8 +396,8 @@ public final class RouteNavigator {
             distanceRemaining += distance(GRAPH.points[path[i]],
                     GRAPH.points[path[i + 1]]);
         distanceRemaining += (float) Math.hypot(
-                GRAPH.points[path[pathLength - 1]].x - destination.x,
-                GRAPH.points[path[pathLength - 1]].z - destination.z);
+                GRAPH.points[path[pathLength - 1]].x - goalX,
+                GRAPH.points[path[pathLength - 1]].z - goalZ);
     }
 
     /** Replan only after a genuine divergence onto another driveable road. */
@@ -363,17 +434,23 @@ public final class RouteNavigator {
         return true;
     }
 
-    /** Wording for a compact in-game navigation panel. */
-    public String instruction() {
-        if (!hasRoute()) return "CHOOSE A DESTINATION";
-        if (arrived) return "DESTINATION REACHED";
+    /** Signed angle in radians from car forward to the next waypoint (+ = right, - = left). */
+    public float turnAngleRadians() {
+        if (!hasRoute() || arrived) return 0f;
         Point target = GRAPH.points[path[next]];
         float dx = target.x - playerX, dz = target.z - playerZ;
         float forward = dx * (float) Math.sin(playerYaw)
                 - dz * (float) Math.cos(playerYaw);
         float right = dx * (float) Math.cos(playerYaw)
                 + dz * (float) Math.sin(playerYaw);
-        float angle = (float) Math.atan2(right, forward);
+        return (float) Math.atan2(right, forward);
+    }
+
+    /** Wording for a compact in-game navigation panel. */
+    public String instruction() {
+        if (!hasRoute()) return "CHOOSE A DESTINATION";
+        if (arrived) return "DESTINATION REACHED";
+        float angle = turnAngleRadians();
         if (angle > 1.45f) return "TURN AROUND RIGHT";
         if (angle < -1.45f) return "TURN AROUND LEFT";
         if (angle > .35f) return "TURN RIGHT";

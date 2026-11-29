@@ -13,10 +13,10 @@ public final class HudOverlay {
         void onPauseRequested();
         void onMenuRequested();
         void onResumeRequested();
-        void onRouteRequested();
-        void onDestinationSelected(int destination);
+        void onMapRequested();
+        void onNavigateToSpawn(int spawnIndex);
         void onRouteCleared();
-        void onRouteMenuClosed();
+        void onMapClosed();
         void onDamageRequested();
         void onDamageClosed();
         void onReplayRequested();
@@ -157,8 +157,15 @@ public final class HudOverlay {
     };
 
     static int mapSpawnCount() { return MAP_SPAWNS.length; }
+    static String mapSpawnName(int index) { return MAP_SPAWNS[index].name; }
     static float mapSpawnX(int index) { return MAP_SPAWNS[index].x; }
     static float mapSpawnZ(int index) { return MAP_SPAWNS[index].z; }
+    static float mapSpawnY(int index) {
+        float x = MAP_SPAWNS[index].x;
+        float z = MAP_SPAWNS[index].z;
+        float deck = RoadNetwork.bridgeDeckHeight(x, z);
+        return Float.isNaN(deck) ? RoadNetwork.terrainHeight(x, z) : deck;
+    }
     static float mapSpawnYaw(int index) { return MAP_SPAWNS[index].yaw; }
 
     private static float routeYaw(int route, int point) {
@@ -190,7 +197,7 @@ public final class HudOverlay {
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
         CHALLENGES, SETTINGS,
-        GAME, PAUSED_GAME, PAUSE, REPLAY, ROUTES, DAMAGE }
+        GAME, PAUSED_GAME, PAUSE, REPLAY, DAMAGE }
 
     private final Simulation simulation;
     private final GameRenderer renderer;
@@ -392,7 +399,6 @@ public final class HudOverlay {
     public boolean isReplaying() { return screen == Screen.REPLAY; }
     public boolean isPaused() { return screen == Screen.PAUSED_GAME || screen == Screen.PAUSE; }
     public boolean isPausedView() { return screen == Screen.PAUSED_GAME; }
-    public boolean isOnRouteMenu() { return screen == Screen.ROUTES; }
     public boolean isOnDamageMenu() { return screen == Screen.DAMAGE; }
     public boolean isOnMainMenu() { return screen == Screen.MAIN; }
     public boolean isOnUpgradeMenu() { return screen == Screen.UPGRADES; }
@@ -590,7 +596,6 @@ public final class HudOverlay {
     public void showGame() { changeScreen(Screen.GAME); }
     public void showPausedView() { changeScreen(Screen.PAUSED_GAME); }
     public void showReplay() { changeScreen(Screen.REPLAY); }
-    public void showRouteMenu() { changeScreen(Screen.ROUTES); }
     public void showDamageMenu() { changeScreen(Screen.DAMAGE); }
     public void showPauseMenu() { changeScreen(Screen.PAUSE); }
     public void showMainMenu() { changeScreen(Screen.MAIN); }
@@ -614,9 +619,15 @@ public final class HudOverlay {
     public void closeSettings() { changeScreen(settingsReturnScreen); }
     public void showMap() {
         if (screen == Screen.PAUSE) mapReturnScreen = Screen.PAUSE;
+        else if (screen == Screen.GAME) mapReturnScreen = Screen.GAME;
         else if (screen == Screen.MAIN) mapReturnScreen = Screen.MAIN;
         changeScreen(Screen.MAP);
     }
+    public void showMapFromDrive() {
+        mapReturnScreen = Screen.GAME;
+        changeScreen(Screen.MAP);
+    }
+    public boolean isMapReturnToDrive() { return mapReturnScreen == Screen.GAME; }
     public void closeMap() { changeScreen(mapReturnScreen); }
     public void showChallenges() {
         if (screen == Screen.PAUSE) challengesReturnScreen = Screen.PAUSE;
@@ -751,7 +762,6 @@ public final class HudOverlay {
                 case CHALLENGES: drawChallengeMenu(canvas); break;
                 case SETTINGS: drawSettings(canvas); break;
                 case PAUSE: drawPauseMenu(canvas); break;
-                case ROUTES: drawRouteMenu(canvas); break;
                 case DAMAGE: drawDamageMenu(canvas); break;
                 default: break;
             }
@@ -1127,8 +1137,13 @@ public final class HudOverlay {
     }
 
     private void drawMap(UiCanvas canvas) {
-        label(canvas, "MAP SELECTION", 92f, 245f, 68f, WHITE, faceNarrow,
-                UiCanvas.ALIGN_LEFT);
+        boolean inDrive = mapReturnScreen != Screen.MAIN;
+        RouteNavigator route = navigator;
+        boolean hasRoute = route != null && route.hasRoute();
+        String activeRouteName = hasRoute ? route.destinationName() : null;
+
+        label(canvas, inDrive ? "MAP & NAVIGATION" : "MAP SELECTION",
+                92f, 245f, 68f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
         round(canvas, 90f, 290f, canvasWidth - 90f, 922f, 34f, PANEL_SOFT);
         float mapX = 150f;
         float mapY = 345f;
@@ -1173,27 +1188,79 @@ public final class HudOverlay {
             round(canvas, bx0, by0, bx1, by1, 3f,
                     block.plaza ? UiCanvas.rgb(47, 94, 72) : UiCanvas.rgb(55, 76, 82));
         }
-        for (int route = 0; route < RoadNetwork.routeCount(); route++) {
-            if (RoadNetwork.routeKind(route) != RoadNetwork.COUNTY_BRIDGE)
-                drawOverviewRoute(canvas, route, mapX, mapY, mapW, mapH);
+        for (int road = 0; road < RoadNetwork.routeCount(); road++) {
+            if (RoadNetwork.routeKind(road) != RoadNetwork.COUNTY_BRIDGE)
+                drawOverviewRoute(canvas, road, mapX, mapY, mapW, mapH);
         }
         // County Road crosses on a separate raised deck and reads above the highway.
-        for (int route = 0; route < RoadNetwork.routeCount(); route++) {
-            if (RoadNetwork.routeKind(route) == RoadNetwork.COUNTY_BRIDGE)
-                drawOverviewRoute(canvas, route, mapX, mapY, mapW, mapH);
+        for (int road = 0; road < RoadNetwork.routeCount(); road++) {
+            if (RoadNetwork.routeKind(road) == RoadNetwork.COUNTY_BRIDGE)
+                drawOverviewRoute(canvas, road, mapX, mapY, mapW, mapH);
         }
+
+        // Draw active navigation path on the overview map
+        float carX, carZ, carYaw;
+        synchronized (simulation) {
+            carX = simulation.car.x;
+            carZ = simulation.car.z;
+            carYaw = simulation.car.yaw;
+            if (hasRoute) {
+                int wpCount = route.waypointCount();
+                int startWp = route.nextWaypointIndex();
+                float prevX = mapScreenX(carX, mapX, mapW);
+                float prevY = mapScreenY(carZ, mapY, mapH);
+                for (int i = startWp; i < wpCount; i++) {
+                    float wx = mapScreenX(route.waypointX(i), mapX, mapW);
+                    float wy = mapScreenY(route.waypointZ(i), mapY, mapH);
+                    line(canvas, prevX, prevY, wx, wy, UiCanvas.argb(120, 45, 216, 222), 11f);
+                    line(canvas, prevX, prevY, wx, wy, CYAN, 5f);
+                    prevX = wx;
+                    prevY = wy;
+                }
+                float destX = mapScreenX(route.destinationX(), mapX, mapW);
+                float destY = mapScreenY(route.destinationZ(), mapY, mapH);
+                line(canvas, prevX, prevY, destX, destY, CYAN, 5f);
+                circleStroke(canvas, destX, destY, 27f, ORANGE, 3.5f);
+            }
+        }
+
         for (int i = 0; i < MAP_SPAWNS.length; i++) {
             MapSpawn spawn = MAP_SPAWNS[i];
             float markerX = mapScreenX(spawn.x, mapX, mapW);
             float markerY = mapScreenY(spawn.z, mapY, mapH);
             boolean selected = i == selectedMapSpawn;
-            circle(canvas, markerX, markerY, selected ? 19f : 15f,
-                    selected ? CYAN : UiCanvas.rgb(228, 244, 244));
+            boolean isGoal = activeRouteName != null && activeRouteName.equals(spawn.name);
+            int fillColor = selected ? CYAN : isGoal ? ORANGE : UiCanvas.rgb(228, 244, 244);
+            int ringColor = isGoal ? ORANGE : selected ? WHITE : UiCanvas.argb(160, 8, 26, 31);
+            circle(canvas, markerX, markerY, selected ? 19f : 15f, fillColor);
             circleStroke(canvas, markerX, markerY, selected ? 24f : 19f,
-                    selected ? WHITE : UiCanvas.argb(160, 8, 26, 31), 2.5f);
+                    ringColor, selected || isGoal ? 3f : 2.5f);
             label(canvas, String.valueOf(i + 1), markerX, markerY + 6.5f,
                     19f, UiCanvas.rgb(6, 30, 38), faceBold, UiCanvas.ALIGN_CENTER);
         }
+
+        // Live player vehicle marker with heading arrow (clamped inside map frame if far out)
+        if (inDrive) {
+            float rawCarX = mapScreenX(carX, mapX, mapW);
+            float rawCarY = mapScreenY(carZ, mapY, mapH);
+            float drawCarX = clamp(rawCarX, mapX + 24f, mapX + mapW - 24f);
+            float drawCarY = clamp(rawCarY, mapY + 24f, mapY + mapH - 24f);
+            float dirX = (float) Math.sin(carYaw);
+            float dirY = (float) Math.cos(carYaw);
+            float perpX = -dirY;
+            float perpY = dirX;
+            circle(canvas, drawCarX, drawCarY, 17f, UiCanvas.argb(185, 6, 23, 31));
+            circle(canvas, drawCarX, drawCarY, 12.5f, LIME);
+            circleStroke(canvas, drawCarX, drawCarY, 17f, LIME, 2.5f);
+            float tipX = drawCarX + dirX * 22f;
+            float tipY = drawCarY + dirY * 22f;
+            line(canvas, drawCarX, drawCarY, tipX, tipY, WHITE, 4f);
+            line(canvas, tipX - dirX * 8f + perpX * 6.5f, tipY - dirY * 8f + perpY * 6.5f,
+                    tipX, tipY, WHITE, 3.2f);
+            line(canvas, tipX - dirX * 8f - perpX * 6.5f, tipY - dirY * 8f - perpY * 6.5f,
+                    tipX, tipY, WHITE, 3.2f);
+        }
+
         canvas.restore();
         label(canvas, "N ↑", mapX + mapW - 50f, mapY + 42f, 22f,
                 WHITE, faceBold, UiCanvas.ALIGN_CENTER);
@@ -1221,30 +1288,62 @@ public final class HudOverlay {
         label(canvas, "DOWNTOWN CITY", mapScreenX(-162f, mapX, mapW),
                 mapScreenY(915f, mapY, mapH), 19f, CYAN,
                 faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, "ROUTE OVERVIEW  •  SELECT A NUMBER OR A START BELOW",
-                mapX + 18f, 887f, 18f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, inDrive
+                        ? "GREEN ARROW: YOUR CAR  \u2022  CYAN LINE: ROUTE  \u2022  TAP A NUMBER TO SELECT"
+                        : "ROUTE OVERVIEW  \u2022  SELECT A NUMBER OR A START BELOW",
+                mapX + 18f, 887f, 17.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
         float tx = mapX + mapW + 90f;
         float right = canvasWidth - 150f;
-        label(canvas, "CHOOSE A START", tx, 399f, 39f, WHITE,
+        label(canvas, inDrive ? "NAVIGATE OR SPAWN" : "CHOOSE A START", tx, 399f, 38f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Downtown city grid, highway, frontage loop and scenic roads",
-                tx, 431f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        label(canvas, inDrive
+                        ? "Select a location to set GPS navigation or spawn there"
+                        : "Downtown city grid, highway, frontage loop and scenic roads",
+                tx, 431f, 20f, MUTED, face, UiCanvas.ALIGN_LEFT);
         for (int i = 0; i < MAP_SPAWNS.length; i++) {
             MapSpawn spawn = MAP_SPAWNS[i];
             float top = 444f + i * 44f;
             boolean selected = i == selectedMapSpawn;
+            boolean isGoal = activeRouteName != null && activeRouteName.equals(spawn.name);
             round(canvas, tx, top, right, top + 41f, 11f,
                     selected ? UiCanvas.argb(222, 23, 84, 90) : PANEL);
             if (selected) strokeRound(canvas, tx, top, right, top + 41f,
                     11f, CYAN, 2.5f);
+            else if (isGoal) strokeRound(canvas, tx, top, right, top + 41f,
+                    11f, ORANGE, 2f);
             label(canvas, String.valueOf(i + 1) + "  " + spawn.name,
                     tx + 20f, top + 19f, 19f,
-                    selected ? CYAN : WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+                    selected ? CYAN : isGoal ? ORANGE : WHITE, faceBold, UiCanvas.ALIGN_LEFT);
             label(canvas, spawn.description, tx + 20f, top + 36f, 15f,
                     MUTED, face, UiCanvas.ALIGN_LEFT);
+            if (isGoal) {
+                label(canvas, "ACTIVE ROUTE", right - 18f, top + 24f, 14f,
+                        ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+            }
         }
-        pill(canvas, tx, 807f, right, 887f, "DRIVE FROM SELECTED START", true);
+        if (inDrive) {
+            float midX = (tx + right) * 0.5f;
+            pill(canvas, tx, 807f, midX - 10f, 887f, "START NAVIGATION", true);
+            pill(canvas, midX + 10f, 807f, right, 887f, "SPAWN HERE", false);
+        } else {
+            pill(canvas, tx, 807f, right, 887f, "DRIVE FROM SELECTED START", true);
+        }
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
+        if (inDrive || hasRoute) {
+            float clrL = 390f, clrR = 735f;
+            float clrT = canvasHeight - 130f, clrB = canvasHeight - 49f;
+            round(canvas, clrL, clrT, clrR, clrB, 21f,
+                    hasRoute ? UiCanvas.argb(220, 68, 42, 18) : UiCanvas.argb(140, 16, 30, 36));
+            strokeRound(canvas, clrL, clrT, clrR, clrB, 21f,
+                    hasRoute ? ORANGE : UiCanvas.argb(80, 98, 143, 153), 2f);
+            label(canvas, "CLEAR ROUTE", (clrL + clrR) * 0.5f, (clrT + clrB) * 0.5f + 10f,
+                    25f, hasRoute ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+            if (hasRoute) {
+                label(canvas, "NAVIGATING TO " + activeRouteName + "  \u2022  "
+                                + formatRouteDistance(route.distanceRemainingMetres()),
+                        770f, (clrT + clrB) * 0.5f + 9f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+            }
+        }
     }
 
     private void drawChallengeMenu(UiCanvas canvas) {
@@ -1790,113 +1889,6 @@ public final class HudOverlay {
         }
     }
 
-    private void drawRouteMenu(UiCanvas canvas) {
-        RouteNavigator route = navigator;
-        label(canvas, "CHOOSE A ROUTE", 95f, 218f, 68f, WHITE,
-                faceNarrow, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Road directions follow the real bridges, access lanes and hills",
-                100f, 261f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        round(canvas, 90f, 292f, canvasWidth - 90f, 910f, 30f, PANEL_SOFT);
-
-        float mapX = 125f, mapY = 320f, mapW = 850f, mapH = 555f;
-        round(canvas, mapX, mapY, mapX + mapW, mapY + mapH, 20f,
-                UiCanvas.rgb(30, 62, 63));
-        canvas.save();
-        canvas.clipRect(mapX + 8f, mapY + 8f, mapX + mapW - 8f,
-                mapY + mapH - 8f);
-        line(canvas, routeMapX(0f, mapX, mapW), routeMapY(-2100f, mapY, mapH),
-                routeMapX(0f, mapX, mapW), routeMapY(2100f, mapY, mapH),
-                UiCanvas.rgb(98, 119, 123), 25f);
-        for (int road = 0; road < RoadNetwork.routeCount(); road++) {
-            int kind = RoadNetwork.routeKind(road);
-            if (kind == RoadNetwork.COUNTY_BRIDGE) continue;
-            int roadColor = RoadNetwork.routeSurface(road) == RoadNetwork.SURFACE_GRAVEL
-                    ? UiCanvas.rgb(174, 140, 93) : kind == RoadNetwork.COUNTY_BRIDGE
-                    ? UiCanvas.rgb(131, 162, 171) : UiCanvas.rgb(91, 112, 117);
-            for (int i = 0; i + 1 < RoadNetwork.routePointCount(road); i++) {
-                line(canvas,
-                        routeMapX(RoadNetwork.routePointX(road, i), mapX, mapW),
-                        routeMapY(RoadNetwork.routePointZ(road, i), mapY, mapH),
-                        routeMapX(RoadNetwork.routePointX(road, i + 1), mapX, mapW),
-                        routeMapY(RoadNetwork.routePointZ(road, i + 1), mapY, mapH),
-                        roadColor, Math.max(2.5f,
-                                RoadNetwork.routeHalfWidth(road) * mapW / 660f));
-            }
-        }
-        for (int road = 0; road < RoadNetwork.routeCount(); road++) {
-            if (RoadNetwork.routeKind(road) != RoadNetwork.COUNTY_BRIDGE) continue;
-            for (int i = 0; i + 1 < RoadNetwork.routePointCount(road); i++) {
-                line(canvas,
-                        routeMapX(RoadNetwork.routePointX(road, i), mapX, mapW),
-                        routeMapY(RoadNetwork.routePointZ(road, i), mapY, mapH),
-                        routeMapX(RoadNetwork.routePointX(road, i + 1), mapX, mapW),
-                        routeMapY(RoadNetwork.routePointZ(road, i + 1), mapY, mapH),
-                        UiCanvas.rgb(131, 162, 171), 5f);
-            }
-        }
-        if (route != null && route.hasRoute()) {
-            for (int i = 0; i + 1 < route.waypointCount(); i++) {
-                line(canvas, routeMapX(route.waypointX(i), mapX, mapW),
-                        routeMapY(route.waypointZ(i), mapY, mapH),
-                        routeMapX(route.waypointX(i + 1), mapX, mapW),
-                        routeMapY(route.waypointZ(i + 1), mapY, mapH), CYAN, 6f);
-            }
-        }
-        for (int i = 0; i < RouteNavigator.destinationCount(); i++) {
-            RouteNavigator.Destination destination = RouteNavigator.destination(i);
-            float x = routeMapX(destination.x, mapX, mapW);
-            float y = routeMapY(destination.z, mapY, mapH);
-            circle(canvas, x, y, i == (route == null ? -1 : route.destinationIndex())
-                    ? 11f : 7f, i == (route == null ? -1 : route.destinationIndex())
-                    ? ORANGE : WHITE);
-        }
-        float playerX, playerZ;
-        synchronized (simulation) {
-            playerX = simulation.car.x;
-            playerZ = simulation.car.z;
-        }
-        circle(canvas, routeMapX(playerX, mapX, mapW),
-                routeMapY(playerZ, mapY, mapH), 12f, CYAN);
-        canvas.restore();
-        label(canvas, "CYAN DOT  YOU     ORANGE DOT  DESTINATION", mapX + 15f,
-                902f, 19f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-
-        float listX = 1025f, cardW = (canvasWidth - listX - 150f) * .5f;
-        for (int i = 0; i < RouteNavigator.destinationCount(); i++) {
-            int column = i / 5, row = i % 5;
-            float l = listX + column * (cardW + 22f);
-            float t = 320f + row * 111f;
-            boolean selected = route != null && route.destinationIndex() == i;
-            round(canvas, l, t, l + cardW, t + 88f, 18f,
-                    selected ? UiCanvas.rgb(23, 91, 95) : PANEL);
-            if (selected) strokeRound(canvas, l, t, l + cardW, t + 88f,
-                    18f, CYAN, 3f);
-            label(canvas, (i + 1) + "  " + RouteNavigator.destination(i).name,
-                    l + 24f, t + 53f, 28f, selected ? CYAN : WHITE,
-                    faceBold, UiCanvas.ALIGN_LEFT);
-        }
-        if (route != null && route.hasRoute()) {
-            label(canvas, "ACTIVE  " + route.destinationName() + "   "
-                            + formatRouteDistance(route.distanceRemainingMetres()),
-                    listX + 18f, 900f, 21f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        } else {
-            label(canvas, "FREE DRIVE  •  TAP A DESTINATION", listX + 18f,
-                    900f, 21f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-        }
-        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f,
-                "BACK", false);
-        pill(canvas, canvasWidth - 505f, canvasHeight - 130f,
-                canvasWidth - 90f, canvasHeight - 49f, "CLEAR ROUTE", false);
-    }
-
-    private float routeMapX(float worldX, float left, float width) {
-        return left + (worldX + 330f) * width / 660f;
-    }
-
-    private float routeMapY(float worldZ, float top, float height) {
-        return top + (1900f - worldZ) * height / 4000f;
-    }
-
     private static String formatRouteDistance(float metres) {
         if (metres >= 1000f) {
             int tenths = Math.round(metres / 100f);
@@ -2032,7 +2024,7 @@ public final class HudOverlay {
             label(canvas, cameraName(renderer.cameraMode), w * 0.50f, 77f,
                     24f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
         }
-        drawTopPill(canvas, 548f, "ROUTE", CYAN);
+        drawTopPill(canvas, 548f, "MAP", CYAN);
         drawTopPill(canvas, 730f, "VIEW RESET", CYAN);
         drawTopPill(canvas, w - 1051f, "REPLAY", CYAN);
         drawTopPill(canvas, w - 882f, "REPAIR", CYAN);
@@ -2639,10 +2631,35 @@ public final class HudOverlay {
             }
         }
         if (navigator != null && navigator.hasRoute()) {
-            float nextU = (navigator.nextWaypointX() - carX) * scale;
-            float nextV = (navigator.nextWaypointZ() - carZ) * scale;
-            line(canvas, 0f, 0f, nextU, nextV, CYAN, 4f);
-            circle(canvas, nextU, nextV, 7f, CYAN);
+            synchronized (simulation) {
+                if (navigator.hasRoute()) {
+                    int wpCount = navigator.waypointCount();
+                    int startWp = navigator.nextWaypointIndex();
+                    float prevU = 0f, prevV = 0f;
+                    float bound = halfDiag + 16f;
+                    for (int i = startWp; i < wpCount; i++) {
+                        float nu = (navigator.waypointX(i) - carX) * scale;
+                        float nv = (navigator.waypointZ(i) - carZ) * scale;
+                        if (!((prevU < -bound && nu < -bound) || (prevU > bound && nu > bound)
+                                || (prevV < -bound && nv < -bound) || (prevV > bound && nv > bound))) {
+                            line(canvas, prevU, prevV, nu, nv, UiCanvas.argb(120, 45, 216, 222), 10f);
+                            line(canvas, prevU, prevV, nu, nv, CYAN, 5f);
+                        }
+                        prevU = nu;
+                        prevV = nv;
+                    }
+                    float destU = (navigator.destinationX() - carX) * scale;
+                    float destV = (navigator.destinationZ() - carZ) * scale;
+                    if (!((prevU < -bound && destU < -bound) || (prevU > bound && destU > bound)
+                            || (prevV < -bound && destV < -bound) || (prevV > bound && destV > bound))) {
+                        line(canvas, prevU, prevV, destU, destV, CYAN, 5f);
+                    }
+                    if (Math.abs(destU) <= bound && Math.abs(destV) <= bound) {
+                        circle(canvas, destU, destV, 8.5f, ORANGE);
+                        circleStroke(canvas, destU, destV, 11f, WHITE, 2f);
+                    }
+                }
+            }
         }
         for (int i = 0; i < trafficMapCoordinates.length / 2; i++) {
             float trafficX = trafficMapCoordinates[i * 2];
@@ -2722,27 +2739,86 @@ public final class HudOverlay {
 
     private void drawNavigationHud(UiCanvas canvas, float width) {
         RouteNavigator route = navigator;
-        float left = width * .5f - 370f;
-        float right = width * .5f + 370f;
-        float top = (rearViewMirrorEnabled && renderer.cameraMode != 2) ? 310f : 138f;
-        if (route == null || !route.hasRoute()) {
-            round(canvas, left, top, right, top + 67f, 19f,
-                    UiCanvas.argb(138, 6, 23, 31));
-            label(canvas, "ROUTE  •  TAP ROUTE TO PICK A DESTINATION",
-                    width * .5f, top + 43f, 21f, MUTED, faceBold,
-                    UiCanvas.ALIGN_CENTER);
+        if (route == null || !route.hasRoute()) return;
+
+        float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 22f;
+        float right = width - 367f;
+        if (right - left < 340f) {
+            left = right - 340f;
+        }
+        float top = 138f;
+        float bottom = 292f;
+        boolean arrived = route.hasArrived();
+        float turnAngle = route.turnAngleRadians();
+        int accent = arrived ? LIME : CYAN;
+
+        round(canvas, left, top, right, bottom, 20f, UiCanvas.argb(176, 6, 23, 31));
+        strokeRound(canvas, left, top, right, bottom, 20f,
+                UiCanvas.argb(125, arrived ? 82 : 45, arrived ? 242 : 216, arrived ? 155 : 222), 2f);
+
+        // Left graphical turn-arrow badge
+        float iconL = left + 16f;
+        float iconT = top + 24f;
+        float iconSize = 106f;
+        round(canvas, iconL, iconT, iconL + iconSize, iconT + iconSize, 16f,
+                UiCanvas.argb(205, 11, 36, 46));
+        strokeRound(canvas, iconL, iconT, iconL + iconSize, iconT + iconSize, 16f,
+                UiCanvas.argb(110, 45, 216, 222), 1.5f);
+        drawNavigationArrow(canvas, iconL + iconSize * 0.5f, iconT + iconSize * 0.5f,
+                turnAngle, arrived, accent);
+
+        // Right concise text & distance
+        float textL = iconL + iconSize + 18f;
+        label(canvas, route.destinationName(), textL, top + 40f,
+                19f, accent, faceBold, UiCanvas.ALIGN_LEFT);
+        String shortCue = arrived ? "ARRIVED"
+                : turnAngle > 1.45f ? "U-TURN RIGHT"
+                : turnAngle < -1.45f ? "U-TURN LEFT"
+                : turnAngle > 0.35f ? "TURN RIGHT"
+                : turnAngle < -0.35f ? "TURN LEFT" : "STRAIGHT AHEAD";
+        label(canvas, shortCue, textL, top + 84f,
+                28f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, arrived ? "0 M" : formatRouteDistance(route.distanceRemainingMetres()),
+                textL, top + 126f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "TAP FOR MAP", right - 18f, top + 125f,
+                15f, MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+    }
+
+    private void drawNavigationArrow(UiCanvas canvas, float cx, float cy,
+                                     float angle, boolean arrived, int color) {
+        if (arrived) {
+            circleStroke(canvas, cx, cy, 24f, color, 5f);
+            circle(canvas, cx, cy, 9f, color);
             return;
         }
-        round(canvas, left, top, right, top + 129f, 22f,
-                UiCanvas.argb(169, 6, 23, 31));
-        label(canvas, route.destinationName(), left + 25f, top + 37f,
-                22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, route.instruction(), left + 25f, top + 86f,
-                32f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, formatRouteDistance(route.distanceRemainingMetres()),
-                right - 25f, top + 86f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
-        label(canvas, "TAP ROUTE TO CHANGE", right - 25f, top + 37f,
-                18f, MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+        if (angle > 1.45f || angle < -1.45f) {
+            // U-turn arrow
+            float dir = angle > 0f ? 1f : -1f;
+            float x0 = cx - dir * 16f;
+            float x1 = cx + dir * 16f;
+            line(canvas, x0, cy + 26f, x0, cy - 10f, color, 6f);
+            canvas.strokeArc(cx - 16f, cy - 26f, cx + 16f, cy + 6f, 180f, 180f, color, 6f);
+            line(canvas, x1, cy - 10f, x1, cy + 20f, color, 6f);
+            line(canvas, x1 - 12f, cy + 8f, x1, cy + 22f, color, 5.5f);
+            line(canvas, x1 + 12f, cy + 8f, x1, cy + 22f, color, 5.5f);
+        } else if (angle > 0.35f) {
+            // Right turn elbow arrow
+            line(canvas, cx - 16f, cy + 28f, cx - 16f, cy - 8f, color, 6.5f);
+            line(canvas, cx - 18f, cy - 8f, cx + 22f, cy - 8f, color, 6.5f);
+            line(canvas, cx + 8f, cy - 22f, cx + 24f, cy - 8f, color, 6f);
+            line(canvas, cx + 8f, cy + 6f, cx + 24f, cy - 8f, color, 6f);
+        } else if (angle < -0.35f) {
+            // Left turn elbow arrow
+            line(canvas, cx + 16f, cy + 28f, cx + 16f, cy - 8f, color, 6.5f);
+            line(canvas, cx + 18f, cy - 8f, cx - 22f, cy - 8f, color, 6.5f);
+            line(canvas, cx - 8f, cy - 22f, cx - 24f, cy - 8f, color, 6f);
+            line(canvas, cx - 8f, cy + 6f, cx - 24f, cy - 8f, color, 6f);
+        } else {
+            // Straight ahead arrow
+            line(canvas, cx, cy + 28f, cx, cy - 24f, color, 6.5f);
+            line(canvas, cx - 16f, cy - 8f, cx, cy - 26f, color, 6f);
+            line(canvas, cx + 16f, cy - 8f, cx, cy - 26f, color, 6f);
+        }
     }
 
     private void drawGauge(UiCanvas canvas, float cx, float cy, float speed,
@@ -3212,7 +3288,7 @@ public final class HudOverlay {
         float w = canvasWidth;
         float h = canvasHeight;
         if (y >= 30f && y <= 104f) {
-            if (between(x, 548f, 704f)) { menuClick(); actions.onRouteRequested(); return; }
+            if (between(x, 548f, 704f)) { menuClick(); actions.onMapRequested(); return; }
             if (between(x, 730f, 886f)) { menuClick(); actions.onCameraViewReset(); return; }
             if (between(x, w - 206f, w - 50f)) { menuClick(); actions.onMenuRequested(); return; }
             if (between(x, w - 375f, w - 219f)) { menuClick(); actions.onPauseRequested(); return; }
@@ -3228,8 +3304,16 @@ public final class HudOverlay {
         }
         if (in(x, y, w - 345f, 138f, w - 35f, 455f)) {
             menuClick();
-            actions.onRouteRequested();
+            actions.onMapRequested();
             return;
+        }
+        if (navigator != null && navigator.hasRoute()) {
+            float navL = Math.min(w - 367f - 340f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 22f);
+            if (in(x, y, navL, 138f, w - 367f, 292f)) {
+                menuClick();
+                actions.onMapRequested();
+                return;
+            }
         }
         if (in(x, y, 590f, 150f, 800f, 192f)) {
             menuClick();
@@ -3427,26 +3511,6 @@ public final class HudOverlay {
             } else if (in(x, y, rBtnL, 828f, rBtnR, 930f)) {
                 menuClick(); actions.onMainMenuRequested();
             }
-        } else if (screen == Screen.ROUTES) {
-            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
-                menuClick();
-                actions.onRouteMenuClosed();
-            } else if (in(x, y, w - 505f, h - 130f, w - 90f, h - 49f)) {
-                menuClick();
-                actions.onRouteCleared();
-            } else {
-                float listX = 1025f, cardW = (w - listX - 150f) * .5f;
-                for (int i = 0; i < RouteNavigator.destinationCount(); i++) {
-                    int column = i / 5, row = i % 5;
-                    float l = listX + column * (cardW + 22f);
-                    float t = 320f + row * 111f;
-                    if (in(x, y, l, t, l + cardW, t + 88f)) {
-                        menuClick();
-                        actions.onDestinationSelected(i);
-                        break;
-                    }
-                }
-            }
         } else if (screen == Screen.DAMAGE) {
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
                 menuClick();
@@ -3592,15 +3656,33 @@ public final class HudOverlay {
                 }
             }
         } else if (screen == Screen.MAP) {
+            boolean inDrive = mapReturnScreen != Screen.MAIN;
+            boolean hasRoute = navigator != null && navigator.hasRoute();
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
-                menuClick(); closeMap();
-            }
-            else {
+                menuClick(); actions.onMapClosed();
+            } else if ((inDrive || hasRoute) && in(x, y, 390f, h - 130f, 735f, h - 49f)) {
+                if (hasRoute) {
+                    menuClick();
+                    actions.onRouteCleared();
+                }
+            } else {
                 float mapX = 150f, mapY = 345f;
                 float mapW = Math.min(1100f, w * .47f), mapH = 510f;
                 float tx = mapX + mapW + 90f;
                 float right = w - 150f;
-                if (in(x, y, tx, 807f, right, 887f)) {
+                if (inDrive) {
+                    float midX = (tx + right) * 0.5f;
+                    if (in(x, y, tx, 807f, midX - 10f, 887f)) {
+                        menuClick();
+                        actions.onNavigateToSpawn(selectedMapSpawn);
+                        return;
+                    }
+                    if (in(x, y, midX + 10f, 807f, right, 887f)) {
+                        menuClick();
+                        actions.onPlayAt(selectedMapSpawn);
+                        return;
+                    }
+                } else if (in(x, y, tx, 807f, right, 887f)) {
                     menuClick();
                     actions.onPlayAt(selectedMapSpawn);
                     return;
@@ -3979,7 +4061,6 @@ public final class HudOverlay {
             case MAP: return selectedMapSpawn;
             case HANDLING: return selectedHandlingMode;
             case CHALLENGES: return selectedChallenge;
-            case ROUTES: return 0;
             case DAMAGE: return 50; // REPAIR
             case SETTINGS: return 100 + settingsCategory;
             default: return -1;
@@ -4074,6 +4155,8 @@ public final class HudOverlay {
                 addMenuTarget(98, w - 365f, h - 130f, w - 90f, h - 49f, 21f, false, false);
             }
         } else if (screen == Screen.MAP) {
+            boolean inDrive = mapReturnScreen != Screen.MAIN;
+            boolean hasRoute = navigator != null && navigator.hasRoute();
             float mapX = 150f;
             float mapW = Math.min(1100f, w * .47f);
             float tx = mapX + mapW + 90f;
@@ -4082,8 +4165,17 @@ public final class HudOverlay {
                 float top = 444f + i * 44f;
                 addMenuTarget(i, tx, top, right, top + 41f, 11f, false, false);
             }
-            addMenuTarget(50, tx, 807f, right, 887f, 21f, false, false);
+            if (inDrive) {
+                float midX = (tx + right) * 0.5f;
+                addMenuTarget(50, tx, 807f, midX - 10f, 887f, 21f, false, false);
+                addMenuTarget(51, midX + 10f, 807f, right, 887f, 21f, false, false);
+            } else {
+                addMenuTarget(50, tx, 807f, right, 887f, 21f, false, false);
+            }
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
+            if ((inDrive || hasRoute) && hasRoute) {
+                addMenuTarget(98, 390f, h - 130f, 735f, h - 49f, 21f, false, false);
+            }
         } else if (screen == Screen.HANDLING) {
             for (int mode = 0; mode < 3; mode++) {
                 float top = 315f + mode * 188f;
@@ -4101,17 +4193,6 @@ public final class HudOverlay {
             }
             addMenuTarget(50, rightX + 40f, 784f, w - 130f, 858f, 21f, false, false);
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
-        } else if (screen == Screen.ROUTES) {
-            float listX = 1025f;
-            float cardW = (w - listX - 150f) * .5f;
-            for (int i = 0; i < RouteNavigator.destinationCount(); i++) {
-                int column = i / 5, row = i % 5;
-                float l = listX + column * (cardW + 22f);
-                float t = 320f + row * 111f;
-                addMenuTarget(i, l, t, l + cardW, t + 88f, 18f, false, false);
-            }
-            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
-            addMenuTarget(98, w - 505f, h - 130f, w - 90f, h - 49f, 21f, false, false);
         } else if (screen == Screen.DAMAGE) {
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
             addMenuTarget(50, w - 505f, h - 130f, w - 90f, h - 49f, 21f, false, false);
@@ -4450,10 +4531,17 @@ public final class HudOverlay {
         }
         if (screen == Screen.MAP) {
             menuClick();
-            if (id == 99) closeMap();
-            else {
-                if (id >= 0 && id < MAP_SPAWNS.length) selectedMapSpawn = id;
-                actions.onPlayAt(selectedMapSpawn);
+            boolean inDrive = mapReturnScreen != Screen.MAIN;
+            if (id == 99) actions.onMapClosed();
+            else if (id == 98) actions.onRouteCleared();
+            else if (id == 51) actions.onPlayAt(selectedMapSpawn);
+            else if (id == 50) {
+                if (inDrive) actions.onNavigateToSpawn(selectedMapSpawn);
+                else actions.onPlayAt(selectedMapSpawn);
+            } else if (id >= 0 && id < MAP_SPAWNS.length) {
+                selectedMapSpawn = id;
+                if (inDrive) actions.onNavigateToSpawn(selectedMapSpawn);
+                else actions.onPlayAt(selectedMapSpawn);
             }
             return true;
         }
@@ -4472,15 +4560,6 @@ public final class HudOverlay {
             else {
                 if (id >= 0 && id < CrashChallenges.count()) selectedChallenge = id;
                 actions.onChallengeSelected(selectedChallenge);
-            }
-            return true;
-        }
-        if (screen == Screen.ROUTES) {
-            menuClick();
-            if (id == 99) actions.onRouteMenuClosed();
-            else if (id == 98) actions.onRouteCleared();
-            else if (id >= 0 && id < RouteNavigator.destinationCount()) {
-                actions.onDestinationSelected(id);
             }
             return true;
         }
