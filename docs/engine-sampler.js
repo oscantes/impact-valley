@@ -43,9 +43,11 @@
   var turboSpoolSrc = null;
   var turboSpoolFilter = null;
   var turboSpoolHp = null;
+  var turboSpoolPresence = null;
   var turboSpoolGain = null;
   var turboBovBuf = null;
   var lastBovTime = 0;
+  var peakSpoolRecent = 0;
 
   // Backfire samples (6 crisp pops + 1 heavy bang)
   var backfirePopBufs = [];
@@ -308,18 +310,25 @@
 
   function startTurboGraph(audioCtx, turboRaw) {
     if (!turboRaw) return;
-    // 0.60s-1.46s = sustained clean turbo spool whine; 1.72s-2.95s = crisp real BOV vent
-    var spoolLoop = sliceSeamlessLoop(audioCtx, turboRaw, 0.60, 1.46, 0.14, 0.26);
-    turboBovBuf = sliceOneShot(audioCtx, turboRaw, 1.72, 2.95, 0.008, 0.14, 0.92);
+    // In turbo_bov.mp3 (5.27s): 1.55s-2.40s is the active turbo spool whine,
+    // and ~2.45s-3.35s is the real crisp blow-off valve vent!
+    var spoolLoop = sliceSeamlessLoop(audioCtx, turboRaw, 1.62, 2.38, 0.14, 0.34);
+    turboBovBuf = sliceTightTransient(audioCtx, turboRaw, 2.32, 3.18, 0.80, 0.96);
 
     turboSpoolHp = audioCtx.createBiquadFilter();
     turboSpoolHp.type = 'highpass';
-    turboSpoolHp.frequency.value = 540;
+    turboSpoolHp.frequency.value = 380;
     turboSpoolHp.Q.value = 0.7;
+
+    turboSpoolPresence = audioCtx.createBiquadFilter();
+    turboSpoolPresence.type = 'peaking';
+    turboSpoolPresence.frequency.value = 2400;
+    turboSpoolPresence.Q.value = 1.0;
+    turboSpoolPresence.gain.value = 6.5;
 
     turboSpoolFilter = audioCtx.createBiquadFilter();
     turboSpoolFilter.type = 'lowpass';
-    turboSpoolFilter.frequency.value = 6500;
+    turboSpoolFilter.frequency.value = 7200;
     turboSpoolFilter.Q.value = 0.75;
 
     turboSpoolGain = audioCtx.createGain();
@@ -329,7 +338,8 @@
     turboSpoolSrc.buffer = spoolLoop;
     turboSpoolSrc.loop = true;
     turboSpoolSrc.connect(turboSpoolHp);
-    turboSpoolHp.connect(turboSpoolFilter);
+    turboSpoolHp.connect(turboSpoolPresence);
+    turboSpoolPresence.connect(turboSpoolFilter);
     turboSpoolFilter.connect(turboSpoolGain);
     turboSpoolGain.connect(audioCtx.destination);
     turboSpoolSrc.start(0);
@@ -471,12 +481,12 @@
 
         var lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.value = cockpit ? 4600 : 11500;
+        lp.frequency.value = cockpit ? 5800 : 12000;
         lp.Q.value = 0.7;
 
         var g = ctx.createGain();
-        var level = volume * (0.28 + 0.055 * turboLevel) * clamp(spool, 0.25, 1.0)
-          * (cockpit ? 0.80 : 1.0) * gainScale;
+        var level = volume * (0.48 + 0.085 * turboLevel) * clamp(spool, 0.35, 1.0)
+          * (cockpit ? 0.86 : 1.0) * gainScale;
         g.gain.value = level;
 
         src.connect(lp);
@@ -638,6 +648,9 @@
     currentVolume = volume;
     currentCockpit = Boolean(cockpit);
     currentUiOnly = Boolean(uiOnly);
+    if (window.__ivmMenuMusicUpdate) {
+      window.__ivmMenuMusicUpdate(Boolean(uiOnly), volume);
+    }
     if (!ctx || ctx.state !== 'running') return;
     var now = ctx.currentTime;
 
@@ -660,7 +673,12 @@
     roadWetness = clamp(roadWetness || 0, 0, 1);
 
     smoothCabin += ((cockpit ? 1.0 : 0.0) - smoothCabin) * 0.20;
-    smoothSpool += (turboSpool - smoothSpool) * 0.22;
+    smoothSpool += (turboSpool - smoothSpool) * 0.24;
+    if (smoothSpool > peakSpoolRecent) {
+      peakSpoolRecent = smoothSpool;
+    } else {
+      peakSpoolRecent *= 0.965;
+    }
 
     // 1. Sampled Engine (Dual Engine-Bay + Exhaust + Downshift Blip)
     if (active && masterGain) {
@@ -670,8 +688,9 @@
         if (gear !== lastGear && gear > 0 && lastGear > 0 && rpm > 1200) {
           if (gear > lastGear) {
             shiftDipUntil = now + 0.095;
-            if (turboActive && turboLevel > 0 && smoothSpool > 0.24) {
-              triggerTurboBov(now, smoothSpool, turboLevel, volume, cockpit);
+            if (turboActive && turboLevel > 0 && peakSpoolRecent > 0.18) {
+              triggerTurboBov(now, peakSpoolRecent, turboLevel, volume, cockpit);
+              peakSpoolRecent = 0;
             }
           } else {
             shiftDipUntil = 0;
@@ -682,10 +701,11 @@
         }
         lastGear = gear;
 
-        // Trigger real BOV on sharp throttle lift-off under boost
-        if (turboActive && turboLevel > 0 && smoothSpool > 0.22
-            && lastThrottle - throttle > 0.24) {
-          triggerTurboBov(now, smoothSpool, turboLevel, volume, cockpit);
+        // Trigger real BOV on throttle lift-off under boost (works for both keyboard AND smooth gamepad triggers)
+        if (turboActive && turboLevel > 0 && peakSpoolRecent > 0.18
+            && (smoothThrottle - throttle > 0.18 || (throttle < 0.08 && smoothThrottle > 0.24))) {
+          triggerTurboBov(now, peakSpoolRecent, turboLevel, volume, cockpit);
+          peakSpoolRecent = 0;
         }
 
         // Authentic throttle-body intake bark on sharp pedal stab
@@ -748,17 +768,17 @@
       }
     }
 
-    // 2. Sampled Turbo Spool Whine
+    // 2. Sampled Turbo Spool Whine (clearly audible in both cockpit & exterior)
     if (turboActive && turboSpoolSrc && turboSpoolGain) {
       if (turboLevel > 0 && smoothSpool > 0.015 && rpm > 80) {
         var rpmF = clamp((smoothRpm - 1200) / 6200, 0, 1);
-        var spoolRate = clamp(0.66 + 0.60 * smoothSpool + 0.24 * rpmF + 0.03 * turboLevel, 0.60, 1.62);
+        var spoolRate = clamp(0.68 + 0.58 * smoothSpool + 0.26 * rpmF + 0.035 * turboLevel, 0.62, 1.65);
         turboSpoolSrc.playbackRate.setTargetAtTime(spoolRate, now, 0.03);
-        var spoolCut = (1 - smoothCabin) * (5800 + 4200 * smoothSpool)
-          + smoothCabin * (2900 + 2200 * smoothSpool);
+        var spoolCut = (1 - smoothCabin) * (6200 + 4200 * smoothSpool)
+          + smoothCabin * (3600 + 2600 * smoothSpool);
         turboSpoolFilter.frequency.setTargetAtTime(spoolCut, now, 0.035);
-        var spoolGain = volume * Math.pow(smoothSpool, 1.15)
-          * (0.19 + 0.048 * turboLevel) * (1 - 0.18 * smoothCabin);
+        var spoolGain = volume * Math.pow(smoothSpool, 0.85)
+          * (0.42 + 0.085 * turboLevel) * (1 - 0.14 * smoothCabin);
         turboSpoolGain.gain.setTargetAtTime(spoolGain, now, 0.03);
       } else {
         turboSpoolGain.gain.setTargetAtTime(0.0, now, 0.04);

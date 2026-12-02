@@ -956,6 +956,9 @@
         if (window.__ivmEngineSampleEnsure) {
           window.__ivmEngineSampleEnsure(ctx);
         }
+        if (window.__ivmMenuMusicEnsure) {
+          window.__ivmMenuMusicEnsure(ctx);
+        }
         if (ready || initializing) return;
         initializing = true;
         if (ctx.audioWorklet && window.isSecureContext) {
@@ -1025,6 +1028,7 @@
       window.__ivmAudioClose = function () {
         ready = false;
         if (window.__ivmEngineSampleClose) window.__ivmEngineSampleClose();
+        if (window.__ivmMenuMusicClose) window.__ivmMenuMusicClose();
         if (ctx) {
           ctx.close().catch(function () {});
           ctx = null;
@@ -1037,6 +1041,7 @@
   <script src="peerjs.min.js"></script>
   <script src="multiplayer.js"></script>
   <script src="engine-sampler.js"></script>
+  <script src="menu-music.js"></script>
   <script src="app.js" onload="main()"></script>
 </body>
 </html>
