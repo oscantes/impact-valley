@@ -87,6 +87,9 @@ public final class WebGlApi implements GlApi {
     @Override public void glBlendFunc(int sfactor, int dfactor) { jsBlendFunc(gl, sfactor, dfactor); }
     @Override public void glDepthFunc(int func) { jsDepthFunc(gl, func); }
     @Override public void glDepthMask(boolean flag) { jsDepthMask(gl, flag); }
+    @Override public void glColorMask(boolean r, boolean g, boolean b, boolean a) {
+        jsColorMask(gl, r, g, b, a);
+    }
 
     @Override
     public int glCreateShader(int type) {
@@ -352,6 +355,9 @@ public final class WebGlApi implements GlApi {
 
     @JSBody(params = {"gl", "flag"}, script = "gl.depthMask(flag);")
     private static native void jsDepthMask(JSObject gl, boolean flag);
+
+    @JSBody(params = {"gl", "r", "g", "b", "a"}, script = "gl.colorMask(r, g, b, a);")
+    private static native void jsColorMask(JSObject gl, boolean r, boolean g, boolean b, boolean a);
 
     @JSBody(params = {"gl", "type"}, script = "return gl.createShader(type);")
     private static native JSObject jsCreateShader(JSObject gl, int type);

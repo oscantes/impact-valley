@@ -43,6 +43,10 @@ public final class HudOverlay {
         void onControlLayoutChanged(int layout);
         void onTransmissionModeChanged(boolean manual);
         void onTirePressureChanged(int axle, int coldPressureKpa);
+        void onBrakeBiasChanged(int frontPercent);
+        void onLsdLockChanged(int lockPercent);
+        void onArbBalanceChanged(int balancePercent);
+        void onResetSetupHandlingRequested();
         void onAbsChanged(boolean enabled);
         void onTractionControlChanged(boolean enabled);
         void onStabilityControlChanged(boolean enabled);
@@ -54,6 +58,7 @@ public final class HudOverlay {
         void onSteeringSensitivityChanged(float sensitivity);
         void onSpeedSensitiveSteeringChanged(float value);
         void onParkingBrakeToggle();
+        default void onHornButtonChanged(boolean active) { }
         void onResetBindingsRequested();
         void onGamepadDeadzoneChanged(float leftDeadzone, float rightDeadzone);
         void onGamepadRecenterRequested();
@@ -193,6 +198,7 @@ public final class HudOverlay {
     private static final int ROLE_IGNITION = 16;
     private static final int ROLE_SPEED_STEERING = 17;
     private static final int ROLE_RESET = 18;
+    private static final int ROLE_HORN = 19;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
@@ -258,6 +264,9 @@ public final class HudOverlay {
     private boolean manualGearbox;
     private int frontColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
     private int rearColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
+    private int brakeBiasFrontPct = VehicleSetup.STOCK_BRAKE_BIAS_PCT;
+    private int lsdLockPct = VehicleSetup.STOCK_LSD_LOCK_PCT;
+    private int arbBalancePct = VehicleSetup.STOCK_ARB_BALANCE_PCT;
     private boolean absEnabled = true;
     private boolean tractionControlEnabled = true;
     private boolean stabilityControlEnabled = true;
@@ -296,6 +305,7 @@ public final class HudOverlay {
     private boolean gasPressed;
     private boolean brakePressed;
     private boolean handbrakePressed;
+    private boolean hornActive;
     private boolean ignitionButtonPressed;
     private float ignitionHoldProgress;
     private boolean resetButtonPressed;
@@ -308,6 +318,8 @@ public final class HudOverlay {
     private float fovToastDegrees;
     private float fovToastSeconds;
     private boolean fovToastDefault;
+    private float navArrivedToastSeconds;
+    private String navArrivedDestination = "";
     private final MenuTarget[] menuTargets = new MenuTarget[48];
     private int menuTargetCount;
     private int menuFocusId = -1;
@@ -541,6 +553,12 @@ public final class HudOverlay {
         invalidate();
     }
 
+    public void setHornActive(boolean active) {
+        if (this.hornActive == active) return;
+        this.hornActive = active;
+        invalidate();
+    }
+
     public void setGamepadStatus(boolean connected, String name) {
         String clean = name == null ? "" : name.trim();
         if (this.gamepadConnected == connected && this.gamepadName.equals(clean)) return;
@@ -587,10 +605,33 @@ public final class HudOverlay {
         invalidate();
     }
 
+    public void showNavigationArrivedFeedback(String destinationName) {
+        navArrivedDestination = destinationName == null ? "DESTINATION" : destinationName;
+        navArrivedToastSeconds = 2.6f;
+        invalidate();
+    }
+
+    public void clearNavigationArrivedFeedback() {
+        if (navArrivedToastSeconds > 0f || !navArrivedDestination.isEmpty()) {
+            navArrivedToastSeconds = 0f;
+            navArrivedDestination = "";
+            invalidate();
+        }
+    }
+
     public boolean tickTransientFeedback(float dt) {
-        if (fovToastSeconds <= 0f || dt <= 0f) return false;
-        fovToastSeconds = Math.max(0f, fovToastSeconds - dt);
-        return true;
+        if (dt <= 0f) return false;
+        boolean changed = false;
+        if (fovToastSeconds > 0f) {
+            fovToastSeconds = Math.max(0f, fovToastSeconds - dt);
+            changed = true;
+        }
+        if (navArrivedToastSeconds > 0f) {
+            navArrivedToastSeconds = Math.max(0f, navArrivedToastSeconds - dt);
+            if (navArrivedToastSeconds <= 0f) navArrivedDestination = "";
+            changed = true;
+        }
+        return changed;
     }
 
     public void showGame() { changeScreen(Screen.GAME); }
@@ -642,10 +683,14 @@ public final class HudOverlay {
     }
 
     public void setVehicleSetup(int frontColdPressureKpa, int rearColdPressureKpa,
+                                int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
                                 boolean absEnabled, boolean tractionControlEnabled,
                                 boolean stabilityControlEnabled) {
         this.frontColdPressureKpa = VehicleSetup.normalizePressure(frontColdPressureKpa);
         this.rearColdPressureKpa = VehicleSetup.normalizePressure(rearColdPressureKpa);
+        this.brakeBiasFrontPct = VehicleSetup.normalizeBrakeBias(brakeBiasFrontPct);
+        this.lsdLockPct = VehicleSetup.normalizeLsdLock(lsdLockPct);
+        this.arbBalancePct = VehicleSetup.normalizeArbBalance(arbBalancePct);
         this.absEnabled = absEnabled;
         this.tractionControlEnabled = tractionControlEnabled;
         this.stabilityControlEnabled = stabilityControlEnabled;
@@ -661,6 +706,47 @@ public final class HudOverlay {
         if (axle == 0) frontColdPressureKpa = nextPressure;
         else rearColdPressureKpa = nextPressure;
         actions.onTirePressureChanged(axle, nextPressure);
+        invalidate();
+    }
+
+    private void changeBrakeBias(int stepDirection) {
+        int next = VehicleSetup.normalizeBrakeBias(brakeBiasFrontPct
+                + stepDirection * VehicleSetup.BRAKE_BIAS_STEP_PCT);
+        if (next == brakeBiasFrontPct) return;
+        menuClick();
+        brakeBiasFrontPct = next;
+        actions.onBrakeBiasChanged(next);
+        invalidate();
+    }
+
+    private void changeLsdLock(int stepDirection) {
+        int next = VehicleSetup.normalizeLsdLock(lsdLockPct
+                + stepDirection * VehicleSetup.LSD_LOCK_STEP_PCT);
+        if (next == lsdLockPct) return;
+        menuClick();
+        lsdLockPct = next;
+        actions.onLsdLockChanged(next);
+        invalidate();
+    }
+
+    private void changeArbBalance(int stepDirection) {
+        int next = VehicleSetup.normalizeArbBalance(arbBalancePct
+                + stepDirection * VehicleSetup.ARB_BALANCE_STEP_PCT);
+        if (next == arbBalancePct) return;
+        menuClick();
+        arbBalancePct = next;
+        actions.onArbBalanceChanged(next);
+        invalidate();
+    }
+
+    private void resetSetupHandling() {
+        menuClick();
+        frontColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
+        rearColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
+        brakeBiasFrontPct = VehicleSetup.STOCK_BRAKE_BIAS_PCT;
+        lsdLockPct = VehicleSetup.STOCK_LSD_LOCK_PCT;
+        arbBalancePct = VehicleSetup.STOCK_ARB_BALANCE_PCT;
+        actions.onResetSetupHandlingRequested();
         invalidate();
     }
 
@@ -1028,71 +1114,103 @@ public final class HudOverlay {
     }
 
     private void drawSetup(UiCanvas canvas) {
-        label(canvas, "VEHICLE SETUP", 92f, 220f, 67f, WHITE,
+        label(canvas, "VEHICLE SETUP", 92f, 212f, 64f, WHITE,
                 faceNarrow, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Cold tire targets and driver assists are shared by all three cars.",
-                96f, 261f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        round(canvas, 90f, 290f, canvasWidth - 90f, 920f, 30f, PANEL_SOFT);
+        label(canvas, "Tune tires, brake bias, LSD lock, anti-roll balance, transmission, and assists.",
+                96f, 250f, 22f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        round(canvas, 90f, 276f, canvasWidth - 90f, 928f, 30f, PANEL_SOFT);
 
-        drawPressureSetup(canvas, 0, 365f, "FRONT AXLE", frontColdPressureKpa);
-        drawPressureSetup(canvas, 1, 590f, "REAR AXLE", rearColdPressureKpa);
-        label(canvas, "230–250 kPa gives the best modeled grip. Below 190 adds rolling drag;",
-                155f, 851f, 20f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        label(canvas, "above 260 gradually reduces grip. Road heat raises live pressure.",
-                155f, 881f, 20f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        float[] live = simulation.car.tires.pressureKpa;
+        drawSetupRow(canvas, 302f, "FRONT TIRE",
+                "LIVE " + Math.round(live[0]) + " / " + Math.round(live[1])
+                        + " KPA · 230–250 OPTIMAL",
+                frontColdPressureKpa + " KPA",
+                frontColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
+                frontColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
+        drawSetupRow(canvas, 418f, "REAR TIRE",
+                "LIVE " + Math.round(live[2]) + " / " + Math.round(live[3])
+                        + " KPA · 230–250 OPTIMAL",
+                rearColdPressureKpa + " KPA",
+                rearColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
+                rearColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
+        drawSetupRow(canvas, 534f, "BRAKE BIAS",
+                "Higher = stable braking · Lower = trail-brake rotation",
+                brakeBiasFrontPct + "% FRONT",
+                brakeBiasFrontPct > VehicleSetup.MIN_BRAKE_BIAS_PCT,
+                brakeBiasFrontPct < VehicleSetup.MAX_BRAKE_BIAS_PCT);
+        String lsdLabel = lsdLockPct == 0 ? "0% OPEN"
+                : lsdLockPct >= 100 ? "100% LOCKED" : lsdLockPct + "% LSD";
+        drawSetupRow(canvas, 650f, "LSD LOCK",
+                "Open = smooth turn-in · High = drift rear lock",
+                lsdLabel,
+                lsdLockPct > VehicleSetup.MIN_LSD_LOCK_PCT,
+                lsdLockPct < VehicleSetup.MAX_LSD_LOCK_PCT);
+        String arbLabel = arbBalancePct == 0 ? "NEUTRAL"
+                : arbBalancePct > 0 ? "+" + arbBalancePct + "% FRONT"
+                : "+" + (-arbBalancePct) + "% REAR";
+        drawSetupRow(canvas, 766f, "ARB BALANCE",
+                "Front = stable understeer · Rear = sharper rotation",
+                arbLabel,
+                arbBalancePct > VehicleSetup.MIN_ARB_BALANCE_PCT,
+                arbBalancePct < VehicleSetup.MAX_ARB_BALANCE_PCT);
+        label(canvas, "Setup persists through reset, repair, vehicle switches, and presets.",
+                132f, 908f, 19f, CYAN, face, UiCanvas.ALIGN_LEFT);
 
-        round(canvas, 1215f, 345f, canvasWidth - 130f, 885f, 23f, PANEL);
-        label(canvas, "DRIVER ASSISTS", 1255f, 399f, 30f, WHITE,
+        float rightL = 1200f;
+        float rightR = canvasWidth - 126f;
+        float btnL = rightL + 32f;
+        float btnR = rightR - 32f;
+        float midX = (btnL + btnR) * 0.5f;
+        round(canvas, rightL, 302f, rightR, 424f, 22f, PANEL);
+        label(canvas, "TRANSMISSION", btnL, 342f, 26f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        fill(canvas, 1255f, 419f, canvasWidth - 170f, 421f,
+        pill(canvas, btnL, 358f, midX - 10f, 408f, "AUTOMATIC", !manualGearbox);
+        pill(canvas, midX + 10f, 358f, btnR, 408f, "SEQUENTIAL", manualGearbox);
+
+        round(canvas, rightL, 440f, rightR, 870f, 23f, PANEL);
+        label(canvas, "DRIVER ASSISTS", btnL, 478f, 26f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        fill(canvas, btnL, 494f, btnR, 496f,
                 UiCanvas.argb(115, 132, 177, 183));
-        label(canvas, "ANTI-LOCK BRAKES", 1265f, 470f, 27f, WHITE,
+        label(canvas, "ANTI-LOCK BRAKES", btnL, 534f, 24f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "ON modulates braking to limit wheel lockup.",
-                1265f, 507f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        label(canvas, "OFF allows long skids but reduces steering in hard stops.",
-                1265f, 534f, 19f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        pill(canvas, canvasWidth - 380f, 441f, canvasWidth - 170f, 519f,
+        label(canvas, "Modulates braking to prevent wheel lockup.",
+                btnL, 564f, 18f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, btnR - 210f, 508f, btnR, 568f,
                 absEnabled ? "ABS ON" : "ABS OFF", absEnabled);
-        label(canvas, "TRACTION CONTROL", 1265f, 610f, 27f, WHITE,
+
+        label(canvas, "TRACTION CONTROL", btnL, 626f, 24f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "ON cuts torque when the driven wheels spin.",
-                1265f, 647f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        label(canvas, "OFF permits burnouts and demands careful throttle.",
-                1265f, 674f, 19f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        pill(canvas, canvasWidth - 380f, 581f, canvasWidth - 170f, 659f,
+        label(canvas, "Cuts engine torque when driven wheels spin.",
+                btnL, 656f, 18f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, btnR - 210f, 600f, btnR, 660f,
                 tractionControlEnabled ? "TCS ON" : "TCS OFF", tractionControlEnabled);
-        label(canvas, "STABILITY CONTROL", 1265f, 750f, 27f, WHITE,
+
+        label(canvas, "STABILITY CONTROL", btnL, 718f, 24f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "ON brakes individual wheels to calm a slide.",
-                1265f, 787f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        label(canvas, "OFF allows deliberate drifts with less correction.",
-                1265f, 814f, 19f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        pill(canvas, canvasWidth - 380f, 721f, canvasWidth - 170f, 799f,
+        label(canvas, "Brakes individual wheels to calm a slide.",
+                btnL, 748f, 18f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, btnR - 210f, 692f, btnR, 752f,
                 stabilityControlEnabled ? "ESC ON" : "ESC OFF",
                 stabilityControlEnabled);
-        label(canvas, "Settings persist through reset, repair and vehicle changes.",
-                1265f, 863f, 19f, CYAN, face, UiCanvas.ALIGN_LEFT);
+
+        pill(canvas, btnL, 792f, btnR, 850f, "RESET HANDLING TO STOCK", false);
         pill(canvas, 90f, canvasHeight - 130f, 355f,
                 canvasHeight - 49f, "BACK", false);
     }
 
-    private void drawPressureSetup(UiCanvas canvas, int axle, float top,
-                                   String axleName, int coldKpa) {
-        round(canvas, 130f, top, 1135f, top + 210f, 22f, PANEL);
-        label(canvas, axleName, 165f, top + 49f, 29f, WHITE,
+    private void drawSetupRow(UiCanvas canvas, float top, String title,
+                              String subtitle, String value,
+                              boolean canDecrease, boolean canIncrease) {
+        round(canvas, 126f, top, 1140f, top + 104f, 20f, PANEL);
+        label(canvas, title, 156f, top + 40f, 25f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        float[] live = simulation.car.tires.pressureKpa;
-        int liveLeft = Math.round(live[axle * 2]);
-        int liveRight = Math.round(live[axle * 2 + 1]);
-        label(canvas, "LIVE " + liveLeft + " / " + liveRight + " KPA",
-                165f, top + 88f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        label(canvas, coldKpa + " KPA COLD", 165f, top + 159f, 36f, CYAN,
-                faceBold, UiCanvas.ALIGN_LEFT);
-        pill(canvas, 775f, top + 113f, 915f, top + 190f, "−",
-                coldKpa > VehicleSetup.MIN_PRESSURE_KPA);
-        pill(canvas, 950f, top + 113f, 1090f, top + 190f, "+",
-                coldKpa < VehicleSetup.MAX_PRESSURE_KPA);
+        label(canvas, subtitle, 156f, top + 76f, 18f, MUTED,
+                face, UiCanvas.ALIGN_LEFT);
+        label(canvas, value, 776f, top + 62f, 28f, CYAN,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+        pill(canvas, 804f, top + 18f, 934f, top + 86f, "−", canDecrease);
+        pill(canvas, 962f, top + 18f, 1092f, top + 86f, "+", canIncrease);
     }
 
     private void drawUpgrades(UiCanvas canvas) {
@@ -1453,7 +1571,7 @@ public final class HudOverlay {
         String[] tabTitles = { "GRAPHICS", "CONTROLS", "KEYBINDS", "GAMEPAD", "AUDIO" };
         String[] tabSubs = {
                 "QUALITY, MIRROR & WIPERS",
-                "STEERING, LAYOUT & GEARBOX",
+                "STEERING, LAYOUT & SENSITIVITY",
                 "KEYBOARD & GAMEPAD KEYS",
                 "DEADZONES & CALIBRATION",
                 "VOLUME, EFFECTS & CLICKS"
@@ -1520,35 +1638,31 @@ public final class HudOverlay {
                     "AUTO WIPERS", "Clears rain off the cockpit windshield");
             optionTwo(canvas, SETTINGS_CTRL_X, 734f, "OFF", "ON", autoWipersEnabled);
         } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-            drawSettingCard(canvas, cardL, 392f, cardR, 484f,
+            drawSettingCard(canvas, cardL, 406f, cardR, 508f,
                     "STEERING MODE", "Touch buttons, wheel, tilt or gamepad");
-            optionRow(canvas, SETTINGS_CTRL_X, 412f,
+            optionRow(canvas, SETTINGS_CTRL_X, 431f,
                     new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER", "GAMEPAD"},
                     controlMode);
 
-            drawSettingCard(canvas, cardL, 495f, cardR, 587f,
+            drawSettingCard(canvas, cardL, 526f, cardR, 628f,
                     "CONTROL PLACEMENT", "Spacing for touch steering & pedals");
-            optionRow(canvas, SETTINGS_CTRL_X, 515f,
+            optionRow(canvas, SETTINGS_CTRL_X, 551f,
                     new String[]{"COMPACT", "STANDARD", "SPREAD"}, controlLayout);
 
-            drawSettingCard(canvas, cardL, 598f, cardR, 690f,
-                    "TRANSMISSION MODE", "Automatic or manual sequential shifts");
-            optionTwo(canvas, SETTINGS_CTRL_X, 618f, "AUTOMATIC", "SEQUENTIAL", manualGearbox);
-
-            drawSettingCard(canvas, cardL, 701f, cardR, 793f,
+            drawSettingCard(canvas, cardL, 646f, cardR, 748f,
                     "STEERING SENSITIVITY", "Steering responsiveness & turn-in");
-            drawSlider(canvas, SETTINGS_CTRL_X, 721f, SETTINGS_SLIDER_RIGHT, sensitivity, CYAN);
+            drawSlider(canvas, SETTINGS_CTRL_X, 671f, SETTINGS_SLIDER_RIGHT, sensitivity, CYAN);
             label(canvas, Math.round(sensitivity * 100f) + "%",
-                    SETTINGS_SLIDER_RIGHT + 45f, 756f, 25f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+                    SETTINGS_SLIDER_RIGHT + 45f, 706f, 25f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
 
-            drawSettingCard(canvas, cardL, 804f, cardR, 896f,
+            drawSettingCard(canvas, cardL, 766f, cardR, 868f,
                     "SPEED-SENSITIVE STEERING", "Reduces steer angle at high speed (0% = OFF)");
-            drawSlider(canvas, SETTINGS_CTRL_X, 824f, SETTINGS_SLIDER_RIGHT,
+            drawSlider(canvas, SETTINGS_CTRL_X, 791f, SETTINGS_SLIDER_RIGHT,
                     speedSensitiveSteering, CYAN);
             String speedSteerLabel = speedSensitiveSteering <= 0.005f ? "OFF"
                     : Math.round(speedSensitiveSteering * 100f) + "%";
             label(canvas, speedSteerLabel,
-                    SETTINGS_SLIDER_RIGHT + 45f, 859f, 25f,
+                    SETTINGS_SLIDER_RIGHT + 45f, 826f, 25f,
                     speedSensitiveSteering <= 0.005f ? ORANGE : CYAN,
                     faceBold, UiCanvas.ALIGN_LEFT);
         } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
@@ -1658,16 +1772,16 @@ public final class HudOverlay {
             label(canvas, "KEYBOARD", (kbL + kbR) * 0.5f, 408f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
             label(canvas, "GAMEPAD", (gpL + gpR) * 0.5f, 408f, 16.5f, LIME, faceBold, UiCanvas.ALIGN_CENTER);
 
-            for (int row = 0; row < 7; row++) {
-                int action = col * 7 + row;
+            for (int row = 0; row < 8; row++) {
+                int action = col * 8 + row;
                 if (action >= ControlBindings.ACTION_COUNT) continue;
-                float top = 422f + row * 68f;
-                float bot = top + 60f;
-                round(canvas, colL, top, colL + colW, bot, 15f, PANEL);
-                strokeRound(canvas, colL, top, colL + colW, bot, 15f,
+                float top = 414f + row * 60f;
+                float bot = top + 53f;
+                round(canvas, colL, top, colL + colW, bot, 14f, PANEL);
+                strokeRound(canvas, colL, top, colL + colW, bot, 14f,
                         UiCanvas.argb(72, 91, 139, 148), 1.3f);
-                label(canvas, ControlBindings.actionName(action), colL + 20f, top + 37f,
-                        19.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+                label(canvas, ControlBindings.actionName(action), colL + 20f, top + 34f,
+                        18.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
 
                 // Keyboard binding button
                 boolean capKb = capturingAction == action && !capturingGamepad;
@@ -1676,9 +1790,9 @@ public final class HudOverlay {
                 int kbFill = capKb ? UiCanvas.argb(225, 118, 66, 12) : UiCanvas.argb(200, 14, 46, 54);
                 int kbStroke = capKb ? ORANGE : UiCanvas.argb(120, 45, 216, 222);
                 int kbColor = capKb ? ORANGE : "---".equals(kbText) ? MUTED : WHITE;
-                round(canvas, kbL, top + 8f, kbR, bot - 8f, 11f, kbFill);
-                strokeRound(canvas, kbL, top + 8f, kbR, bot - 8f, 11f, kbStroke, capKb ? 2.6f : 1.5f);
-                label(canvas, kbText, (kbL + kbR) * 0.5f, top + 36f, 17.5f, kbColor,
+                round(canvas, kbL, top + 6f, kbR, bot - 6f, 10f, kbFill);
+                strokeRound(canvas, kbL, top + 6f, kbR, bot - 6f, 10f, kbStroke, capKb ? 2.6f : 1.5f);
+                label(canvas, kbText, (kbL + kbR) * 0.5f, top + 33f, 17f, kbColor,
                         faceBold, UiCanvas.ALIGN_CENTER);
 
                 // Gamepad binding button
@@ -1692,9 +1806,9 @@ public final class HudOverlay {
                 int gpStroke = analog ? UiCanvas.argb(60, 91, 139, 148)
                         : capGp ? ORANGE : UiCanvas.argb(125, 82, 242, 155);
                 int gpColor = analog ? MUTED : capGp ? ORANGE : "---".equals(gpText) ? MUTED : WHITE;
-                round(canvas, gpL, top + 8f, gpR, bot - 8f, 11f, gpFill);
-                strokeRound(canvas, gpL, top + 8f, gpR, bot - 8f, 11f, gpStroke, capGp ? 2.6f : 1.5f);
-                label(canvas, gpText, (gpL + gpR) * 0.5f, top + 36f, analog ? 15.5f : 17.5f, gpColor,
+                round(canvas, gpL, top + 6f, gpR, bot - 6f, 10f, gpFill);
+                strokeRound(canvas, gpL, top + 6f, gpR, bot - 6f, 10f, gpStroke, capGp ? 2.6f : 1.5f);
+                label(canvas, gpText, (gpL + gpR) * 0.5f, top + 33f, analog ? 15f : 17f, gpColor,
                         faceBold, UiCanvas.ALIGN_CENTER);
             }
         }
@@ -1710,11 +1824,13 @@ public final class HudOverlay {
         String fu = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_FOV_UP) : "RB";
         String rst = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_RESET_CAR) : "D-LEFT";
         String rep = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_REPAIR) : "D-DOWN";
-        String tail = includePause ? "START: PAUSE" : "RS: ORBIT";
+        String hrn = controlBindings != null ? controlBindings.gamepadLabel(ControlBindings.ACT_HORN) : "D-RIGHT";
+        String tail = includePause ? "START: MENU" : "RS: ORBIT";
         return "LS: STEER  \u2022  " + ign + ": IGN/START  \u2022  RT/LT: GAS/BRAKE  \u2022  "
                 + hb + ": HANDBRAKE  \u2022  " + su + "/" + sd + ": SHIFT  \u2022  "
                 + cam + ": CAM  \u2022  " + fd + "/" + fu + ": FOV  \u2022  "
-                + rst + ": RESET/REWIND  \u2022  " + rep + ": REPAIR  \u2022  " + tail;
+                + rst + ": RESET/REWIND  \u2022  " + hrn + ": HORN  \u2022  "
+                + rep + ": REPAIR  \u2022  " + tail;
     }
 
     private void drawSettingCard(UiCanvas canvas, float l, float t, float r, float b,
@@ -1777,7 +1893,7 @@ public final class HudOverlay {
         menuButton(canvas, btnL, 628f, btnR, 718f,
                 "GARAGE", "VEHICLE, PAINT & UPGRADES", false);
         menuButton(canvas, btnL, 734f, btnR, 824f,
-                "VEHICLE SETUP", "ABS, TCS, ESC & TIRE PRESSURE", false);
+                "VEHICLE SETUP", "TRANSMISSION, ASSISTS & TIRES", false);
         menuButton(canvas, btnL, 840f, btnR, 930f,
                 "DAMAGE INSPECTION", "STRUCTURE, TIRES & BRAKES", false);
 
@@ -2036,8 +2152,9 @@ public final class HudOverlay {
             label(canvas, camLabel, w * 0.50f, 61f,
                     20f, camColor, faceBold, UiCanvas.ALIGN_CENTER);
         }
-        drawHudTopPill(canvas, 436f, 144f, "MAP", CYAN);
-        drawHudTopPill(canvas, 594f, 162f, "RESET VIEW", CYAN);
+        drawHudTopPill(canvas, 396f, 122f, "MAP", CYAN);
+        drawHudTopPill(canvas, 530f, 132f, "VIEW", CYAN);
+        drawHudHornTopPill(canvas, 674f, 120f);
         drawHudTopPill(canvas, w - 940f, 142f, "REPLAY", CYAN);
         drawHudTopPill(canvas, w - 786f, 142f, "REPAIR", CYAN);
         drawHudResetTopPill(canvas, w - 632f, 142f);
@@ -2119,7 +2236,10 @@ public final class HudOverlay {
                 }
             }
         }
-        drawRemoteNameplates(canvas, w, h, carX, carZ);
+        float renderCarX = renderer.hasRenderedCarPose() ? renderer.renderedCarX() : carX;
+        float renderCarZ = renderer.hasRenderedCarPose() ? renderer.renderedCarZ() : carZ;
+        float renderCarYaw = renderer.hasRenderedCarPose() ? renderer.renderedCarYaw() : carYaw;
+        drawRemoteNameplates(canvas, w, h, renderCarX, renderCarZ);
         drawVehicleTelemetryCard(canvas, structure, engine,
                 turboStage, turboSpool, coolingStage, engineTemperature);
         drawElectronicsCard(canvas, absOn, absIntervening,
@@ -2127,7 +2247,7 @@ public final class HudOverlay {
                 ignitionOn, engineRunning, starterSeconds, engine, parkingBrakeLatched);
         drawDriveStats(canvas);
         drawWeatherHud(canvas, weatherCondition, rainIntensity, asphaltWetness);
-        drawLocalMap(canvas, w, carX, carZ, carYaw);
+        drawLocalMap(canvas, w, renderCarX, renderCarZ, renderCarYaw);
         if (rearViewMirrorEnabled && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
             drawVirtualMirrorBezel(canvas, w);
         }
@@ -2652,8 +2772,23 @@ public final class HudOverlay {
                 if (navigator.hasRoute()) {
                     int wpCount = navigator.waypointCount();
                     int startWp = navigator.nextWaypointIndex();
-                    float prevU = (navigator.routeStartX() - carX) * scale;
-                    float prevV = (navigator.routeStartZ() - carZ) * scale;
+                    float anchorX = navigator.routeStartX();
+                    float anchorZ = navigator.routeStartZ();
+                    if (startWp > 0 && startWp < wpCount) {
+                        float ax = navigator.waypointX(startWp - 1);
+                        float az = navigator.waypointZ(startWp - 1);
+                        float bx = navigator.waypointX(startWp);
+                        float bz = navigator.waypointZ(startWp);
+                        float sdx = bx - ax, sdz = bz - az;
+                        float len2 = sdx * sdx + sdz * sdz;
+                        if (len2 > 0.01f) {
+                            float t = clamp(((carX - ax) * sdx + (carZ - az) * sdz) / len2, 0f, 1f);
+                            anchorX = ax + sdx * t;
+                            anchorZ = az + sdz * t;
+                        }
+                    }
+                    float prevU = (anchorX - carX) * scale;
+                    float prevV = (anchorZ - carZ) * scale;
                     float bound = halfDiag + 16f;
                     for (int i = startWp; i < wpCount; i++) {
                         float nu = (navigator.waypointX(i) - carX) * scale;
@@ -2758,7 +2893,8 @@ public final class HudOverlay {
 
     private void drawNavigationHud(UiCanvas canvas, float width) {
         RouteNavigator route = navigator;
-        if (route == null || !route.hasRoute()) return;
+        boolean hasActiveRoute = route != null && route.hasRoute();
+        if (!hasActiveRoute && navArrivedToastSeconds <= 0f) return;
 
         float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 18f;
         float right = width - 330f;
@@ -2767,6 +2903,41 @@ public final class HudOverlay {
         }
         float top = VIRTUAL_MIRROR_TOP;
         float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
+
+        if (!hasActiveRoute) {
+            float fade = clamp(navArrivedToastSeconds / 0.55f, 0f, 1f);
+            int bgA = Math.round(176f * fade);
+            int borderA = Math.round(115f * fade);
+            int iconBgA = Math.round(215f * fade);
+            int accentFade = UiCanvas.argb(Math.round(255f * fade), 82, 242, 155);
+            int whiteFade = UiCanvas.argb(Math.round(255f * fade), 236, 247, 249);
+            int mutedFade = UiCanvas.argb(Math.round(220f * fade), 144, 171, 181);
+
+            round(canvas, left, top, right, bottom, 16f, UiCanvas.argb(bgA, 7, 24, 28));
+            strokeRound(canvas, left, top, right, bottom, 16f,
+                    UiCanvas.argb(borderA, 82, 242, 155), 1.6f);
+            round(canvas, left + 1.5f, top + 14f, left + 5f, bottom - 14f, 2f, accentFade);
+
+            float iconL = left + 18f;
+            float iconT = top + 25f;
+            float iconSize = 102f;
+            round(canvas, iconL, iconT, iconL + iconSize, iconT + iconSize, 14f,
+                    UiCanvas.argb(iconBgA, 11, 38, 36));
+            strokeRound(canvas, iconL, iconT, iconL + iconSize, iconT + iconSize, 14f,
+                    UiCanvas.argb(borderA, 82, 242, 155), 1.5f);
+            drawNavigationArrow(canvas, iconL + iconSize * 0.5f, iconT + iconSize * 0.5f,
+                    0f, true, accentFade);
+
+            float textL = iconL + iconSize + 18f;
+            label(canvas, navArrivedDestination, textL, top + 40f,
+                    18f, accentFade, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "ARRIVED", textL, top + 84f,
+                    27f, whiteFade, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "ROUTE CLEARED", textL, top + 122f,
+                    16.5f, mutedFade, faceBold, UiCanvas.ALIGN_LEFT);
+            return;
+        }
+
         boolean arrived = route.hasArrived();
         float turnAngle = route.turnAngleRadians();
         int accent = arrived ? LIME : CYAN;
@@ -3029,8 +3200,6 @@ public final class HudOverlay {
                         18f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
             }
         }
-        label(canvas, "SWIPE CENTER TO ORBIT CAMERA", w * 0.5f, h - 22f,
-                15f, UiCanvas.argb(120, 220, 238, 244), face, UiCanvas.ALIGN_CENTER);
     }
 
     private void drawGamepadDrivingHud(UiCanvas canvas, String shiftWarning,
@@ -3086,10 +3255,6 @@ public final class HudOverlay {
             label(canvas, shiftWarning, (left + right) * 0.5f, top - 16f,
                     20f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
         }
-        label(canvas,
-                gamepadHintSummary(false),
-                w * 0.5f, h - 29f, 15.5f, UiCanvas.argb(180, 236, 247, 249),
-                face, UiCanvas.ALIGN_CENTER);
     }
 
     private void drawFovBadge(UiCanvas canvas, float centerX, float top) {
@@ -3148,6 +3313,16 @@ public final class HudOverlay {
                 (rewindingActive || resetButtonPressed) ? 2.4f : 1.5f);
         label(canvas, rewindingActive ? "REWIND" : "RESET", x + pillW * 0.5f, 60f, 18.5f,
                 rewindingActive ? ORANGE : WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void drawHudHornTopPill(UiCanvas canvas, float x, float pillW) {
+        int bg = hornActive ? UiCanvas.argb(232, 118, 72, 12) : UiCanvas.argb(178, 13, 33, 42);
+        int border = hornActive ? ORANGE : UiCanvas.argb(105, 45, 216, 222);
+        round(canvas, x, 24f, x + pillW, 82f, 14f, bg);
+        strokeRound(canvas, x, 24f, x + pillW, 82f, 14f, border, hornActive ? 2.4f : 1.5f);
+        fill(canvas, x + 14f, 25f, x + pillW - 14f, 26.2f, UiCanvas.argb(38, 224, 248, 252));
+        label(canvas, "HORN", x + pillW * 0.5f, 60f, 18.5f,
+                hornActive ? WHITE : CYAN, faceBold, UiCanvas.ALIGN_CENTER);
     }
 
     private void drawHudTopPill(UiCanvas canvas, float x, float pillW, String text, int color) {
@@ -3375,6 +3550,9 @@ public final class HudOverlay {
         if (releasedRole == ROLE_RESET && !hasRole(ROLE_RESET)) {
             actions.onResetButtonUp();
         }
+        if (releasedRole == ROLE_HORN && !hasRole(ROLE_HORN)) {
+            actions.onHornButtonChanged(false);
+        }
         updatePressedStates();
         invalidate();
     }
@@ -3382,11 +3560,13 @@ public final class HudOverlay {
     public void onPointerCancel() {
         boolean hadIgnition = hasRole(ROLE_IGNITION);
         boolean hadReset = hasRole(ROLE_RESET);
+        boolean hadHorn = hasRole(ROLE_HORN);
         pointers.clear();
         wheelSteer = 0f;
         sliderSteer = 0f;
         if (hadIgnition) actions.onIgnitionButtonCancel();
         if (hadReset) actions.onResetButtonCancel();
+        if (hadHorn) actions.onHornButtonChanged(false);
         updatePressedStates();
         invalidate();
     }
@@ -3398,8 +3578,14 @@ public final class HudOverlay {
         float w = canvasWidth;
         float h = canvasHeight;
         if (y >= 16f && y <= 92f) {
-            if (between(x, 436f, 580f)) { menuClick(); actions.onMapRequested(); return; }
-            if (between(x, 594f, 756f)) { menuClick(); actions.onCameraViewReset(); return; }
+            if (between(x, 396f, 518f)) { menuClick(); actions.onMapRequested(); return; }
+            if (between(x, 530f, 662f)) { menuClick(); actions.onCameraViewReset(); return; }
+            if (between(x, 674f, 794f)) {
+                boolean firstPress = !hasRole(ROLE_HORN);
+                pointers.put(id, ROLE_HORN);
+                if (firstPress) actions.onHornButtonChanged(true);
+                return;
+            }
             if (between(x, w - 170f, w - 28f)) { menuClick(); actions.onMenuRequested(); return; }
             if (between(x, w - 324f, w - 182f)) { menuClick(); actions.onPauseRequested(); return; }
             if (between(x, w - 478f, w - 336f)) { menuClick(); actions.onCamera(); return; }
@@ -3692,26 +3878,51 @@ public final class HudOverlay {
                 }
             }
         } else if (screen == Screen.SETUP) {
+            float btnL = 1232f;
+            float btnR = w - 158f;
+            float midX = (btnL + btnR) * 0.5f;
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) { menuClick(); closeSetup(); }
-            else if (in(x, y, 775f, 478f, 915f, 555f)) changePressure(0, -1);
-            else if (in(x, y, 950f, 478f, 1090f, 555f)) changePressure(0, 1);
-            else if (in(x, y, 775f, 703f, 915f, 780f)) changePressure(1, -1);
-            else if (in(x, y, 950f, 703f, 1090f, 780f)) changePressure(1, 1);
-            else if (in(x, y, w - 380f, 441f, w - 170f, 519f)) {
+            else if (in(x, y, 804f, 320f, 934f, 388f)) changePressure(0, -1);
+            else if (in(x, y, 962f, 320f, 1092f, 388f)) changePressure(0, 1);
+            else if (in(x, y, 804f, 436f, 934f, 504f)) changePressure(1, -1);
+            else if (in(x, y, 962f, 436f, 1092f, 504f)) changePressure(1, 1);
+            else if (in(x, y, 804f, 552f, 934f, 620f)) changeBrakeBias(-1);
+            else if (in(x, y, 962f, 552f, 1092f, 620f)) changeBrakeBias(1);
+            else if (in(x, y, 804f, 668f, 934f, 736f)) changeLsdLock(-1);
+            else if (in(x, y, 962f, 668f, 1092f, 736f)) changeLsdLock(1);
+            else if (in(x, y, 804f, 784f, 934f, 852f)) changeArbBalance(-1);
+            else if (in(x, y, 962f, 784f, 1092f, 852f)) changeArbBalance(1);
+            else if (in(x, y, btnL, 358f, midX - 10f, 408f)) {
+                menuClick();
+                if (manualGearbox) {
+                    manualGearbox = false;
+                    actions.onTransmissionModeChanged(false);
+                }
+                invalidate();
+            } else if (in(x, y, midX + 10f, 358f, btnR, 408f)) {
+                menuClick();
+                if (!manualGearbox) {
+                    manualGearbox = true;
+                    actions.onTransmissionModeChanged(true);
+                }
+                invalidate();
+            } else if (in(x, y, btnR - 210f, 508f, btnR, 568f)) {
                 menuClick();
                 absEnabled = !absEnabled;
                 actions.onAbsChanged(absEnabled);
                 invalidate();
-            } else if (in(x, y, w - 380f, 581f, w - 170f, 659f)) {
+            } else if (in(x, y, btnR - 210f, 600f, btnR, 660f)) {
                 menuClick();
                 tractionControlEnabled = !tractionControlEnabled;
                 actions.onTractionControlChanged(tractionControlEnabled);
                 invalidate();
-            } else if (in(x, y, w - 380f, 721f, w - 170f, 799f)) {
+            } else if (in(x, y, btnR - 210f, 692f, btnR, 752f)) {
                 menuClick();
                 stabilityControlEnabled = !stabilityControlEnabled;
                 actions.onStabilityControlChanged(stabilityControlEnabled);
                 invalidate();
+            } else if (in(x, y, btnL, 792f, btnR, 850f)) {
+                resetSetupHandling();
             }
         } else if (screen == Screen.UPGRADES) {
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
@@ -3863,7 +4074,7 @@ public final class HudOverlay {
                     }
                 }
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-                if (between(y, 412f, 464f) && x >= cx && x <= cx + 1028f) {
+                if (between(y, 431f, 483f) && x >= cx && x <= cx + 1028f) {
                     int column = (int) ((x - cx) / 208f);
                     if (column >= 0 && column <= CONTROLS_GAMEPAD
                             && x <= cx + column * 208f + 196f) {
@@ -3873,25 +4084,17 @@ public final class HudOverlay {
                         sliderSteer = 0f;
                         actions.onControlModeChanged(controlMode);
                     }
-                } else if (between(y, 515f, 567f) && x >= cx && x <= cx + 990f) {
+                } else if (between(y, 551f, 603f) && x >= cx && x <= cx + 990f) {
                     int column = (int) ((x - cx) / 340f);
                     if (column >= 0 && column < 3 && x <= cx + column * 340f + 310f) {
                         menuClick();
                         controlLayout = column;
                         actions.onControlLayoutChanged(controlLayout);
                     }
-                } else if (between(y, 618f, 670f)) {
-                    boolean next = manualGearbox;
-                    if (between(x, cx, cx + 475f)) { menuClick(); next = false; }
-                    else if (between(x, cx + 510f, cx + 985f)) { menuClick(); next = true; }
-                    if (next != manualGearbox) {
-                        manualGearbox = next;
-                        actions.onTransmissionModeChanged(next);
-                    }
-                } else if (in(x, y, cx - 35f, 717f, SETTINGS_SLIDER_RIGHT + 35f, 779f)) {
+                } else if (in(x, y, cx - 35f, 667f, SETTINGS_SLIDER_RIGHT + 35f, 729f)) {
                     pointers.put(id, ROLE_SENSITIVITY);
                     setSensitivity((x - cx) / SETTINGS_SLIDER_WIDTH);
-                } else if (in(x, y, cx - 35f, 820f, SETTINGS_SLIDER_RIGHT + 35f, 882f)) {
+                } else if (in(x, y, cx - 35f, 787f, SETTINGS_SLIDER_RIGHT + 35f, 849f)) {
                     pointers.put(id, ROLE_SPEED_STEERING);
                     setSpeedSteering((x - cx) / SETTINGS_SLIDER_WIDTH);
                 }
@@ -3905,12 +4108,12 @@ public final class HudOverlay {
                     float kbR = colL + colW - 210f;
                     float gpL = colL + colW - 198f;
                     float gpR = colL + colW - 12f;
-                    for (int row = 0; row < 7; row++) {
-                        int action = col * 7 + row;
+                    for (int row = 0; row < 8; row++) {
+                        int action = col * 8 + row;
                         if (action >= ControlBindings.ACTION_COUNT) continue;
-                        float top = 422f + row * 68f;
-                        float bot = top + 60f;
-                        if (in(x, y, kbL, top + 8f, kbR, bot - 8f)) {
+                        float top = 414f + row * 60f;
+                        float bot = top + 53f;
+                        if (in(x, y, kbL, top + 6f, kbR, bot - 6f)) {
                             menuClick();
                             if (capturingAction == action && !capturingGamepad) {
                                 cancelBindingCapture();
@@ -3922,7 +4125,7 @@ public final class HudOverlay {
                             break;
                         }
                         if (!ControlBindings.isGamepadAnalogAction(action)
-                                && in(x, y, gpL, top + 8f, gpR, bot - 8f)) {
+                                && in(x, y, gpL, top + 6f, gpR, bot - 6f)) {
                             menuClick();
                             if (capturingAction == action && capturingGamepad) {
                                 cancelBindingCapture();
@@ -4163,7 +4366,7 @@ public final class HudOverlay {
             case PAUSE: return 0; // RESUME DRIVE
             case GARAGE: return vehicleType;
             case PRESETS: return 0;
-            case SETUP: return 4; // ABS
+            case SETUP: return 10; // ABS
             case UPGRADES: return 1; // first part '+'
             case MAP: return selectedMapSpawn;
             case HANDLING: return selectedHandlingMode;
@@ -4240,13 +4443,20 @@ public final class HudOverlay {
             }
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
         } else if (screen == Screen.SETUP) {
-            addMenuTarget(0, 775f, 478f, 915f, 555f, 21f, false, false);
-            addMenuTarget(1, 950f, 478f, 1090f, 555f, 21f, false, false);
-            addMenuTarget(2, 775f, 703f, 915f, 780f, 21f, false, false);
-            addMenuTarget(3, 950f, 703f, 1090f, 780f, 21f, false, false);
-            addMenuTarget(4, w - 380f, 441f, w - 170f, 519f, 21f, false, false);
-            addMenuTarget(5, w - 380f, 581f, w - 170f, 659f, 21f, false, false);
-            addMenuTarget(6, w - 380f, 721f, w - 170f, 799f, 21f, false, false);
+            float btnL = 1232f;
+            float btnR = w - 158f;
+            float midX = (btnL + btnR) * 0.5f;
+            for (int row = 0; row < 5; row++) {
+                float top = 302f + row * 116f;
+                addMenuTarget(row * 2, 804f, top + 18f, 934f, top + 86f, 21f, false, false);
+                addMenuTarget(row * 2 + 1, 962f, top + 18f, 1092f, top + 86f, 21f, false, false);
+            }
+            addMenuTarget(14, btnL, 358f, midX - 10f, 408f, 21f, false, false);
+            addMenuTarget(15, midX + 10f, 358f, btnR, 408f, 21f, false, false);
+            addMenuTarget(10, btnR - 210f, 508f, btnR, 568f, 21f, false, false);
+            addMenuTarget(11, btnR - 210f, 600f, btnR, 660f, 21f, false, false);
+            addMenuTarget(12, btnR - 210f, 692f, btnR, 752f, 21f, false, false);
+            addMenuTarget(13, btnL, 792f, btnR, 850f, 21f, false, false);
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
         } else if (screen == Screen.UPGRADES) {
             for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
@@ -4321,15 +4531,13 @@ public final class HudOverlay {
                 addMenuTarget(221, cx + 510f, 734f, cx + 985f, 786f, 15f, false, false);
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
                 for (int i = 0; i < 5; i++) {
-                    addMenuTarget(200 + i, cx + i * 208f, 412f, cx + i * 208f + 196f, 464f, 15f, false, false);
+                    addMenuTarget(200 + i, cx + i * 208f, 431f, cx + i * 208f + 196f, 483f, 15f, false, false);
                 }
                 for (int i = 0; i < 3; i++) {
-                    addMenuTarget(210 + i, cx + i * 340f, 515f, cx + i * 340f + 310f, 567f, 15f, false, false);
+                    addMenuTarget(210 + i, cx + i * 340f, 551f, cx + i * 340f + 310f, 603f, 15f, false, false);
                 }
-                addMenuTarget(220, cx, 618f, cx + 475f, 670f, 15f, false, false);
-                addMenuTarget(221, cx + 510f, 618f, cx + 985f, 670f, 15f, false, false);
-                addMenuTarget(230, cx - 22f, 720f, SETTINGS_SLIDER_RIGHT + 22f, 774f, 14f, false, true);
-                addMenuTarget(231, cx - 22f, 823f, SETTINGS_SLIDER_RIGHT + 22f, 877f, 14f, false, true);
+                addMenuTarget(230, cx - 22f, 670f, SETTINGS_SLIDER_RIGHT + 22f, 724f, 14f, false, true);
+                addMenuTarget(231, cx - 22f, 790f, SETTINGS_SLIDER_RIGHT + 22f, 844f, 14f, false, true);
             } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
                 float colGap = 28f;
                 float colW = (cardR - cardL - colGap) * 0.5f;
@@ -4339,14 +4547,14 @@ public final class HudOverlay {
                     float kbR = colL + colW - 210f;
                     float gpL = colL + colW - 198f;
                     float gpR = colL + colW - 12f;
-                    for (int row = 0; row < 7; row++) {
-                        int action = col * 7 + row;
+                    for (int row = 0; row < 8; row++) {
+                        int action = col * 8 + row;
                         if (action >= ControlBindings.ACTION_COUNT) continue;
-                        float top = 422f + row * 68f;
-                        float bot = top + 60f;
-                        addMenuTarget(300 + action * 2, kbL, top + 8f, kbR, bot - 8f, 11f, false, false);
+                        float top = 414f + row * 60f;
+                        float bot = top + 53f;
+                        addMenuTarget(300 + action * 2, kbL, top + 6f, kbR, bot - 6f, 10f, false, false);
                         if (!ControlBindings.isGamepadAnalogAction(action)) {
-                            addMenuTarget(300 + action * 2 + 1, gpL, top + 8f, gpR, bot - 8f, 11f, false, false);
+                            addMenuTarget(300 + action * 2 + 1, gpL, top + 6f, gpR, bot - 6f, 10f, false, false);
                         }
                     }
                 }
@@ -4599,18 +4807,33 @@ public final class HudOverlay {
             else if (id == 1) changePressure(0, 1);
             else if (id == 2) changePressure(1, -1);
             else if (id == 3) changePressure(1, 1);
-            else if (id == 4) {
+            else if (id == 4) changeBrakeBias(-1);
+            else if (id == 5) changeBrakeBias(1);
+            else if (id == 6) changeLsdLock(-1);
+            else if (id == 7) changeLsdLock(1);
+            else if (id == 8) changeArbBalance(-1);
+            else if (id == 9) changeArbBalance(1);
+            else if (id == 14 || id == 15) {
+                boolean next = id == 15;
+                menuClick();
+                if (next != manualGearbox) {
+                    manualGearbox = next;
+                    actions.onTransmissionModeChanged(next);
+                }
+            } else if (id == 10) {
                 menuClick();
                 absEnabled = !absEnabled;
                 actions.onAbsChanged(absEnabled);
-            } else if (id == 5) {
+            } else if (id == 11) {
                 menuClick();
                 tractionControlEnabled = !tractionControlEnabled;
                 actions.onTractionControlChanged(tractionControlEnabled);
-            } else if (id == 6) {
+            } else if (id == 12) {
                 menuClick();
                 stabilityControlEnabled = !stabilityControlEnabled;
                 actions.onStabilityControlChanged(stabilityControlEnabled);
+            } else if (id == 13) {
+                resetSetupHandling();
             } else if (id == 99) {
                 menuClick();
                 closeSetup();
@@ -4740,13 +4963,6 @@ public final class HudOverlay {
                     menuClick();
                     controlLayout = id - 210;
                     actions.onControlLayoutChanged(controlLayout);
-                } else if (id == 220 || id == 221) {
-                    boolean next = id == 221;
-                    menuClick();
-                    if (next != manualGearbox) {
-                        manualGearbox = next;
-                        actions.onTransmissionModeChanged(next);
-                    }
                 }
             } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
                 if (id >= 300 && id < 300 + ControlBindings.ACTION_COUNT * 2) {

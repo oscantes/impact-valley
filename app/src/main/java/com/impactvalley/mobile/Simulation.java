@@ -334,6 +334,10 @@ public final class Simulation {
         public float starterSeconds;
         public boolean tractionControlEnabled = true, absEnabled = true;
         public boolean stabilityControlEnabled = true;
+        /** Tunable handling setup values applied from VehicleSetup (persisted across resets). */
+        public float brakeBiasFront = 0.75f;
+        public float lsdLock = 0.40f;
+        public float arbBalance = 0.10f;
         /** 0 = direct full-lock steering at all speeds; 1 = maximum grip-limited speed damping. */
         public float speedSensitiveSteering = 1f;
         /** True when the handbrake was pulled while standing still to hold the car parked. */
@@ -365,9 +369,20 @@ public final class Simulation {
         public int upgradeAero, upgradeCooling, upgradeSteering;
         /** Turbo boost charge, from 0 to 1; exposed for synchronized audio. */
         public float turboSpool;
+        /** Exhaust manifold heat (0..1) and synchronized afterfire pop/bang events. */
+        public float exhaustHeat;
+        public int afterfireCounter;
+        public float afterfireIntensity;
+        private int afterfirePrevGear = 1;
+        private float afterfirePrevThrottle;
+        private float afterfireOverrunSeconds;
+        private float afterfireCooldown;
+        private int afterfireRng = 0x6D2B79F5;
         /** Engine coolant temperature in degrees Celsius. */
         public float engineTemperature;
         public final List<DamageEvent> damageEvents = new ArrayList<>();
+        /** Monotonic counter incremented on every body impact (for remote multiplayer spark sync). */
+        public int damageEventSeq;
         public final StructuralNode[] structuralNodes = makeNodes();
 
         private float vx, vy, vz;
@@ -732,6 +747,35 @@ public final class Simulation {
         return mask;
     }
 
+    /**
+     * Packs 6 coarse BeamNG body-region damage severities (FRONT, REAR, LEFT, RIGHT, ROOF, HOOD)
+     * into 6 x 4-bit nibbles (0..15) = 24 bits (exact in IEEE-754 float for WebRTC state sync).
+     */
+    public int packRegionDamage() {
+        float front = 0f, rear = 0f, left = 0f, right = 0f, roof = 0f;
+        for (int i = 0; i < car.structuralNodes.length; i++) {
+            StructuralNode n = car.structuralNodes[i];
+            float dx = n.x - n.restX, dy = n.y - n.restY, dz = n.z - n.restZ;
+            float defl = Math.min(1.5f, (float) Math.sqrt(dx * dx + dy * dy + dz * dz));
+            float sev = clamp(defl / 0.52f * 0.80f + clamp(n.damage, 0f, 1f) * 0.35f, 0f, 1f);
+            if (n.restZ < -0.95f) front = Math.max(front, sev);
+            if (n.restZ > 0.95f) rear = Math.max(rear, sev);
+            if (n.restX < -0.55f) left = Math.max(left, sev);
+            if (n.restX > 0.55f) right = Math.max(right, sev);
+            if (n.restY > 0.50f) roof = Math.max(roof, sev);
+        }
+        front = Math.max(front, car.frontBumperDamage * 0.85f);
+        rear = Math.max(rear, car.rearBumperDamage * 0.85f);
+        float hood = Math.max(car.hoodDamage, front * 0.65f);
+        int q0 = Math.round(clamp(front, 0f, 1f) * 15f) & 0xf;
+        int q1 = Math.round(clamp(rear, 0f, 1f) * 15f) & 0xf;
+        int q2 = Math.round(clamp(left, 0f, 1f) * 15f) & 0xf;
+        int q3 = Math.round(clamp(right, 0f, 1f) * 15f) & 0xf;
+        int q4 = Math.round(clamp(roof, 0f, 1f) * 15f) & 0xf;
+        int q5 = Math.round(clamp(hood, 0f, 1f) * 15f) & 0xf;
+        return q0 | (q1 << 4) | (q2 << 8) | (q3 << 12) | (q4 << 16) | (q5 << 20);
+    }
+
     /** Applies a bounded velocity nudge and localized dent from a remote player collision. */
     public void applyRemoteBump(float dvx, float dvz, float impactStrength) {
         if (!Float.isFinite(dvx) || !Float.isFinite(dvz)) return;
@@ -918,6 +962,12 @@ public final class Simulation {
         car.shiftWarning = "";
         car.shiftWarningSeconds = 0f;
         car.turboSpool = 0f;
+        car.exhaustHeat = 0f;
+        car.afterfireIntensity = 0f;
+        car.afterfirePrevGear = 1;
+        car.afterfirePrevThrottle = 0f;
+        car.afterfireOverrunSeconds = 0f;
+        car.afterfireCooldown = 0f;
         car.engineTemperature = 82f;
         car.brakeLight = false;
         car.parkingBrakeLatched = false;
@@ -1192,6 +1242,8 @@ public final class Simulation {
         float spoolRate = spoolTarget > car.turboSpool ? 2.0f + turboLevel * 0.20f : 5.0f;
         car.turboSpool = clamp(car.turboSpool + (spoolTarget - car.turboSpool)
                 * Math.min(1f, dt * spoolRate), 0f, 1f);
+        stepExhaustAfterfire(dt, car.engineRunning ? throttle : 0f,
+                spec.redlineRpm + ecuLevel * 100f);
 
         int coolingLevel = upgradeLevel(car.upgradeCooling);
         car.engineTemperature = EngineThermalModel.step(car.engineTemperature,
@@ -1241,20 +1293,22 @@ public final class Simulation {
                 ? (float) Math.atan2(bodyRightSpeed, Math.max(2f, Math.abs(bodyFwdSpeed)))
                 : 0f;
         float absSideslip = Math.abs(bodySideslip);
-        boolean counterSteering = steerInput * bodySideslip > 0.02f && absSideslip > 0.05f;
+        float counterBlend = steerInput * bodySideslip > 0.01f
+                ? smoothstep(.10f, .28f, absSideslip) : 0f;
         float driftAllowance = smoothstep(.12f, .65f, handbrake);
         float steerLimit = Math.min(parkingSteerLimit,
                 speedAdjustedLimit + driftAllowance * parkingSteerLimit * .65f);
-        if (counterSteering) {
-            // Always allow enough front-wheel lock to steer past the current slide angle
-            // and catch an oversteer drift regardless of speed-sensitive steering damping.
+        if (counterBlend > 0f) {
+            // Smoothly unlock extra front-wheel lock when counter-steering into a real slide
+            // so the front tires can point past the drift angle without any snap during normal turns.
             float counterSteerCap = 0.72f * spec.steer * (1f + 0.03f * steeringLevel);
-            steerLimit = Math.min(counterSteerCap,
-                    Math.max(steerLimit, absSideslip + 0.24f));
+            float counterTargetLimit = Math.min(counterSteerCap,
+                    Math.max(steerLimit, absSideslip + 0.14f));
+            steerLimit += (counterTargetLimit - steerLimit) * counterBlend;
         }
         float steerTarget = clamp(steerInput * steerLimit + car.steeringBias,
                 -steerLimit, steerLimit);
-        float steerResponse = (counterSteering ? 16f : 9f) * (1f + 0.10f * steeringLevel);
+        float steerResponse = (8.0f + 5.5f * counterBlend) * (1f + 0.10f * steeringLevel);
         car.steerAngle += (steerTarget - car.steerAngle)
                 * Math.min(1f, dt * steerResponse);
         car.visualSteerAngle = car.steerAngle;
@@ -1297,20 +1351,24 @@ public final class Simulation {
         float rightCapacity = car.detachedParts[5].active ? 0f : Math.max(100f, car.wheelLoad[3]
                 * (1f - car.wheelDamage[3]) * surfaceGrip(rearRightX, rearRightZ, car.y));
         int diffLevel = upgradeLevel(car.upgradeDifferential);
+        float lsdLock = clamp(finite(car.lsdLock), 0f, 1f);
         float differentialBias = clamp((rightCapacity - leftCapacity)
                 / Math.max(1f, leftCapacity + rightCapacity) * .35f
-                * diffLevel / 5f, -.30f, .30f);
+                * (diffLevel / 5f) * (0.25f + 0.75f * lsdLock), -.30f, .30f);
         // Speed-sensing limited-slip differential transfers torque from a spinning
         // inside rear wheel to the loaded outside rear wheel (conserving axle torque).
         float lsdTorque = 0f;
-        if (!car.detachedParts[4].active && !car.detachedParts[5].active) {
+        if (lsdLock > 0.005f && !car.detachedParts[4].active && !car.detachedParts[5].active) {
             float wheelSpeedDiff = car.powertrain.wheelRadians[2]
                     - car.powertrain.wheelRadians[3];
+            float lockScale = lsdLock / 0.40f;
             float baseLock = car.vehicleType == 2 ? 22f : 10f;
-            float lockCoeff = (baseLock + 14f * diffLevel)
+            float lockCoeff = (baseLock + 14f * diffLevel) * lockScale
                     * (0.45f + 0.85f * driveInput);
-            float maxLsdTorque = Math.max(180f,
-                    Math.abs(axleTorque) * (0.28f + 0.08f * diffLevel));
+            float maxFrac = clamp((0.28f + 0.08f * diffLevel) * (0.35f + 0.65f * lockScale),
+                    0.10f, 0.90f);
+            float maxLsdTorque = Math.max(180f * lockScale,
+                    Math.abs(axleTorque) * maxFrac);
             lsdTorque = clamp(wheelSpeedDiff * lockCoeff,
                     -maxLsdTorque, maxLsdTorque);
         }
@@ -1326,7 +1384,8 @@ public final class Simulation {
         float forceX = aeroLoads.forceX - 6f * car.vx;
         float forceZ = aeroLoads.forceZ - 6f * car.vz;
         float forceY = -spec.mass * GRAVITY + aeroLoads.forceY;
-        float yawTorque = aeroLoads.yawTorque - car.yawRate * (420f + speed * 13f);
+        float yawTorque = aeroLoads.yawTorque
+                - car.yawRate * (420f + speed * 15f + Math.abs(car.yawRate) * speed * 115f);
         float pitchTorque = aeroLoads.pitchTorque - car.pitchRate * 250f;
         float rollTorque = aeroLoads.rollTorque - car.rollRate * 260f;
         float rollArm = car.vehicleType == 2 ? 0.33f
@@ -1361,8 +1420,10 @@ public final class Simulation {
             if (car.detachedParts[i + 2].active)
                 car.struts.strutLengthM[i] = SuspensionModel.MAX_LENGTH_M;
         }
+        float arbBalance = clamp(finite(car.arbBalance), -0.30f, 0.30f);
+        float brakeBias = clamp(finite(car.brakeBiasFront), 0.55f, 0.85f);
         SuspensionModel.step(car.struts, dt, spec.mass, spec.spring,
-                spec.damper, car.upgradeSuspension);
+                spec.damper, car.upgradeSuspension, arbBalance);
 
         for (int i = 0; i < 4; i++) {
             float damage = car.wheelDamage[i];
@@ -1431,9 +1492,10 @@ public final class Simulation {
                 float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
                         : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
                 float brakingInput = automaticReverse ? throttle : brake;
-                // Front-biased brake proportioning (~75% front / 25% rear) matches forward
-                // weight transfer under hard braking so the unloaded rear axle stays planted.
-                float hydraulicCommand = brakingInput * (i < 2 ? 2180f : 720f)
+                // Tunable front/rear hydraulic brake proportioning (stock 75% front / 25% rear)
+                // matches forward weight transfer under hard braking so the unloaded rear stays planted.
+                float brakeBaseNm = i < 2 ? 2900f * brakeBias : 2900f * (1f - brakeBias);
+                float hydraulicCommand = brakingInput * brakeBaseNm
                         * spec.brake * (1f + 0.10f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
                 float parkingCommand = i >= 2
@@ -1452,13 +1514,22 @@ public final class Simulation {
                 float slipDenom = Math.max(2.0f, Math.abs(longitudinalSpeed));
                 float slipAngle = (float) Math.atan2(lateralSpeed, slipDenom);
                 float absSlipAngle = Math.abs(slipAngle);
-                float pacejkaB = i < 2 ? 27.0f : 32.5f;
-                float pacejkaC = i < 2 ? 1.50f : 1.42f;
-                float pacejkaE = i < 2 ? 0.32f : 0.22f;
+                float pacejkaB = i < 2 ? 32.0f : 35.0f;
+                float pacejkaC = i < 2 ? 1.38f : 1.34f;
+                float pacejkaE = i < 2 ? 0.74f : 0.80f;
                 float bx = pacejkaB * absSlipAngle;
                 float latNorm = (float) Math.sin(pacejkaC
                         * Math.atan(bx - pacejkaE * (bx - Math.atan(bx))));
-                float axleLatCap = i < 2 ? 0.93f : 0.98f;
+                // Tire load sensitivity: heavily loaded tires lose a small fraction of
+                // peak lateral mu while lighter tires retain higher mu. This makes the
+                // front-biased anti-roll bars and forward weight transfer naturally
+                // stabilize heavy turns and lift-off instead of snapping into oversteer.
+                float refWheelLoad = spec.mass * GRAVITY * 0.25f;
+                float loadRatio = normal / Math.max(500f, refWheelLoad);
+                float lateralLoadSensitivity = clamp(1f - 0.16f * (loadRatio - 1f), 0.76f, 1.12f);
+                float arbDelta = arbBalance - 0.10f;
+                float baseAxleCap = i < 2 ? 0.91f - arbDelta * 0.12f : 0.98f + arbDelta * 0.10f;
+                float axleLatCap = clamp(baseAxleCap, 0.80f, 1.02f) * lateralLoadSensitivity;
                 float lowSpeedLatFade = Math.min(1f, Math.abs(lateralSpeed) / 0.14f);
                 float desiredLateralForce = -Math.signum(lateralSpeed)
                         * maxTireForce * axleLatCap * latNorm * lowSpeedLatFade;
@@ -1481,7 +1552,7 @@ public final class Simulation {
                 }
                 // Keep a modest longitudinal margin so unloaded free-rolling inside
                 // wheels stay rolling smoothly through sharp turns without locking up.
-                float maxLateralForWheel = maxTireForce * Math.min(axleLatCap, lateralShare);
+                float maxLateralForWheel = maxTireForce * Math.min(Math.min(0.98f, axleLatCap), lateralShare);
                 float lateralForce = clamp(desiredLateralForce,
                         -maxLateralForWheel, maxLateralForWheel);
 
@@ -1534,7 +1605,8 @@ public final class Simulation {
                 float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
                         : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
                 float brakingInput = automaticReverse ? throttle : brake;
-                float hydraulicCommand = brakingInput * (i < 2 ? 2180f : 720f)
+                float brakeBaseNm = i < 2 ? 2900f * brakeBias : 2900f * (1f - brakeBias);
+                float hydraulicCommand = brakingInput * brakeBaseNm
                         * spec.brake * (1f + .10f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
                 float parkingCommand = i >= 2 ? handbrake * 2150f : 0f;
@@ -1623,6 +1695,126 @@ public final class Simulation {
         }
         simulateStructure(dt);
         simulateDetachedParts(dt, previousCarX, previousCarY, previousCarZ);
+    }
+
+    /**
+     * Returns 0..1 afterfire aggressiveness for the current car and installed tune.
+     * Stock commuter sedans/pickups stay clean; the Sports Coupe and ECU/turbo-tuned
+     * builds ignite unburned fuel in their hot, low-restriction exhaust.
+     */
+    public static float exhaustAfterfireTune(Car car) {
+        if (car == null) return 0f;
+        int ecu = upgradeLevel(car.upgradeEcu);
+        int turbo = upgradeLevel(car.upgradeTurbo);
+        int eng = upgradeLevel(car.upgradeEngine);
+        if (car.vehicleType == 2) {
+            // Vortex Sports Coupe: subtle factory sport crackle stock, full pops/bangs once tuned.
+            int perf = Math.max(ecu, turbo);
+            if (perf == 0) return 0.22f;
+            if (perf == 1) return 0.44f;
+            return clamp(0.56f + 0.11f * (perf - 1) + 0.03f * Math.min(ecu, turbo), 0f, 1f);
+        }
+        // Sedan & Pickup: quiet stock; unlock pops & bangs with a performance ECU remap
+        // paired with a turbo or high-flow engine build.
+        if (ecu >= 2 && (turbo >= 1 || eng >= 2)) {
+            int perf = Math.max(ecu, turbo);
+            return clamp(0.42f + 0.12f * (perf - 1) + 0.04f * Math.min(turbo, 3), 0f, 0.90f);
+        }
+        return 0f;
+    }
+
+    private void stepExhaustAfterfire(float dt, float activeThrottle, float redlineRpm) {
+        float tune = exhaustAfterfireTune(car);
+        if (!car.engineRunning || tune <= 0.01f) {
+            car.exhaustHeat = Math.max(0f, car.exhaustHeat - dt * 0.25f);
+            car.afterfireOverrunSeconds = 0f;
+            car.afterfireCooldown = Math.max(0f, car.afterfireCooldown - dt);
+            car.afterfirePrevGear = car.gear;
+            car.afterfirePrevThrottle = activeThrottle;
+            return;
+        }
+        // Exhaust pipe/manifold heats up under sustained high-RPM load and cools while coasting.
+        float loadHeat = smoothstep(2600f, 6400f, car.rpm)
+                * (0.30f + 0.70f * activeThrottle)
+                * (1f + 0.25f * car.turboSpool);
+        float heatRate = loadHeat > car.exhaustHeat ? 0.55f : 0.16f;
+        car.exhaustHeat = clamp(car.exhaustHeat + (loadHeat - car.exhaustHeat)
+                * Math.min(1f, dt * heatRate), 0f, 1f);
+
+        car.afterfireCooldown = Math.max(0f, car.afterfireCooldown - dt);
+        car.afterfireOverrunSeconds = Math.max(0f, car.afterfireOverrunSeconds - dt);
+
+        int prevGear = car.afterfirePrevGear;
+        float prevThrottle = car.afterfirePrevThrottle;
+        car.afterfirePrevGear = car.gear;
+        car.afterfirePrevThrottle = activeThrottle;
+
+        // 1. Hard high-RPM upshift ignition-cut bang + tailpipe flame
+        if (car.gear > prevGear && prevGear > 0 && car.gear > 0
+                && car.rpm > 4400f && prevThrottle > 0.50f
+                && car.exhaustHeat > 0.26f && tune >= 0.40f
+                && car.afterfireCooldown <= 0f) {
+            float strength = clamp(0.68f + 0.28f * tune + 0.12f * car.turboSpool, 0.55f, 1f);
+            emitAfterfire(strength, 0.16f);
+            return;
+        }
+
+        // 2. Throttle lift-off overrun: unburned fuel crackles in the hot exhaust
+        if (prevThrottle - activeThrottle > 0.26f && activeThrottle < 0.16f
+                && car.rpm > 3300f && car.exhaustHeat > 0.22f) {
+            float duration = (0.42f + 0.95f * tune) * smoothstep(3000f, 6200f, car.rpm);
+            car.afterfireOverrunSeconds = Math.max(car.afterfireOverrunSeconds, duration);
+        }
+
+        // 3. Aggressive high-RPM downshift rev-match overrun burble
+        if (car.gear < prevGear && prevGear > 0 && car.gear > 0
+                && car.rpm > 3200f && car.exhaustHeat > 0.22f && tune >= 0.35f) {
+            float duration = 0.30f + 0.45f * tune;
+            car.afterfireOverrunSeconds = Math.max(car.afterfireOverrunSeconds, duration);
+            if (car.afterfireCooldown <= 0f) {
+                emitAfterfire(clamp(0.45f + 0.30f * tune, 0.35f, 0.85f), 0.11f);
+                return;
+            }
+        }
+
+        // 4. Redline rev-limiter bounce: sharp fuel/ignition-cut bangs
+        if (car.rpm >= redlineRpm - 160f && activeThrottle > 0.72f
+                && car.exhaustHeat > 0.38f && tune >= 0.42f
+                && car.afterfireCooldown <= 0f) {
+            float r = nextAfterfireRandom();
+            emitAfterfire(clamp(0.72f + 0.28f * r, 0.65f, 1f), 0.13f + 0.08f * r);
+            return;
+        }
+
+        // Fire irregular pops & occasional heavy bang during active overrun coasting
+        if (car.afterfireOverrunSeconds > 0f && activeThrottle < 0.16f
+                && car.rpm > 2450f && car.afterfireCooldown <= 0f) {
+            float rA = nextAfterfireRandom();
+            float rB = nextAfterfireRandom();
+            float rpmScale = smoothstep(2400f, 5800f, car.rpm);
+            boolean bigBang = rA > (0.84f - 0.24f * tune) && car.exhaustHeat > 0.42f && tune >= 0.50f;
+            float strength = bigBang
+                    ? clamp(0.74f + 0.26f * rB, 0.70f, 1f)
+                    : clamp((0.32f + 0.34f * rB) * (0.55f + 0.45f * tune)
+                            * (0.65f + 0.35f * rpmScale), 0.25f, 0.69f);
+            float spacing = (0.14f + 0.24f * rA) * (1.22f - 0.36f * tune);
+            emitAfterfire(strength, Math.max(0.12f, spacing));
+        }
+    }
+
+    private void emitAfterfire(float intensity, float cooldownSeconds) {
+        car.afterfireIntensity = clamp(intensity, 0.2f, 1f);
+        car.afterfireCounter++;
+        car.afterfireCooldown = cooldownSeconds;
+    }
+
+    private float nextAfterfireRandom() {
+        int s = car.afterfireRng;
+        s ^= s << 13;
+        s ^= s >>> 17;
+        s ^= s << 5;
+        car.afterfireRng = s;
+        return (s & 0xffff) * (1f / 65535f);
     }
 
     /** Integrates all possible pieces without creating per-step objects. */
@@ -3475,6 +3667,7 @@ public final class Simulation {
         if (car.damageEvents.size() == 72) car.damageEvents.remove(0);
         car.damageEvents.add(new DamageEvent(lx, ly, lz,
                 clamp(0.43f + depth * 1.35f, 0.43f, 1.20f), depth, nx, ny, nz));
+        car.damageEventSeq++;
         float energyFactor = depth * (0.30f + impactSpeed * 0.014f);
         car.structuralHealth = clamp(car.structuralHealth - energyFactor, 0f, 1f);
         // An inverted landing contacts the upper cage at a body corner. Its

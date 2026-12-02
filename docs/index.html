@@ -6,10 +6,12 @@
   <meta name="theme-color" content="#06141d">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Impact Valley">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Impact Valley — WebGL 2 Driving &amp; Crash Sandbox</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="apple-touch-icon" href="favicon.svg">
   <style>
     :root {
       --sat: env(safe-area-inset-top, 0px);
@@ -36,6 +38,14 @@
       -webkit-user-select: none;
       touch-action: none;
     }
+    html.ios-safari-bar,
+    html.ios-safari-bar body {
+      height: auto;
+      min-height: calc(100vh + 2px);
+      overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: auto;
+    }
     #stage {
       position: fixed;
       inset: 0;
@@ -44,6 +54,47 @@
       height: 100dvh;
       overflow: hidden;
     }
+    #ios-tilt-btn {
+      position: fixed;
+      top: calc(max(12px, var(--sat)) + 4px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 22;
+      display: none;
+      padding: 10px 18px;
+      border-radius: 999px;
+      border: 1.5px solid #2dd8de;
+      background: rgba(6, 26, 36, 0.94);
+      color: #ecf7f9;
+      font-weight: 800;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    #ios-fs-tip {
+      position: fixed;
+      left: 50%;
+      bottom: calc(max(14px, var(--sab)) + 8px);
+      transform: translateX(-50%);
+      z-index: 24;
+      display: none;
+      max-width: min(460px, 92vw);
+      padding: 10px 16px;
+      border-radius: 14px;
+      border: 1.5px solid rgba(45, 216, 222, 0.65);
+      background: rgba(6, 20, 29, 0.94);
+      color: #dff5f9;
+      font-size: 12px;
+      line-height: 1.4;
+      text-align: center;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    #ios-fs-tip strong { color: #2dd8de; }
     canvas {
       position: absolute;
       inset: 0;
@@ -338,7 +389,10 @@
     <canvas id="gl-canvas"></canvas>
     <canvas id="hud-canvas"></canvas>
   </div>
-  <div id="kb-hint">WASD / Arrows: Drive &bull; Space: Handbrake &bull; I: Ign/Hold Start &bull; C: Camera &bull; Ctrl+C: Free Cam &bull; [/]: FOV &bull; R: Reset/Hold Rewind &bull; T: Repair &bull; Q/E: Shift &bull; F: Fullscreen &bull; P/Esc: Pause</div>
+  <div id="kb-hint">WASD / Arrows: Drive &bull; Space: Handbrake &bull; H: Horn &bull; I: Ign/Hold Start &bull; C: Camera &bull; Ctrl+C: Free Cam &bull; [/]: FOV &bull; R: Reset/Hold Rewind &bull; T: Repair &bull; Q/E: Shift &bull; F: Fullscreen &bull; P/Esc: Menu</div>
+
+  <button id="ios-tilt-btn" type="button">TAP TO ENABLE TILT STEERING</button>
+  <div id="ios-fs-tip" role="status">iOS Safari hides Fullscreen API &mdash; tap <strong>Share &#9107; &rarr; Add to Home Screen</strong> for true edge-to-edge fullscreen. <span style="opacity:0.7;">(Tap to dismiss)</span></div>
 
   <button id="mp-fab" type="button">MULTIPLAYER</button>
 
@@ -404,13 +458,83 @@
 
   <script>
     (function () {
+      var ua = navigator.userAgent || '';
+      var isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      var isStandalone = Boolean(
+        window.navigator.standalone === true ||
+        (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches))
+      );
       var isMobileBrowser =
+        isIos ||
         (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
-        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+        /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+      var rootEl = document.documentElement;
+      var supportsFsApi = Boolean(rootEl.requestFullscreen || rootEl.webkitRequestFullscreen);
       var autoFsDone = false;
+      var fsTipTimer = 0;
+
+      // Sync #stage directly to visualViewport so iPhone 15 Pro Max Safari bars & Dynamic Island never clip HUD
+      var stageEl = document.getElementById('stage');
+      function syncVisualViewport() {
+        if (!stageEl) return;
+        var vv = window.visualViewport;
+        if (vv && vv.width > 0 && vv.height > 0) {
+          stageEl.style.width = Math.round(vv.width) + 'px';
+          stageEl.style.height = Math.round(vv.height) + 'px';
+          stageEl.style.left = Math.round(vv.offsetLeft) + 'px';
+          stageEl.style.top = Math.round(vv.offsetTop) + 'px';
+        } else {
+          stageEl.style.width = '100vw';
+          stageEl.style.height = '100dvh';
+          stageEl.style.left = '0px';
+          stageEl.style.top = '0px';
+        }
+      }
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', syncVisualViewport);
+        window.visualViewport.addEventListener('scroll', syncVisualViewport);
+      }
+      window.addEventListener('resize', syncVisualViewport);
+      window.addEventListener('orientationchange', function () {
+        setTimeout(syncVisualViewport, 120);
+        setTimeout(syncVisualViewport, 320);
+        if (isIos && !isStandalone) setTimeout(collapseIosBar, 220);
+      });
+      syncVisualViewport();
+
+      if (isIos && !isStandalone && !supportsFsApi) {
+        rootEl.classList.add('ios-safari-bar');
+      }
+
+      function collapseIosBar() {
+        if (!isIos || isStandalone) return;
+        try {
+          window.scrollTo(0, 1);
+          setTimeout(function () {
+            window.scrollTo(0, 1);
+            syncVisualViewport();
+          }, 120);
+        } catch (_) {}
+      }
+
+      function showIosFsTip(forceToggle) {
+        var tip = document.getElementById('ios-fs-tip');
+        if (!tip) return;
+        if (forceToggle && tip.style.display === 'block') {
+          tip.style.display = 'none';
+          return;
+        }
+        tip.style.display = 'block';
+        if (fsTipTimer) clearTimeout(fsTipTimer);
+        fsTipTimer = setTimeout(function () { tip.style.display = 'none'; }, 7500);
+      }
+      var tipEl = document.getElementById('ios-fs-tip');
+      if (tipEl) {
+        tipEl.addEventListener('click', function () { tipEl.style.display = 'none'; });
+      }
 
       function isFullscreen() {
-        return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        return Boolean(document.fullscreenElement || document.webkitFullscreenElement || isStandalone);
       }
 
       function lockLandscape() {
@@ -421,50 +545,155 @@
         } catch (_) {}
       }
 
-      function enterFullscreen() {
-        if (isFullscreen()) {
+      function enterFullscreen(explicitUserTap) {
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
           if (isMobileBrowser) lockLandscape();
           return;
         }
-        var root = document.documentElement;
+        if (isStandalone) {
+          autoFsDone = true;
+          return;
+        }
+        if (!supportsFsApi) {
+          collapseIosBar();
+          autoFsDone = true;
+          if (explicitUserTap && isIos) showIosFsTip(true);
+          return;
+        }
         try {
-          var req = root.requestFullscreen
-            ? root.requestFullscreen({ navigationUI: 'hide' })
-            : (root.webkitRequestFullscreen ? root.webkitRequestFullscreen() : null);
+          var req = rootEl.requestFullscreen
+            ? rootEl.requestFullscreen({ navigationUI: 'hide' })
+            : (rootEl.webkitRequestFullscreen ? rootEl.webkitRequestFullscreen() : null);
           if (req && typeof req.then === 'function') {
             req.then(function () {
               autoFsDone = true;
               if (isMobileBrowser) lockLandscape();
-            }).catch(function () {});
+            }).catch(function () {
+              if (isIos) {
+                collapseIosBar();
+                if (explicitUserTap) showIosFsTip(true);
+              }
+            });
           } else if (isMobileBrowser) {
             autoFsDone = true;
             lockLandscape();
           }
-        } catch (_) {}
+        } catch (_) {
+          if (isIos) {
+            collapseIosBar();
+            if (explicitUserTap) showIosFsTip(true);
+          }
+        }
       }
 
       window.__ivmToggleFullscreen = function () {
-        if (isFullscreen()) {
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
           try {
             if (document.exitFullscreen) document.exitFullscreen();
             else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
           } catch (_) {}
         } else {
-          enterFullscreen();
+          enterFullscreen(true);
         }
       };
 
-      // Automatically enter fullscreen + landscape on the first user tap on mobile browsers
+      // Automatically enter fullscreen + landscape (or collapse iOS Safari bar) on first mobile gesture
       if (isMobileBrowser) {
         var onFirstMobileGesture = function (ev) {
           if (autoFsDone || isFullscreen()) return;
           var tag = ev.target && ev.target.tagName ? ev.target.tagName : '';
           if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-          enterFullscreen();
+          enterFullscreen(false);
         };
         window.addEventListener('touchend', onFirstMobileGesture, { capture: true, passive: true });
         window.addEventListener('pointerup', onFirstMobileGesture, { capture: true, passive: true });
         window.addEventListener('click', onFirstMobileGesture, { capture: true, passive: true });
+      }
+
+      // iOS 13-18 Safari Tilt (DeviceOrientation / DeviceMotion) permission manager
+      var tiltBtn = document.getElementById('ios-tilt-btn');
+      var needsTiltPerm = Boolean(
+        typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function'
+      );
+      var tiltModeActive = false;
+      var tiltGranted = !needsTiltPerm;
+      var tiltRequestInFlight = false;
+
+      function updateTiltButton() {
+        if (!tiltBtn) return;
+        tiltBtn.style.display = (tiltModeActive && needsTiltPerm && !tiltGranted) ? 'block' : 'none';
+      }
+
+      function requestIosTiltPermission() {
+        if (!needsTiltPerm || tiltGranted || tiltRequestInFlight) return;
+        tiltRequestInFlight = true;
+        try {
+          var pOrient = DeviceOrientationEvent.requestPermission();
+          var done = function (state) {
+            tiltRequestInFlight = false;
+            if (state === 'granted') {
+              tiltGranted = true;
+              updateTiltButton();
+              if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                try { DeviceMotionEvent.requestPermission().catch(function () {}); } catch (_) {}
+              }
+            } else if (tiltBtn) {
+              tiltBtn.textContent = 'TILT PERMISSION DENIED — TAP TO RETRY';
+              updateTiltButton();
+            }
+          };
+          if (pOrient && typeof pOrient.then === 'function') {
+            pOrient.then(done).catch(function () {
+              tiltRequestInFlight = false;
+              updateTiltButton();
+            });
+          } else {
+            tiltRequestInFlight = false;
+            tiltGranted = true;
+            updateTiltButton();
+          }
+        } catch (_) {
+          tiltRequestInFlight = false;
+          updateTiltButton();
+        }
+      }
+
+      window.__ivmSyncTiltMode = function (enabled) {
+        tiltModeActive = Boolean(enabled);
+        if (tiltBtn && tiltModeActive && !tiltGranted) {
+          tiltBtn.textContent = 'TAP TO ENABLE TILT STEERING';
+        }
+        updateTiltButton();
+      };
+      window.__ivmRequestTiltPermission = function () {
+        tiltModeActive = true;
+        updateTiltButton();
+        requestIosTiltPermission();
+      };
+      window.__ivmOnTiltSample = function () {
+        if (!tiltGranted) {
+          tiltGranted = true;
+          updateTiltButton();
+        }
+      };
+
+      if (tiltBtn) {
+        tiltBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          requestIosTiltPermission();
+        });
+      }
+      if (needsTiltPerm) {
+        // Trusted user gesture on iOS Safari (touchend/click) triggers native motion permission sheet reliably
+        var onIosTiltGesture = function (ev) {
+          if (!tiltModeActive || tiltGranted) return;
+          var tag = ev.target && ev.target.tagName ? ev.target.tagName : '';
+          if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+          requestIosTiltPermission();
+        };
+        window.addEventListener('touchend', onIosTiltGesture, { capture: true, passive: true });
+        window.addEventListener('click', onIosTiltGesture, { capture: true, passive: true });
       }
     })();
   </script>
@@ -613,9 +842,9 @@
     })();
   </script>
   <script src="peerjs.min.js"></script>
-  <script>window.__ivmBuildRev = 'v0.14.0  •  REV c507bbc*  •  2026-11-29 13:54';</script>
-  <script src="multiplayer.js?v=20261129135454"></script>
-  <script src="engine-sampler.js?v=20261129135454"></script>
-  <script src="app.js?v=20261129135454" onload="main()"></script>
+  <script>window.__ivmBuildRev = 'v0.14.0  •  REV fb17fdf*  •  2026-12-02 21:57';</script>
+  <script src="multiplayer.js?v=20261202215710"></script>
+  <script src="engine-sampler.js?v=20261202215710"></script>
+  <script src="app.js?v=20261202215710" onload="main()"></script>
 </body>
 </html>

@@ -13,7 +13,7 @@ public final class WebMultiplayerBridge {
     private static final double WEATHER_INTERVAL_MS = 2000.0;
 
     private final GameController controller;
-    private final float[] statePacket = new float[16];
+    private final float[] statePacket = new float[24];
     private double lastStateSentMs;
     private double lastWeatherSentMs;
     private int lastSentBumpSeq;
@@ -52,8 +52,20 @@ public final class WebMultiplayerBridge {
             statePacket[12] = controller.renderer.paintIndex;
             statePacket[13] = sim.detachedPartsBitmask();
             statePacket[14] = Math.max(0f, Math.min(1f, 1f - car.structuralHealth));
-            int flags = (car.brakeLight ? 1 : 0) | (sim.weather.headlightsRequired() ? 2 : 0);
+            int flags = (car.brakeLight ? 1 : 0)
+                    | (sim.weather.headlightsRequired() ? 2 : 0)
+                    | (controller.isHornActive() ? 4 : 0)
+                    | (car.engineRunning ? 8 : 0);
             statePacket[15] = flags;
+            statePacket[16] = car.rpm;
+            statePacket[17] = controller.currentThrottle();
+            statePacket[18] = car.turboSpool;
+            statePacket[19] = Math.max(Math.max(car.tireSlip[0], car.tireSlip[1]),
+                    Math.max(car.tireSlip[2], car.tireSlip[3]));
+            statePacket[20] = car.engineTemperature;
+            statePacket[21] = sim.packRegionDamage();
+            statePacket[22] = car.upgradeTurbo;
+            statePacket[23] = car.damageEventSeq & 0x7fffff;
             jsSendState(Float32Array.fromJavaArray(statePacket));
 
             if (sim.lastRemoteBump.sequence != lastSentBumpSeq) {
@@ -85,18 +97,39 @@ public final class WebMultiplayerBridge {
     private void onRemoteState(int slot, String peerId, String name, Float32Array pkt) {
         if (pkt == null || pkt.getLength() < 16) return;
         int flags = Math.round(pkt.get(15));
-        controller.applyRemotePlayerState(
-                slot, peerId, name,
-                pkt.get(0), pkt.get(1), pkt.get(2),
-                pkt.get(3), pkt.get(4), pkt.get(5),
-                pkt.get(6), pkt.get(7), pkt.get(8),
-                pkt.get(9), pkt.get(10),
-                Math.round(pkt.get(11)),
-                Math.round(pkt.get(12)),
-                Math.round(pkt.get(13)),
-                pkt.get(14),
-                (flags & 1) != 0,
-                (flags & 2) != 0);
+        if (pkt.getLength() >= 24) {
+            controller.applyRemotePlayerState(
+                    slot, peerId, name,
+                    pkt.get(0), pkt.get(1), pkt.get(2),
+                    pkt.get(3), pkt.get(4), pkt.get(5),
+                    pkt.get(6), pkt.get(7), pkt.get(8),
+                    pkt.get(9), pkt.get(10),
+                    Math.round(pkt.get(11)),
+                    Math.round(pkt.get(12)),
+                    Math.round(pkt.get(13)),
+                    pkt.get(14),
+                    (flags & 1) != 0,
+                    (flags & 2) != 0,
+                    (flags & 4) != 0,
+                    (flags & 8) != 0,
+                    pkt.get(16), pkt.get(17),
+                    pkt.get(18), pkt.get(19),
+                    pkt.get(20), Math.round(pkt.get(21)),
+                    Math.round(pkt.get(22)), Math.round(pkt.get(23)));
+        } else {
+            controller.applyRemotePlayerState(
+                    slot, peerId, name,
+                    pkt.get(0), pkt.get(1), pkt.get(2),
+                    pkt.get(3), pkt.get(4), pkt.get(5),
+                    pkt.get(6), pkt.get(7), pkt.get(8),
+                    pkt.get(9), pkt.get(10),
+                    Math.round(pkt.get(11)),
+                    Math.round(pkt.get(12)),
+                    Math.round(pkt.get(13)),
+                    pkt.get(14),
+                    (flags & 1) != 0,
+                    (flags & 2) != 0);
+        }
     }
 
     private void onRemoteLeft(int slot) {

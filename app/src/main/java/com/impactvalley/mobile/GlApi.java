@@ -42,6 +42,7 @@ public interface GlApi {
     void glBlendFunc(int sfactor, int dfactor);
     void glDepthFunc(int func);
     void glDepthMask(boolean flag);
+    void glColorMask(boolean r, boolean g, boolean b, boolean a);
 
     int glCreateShader(int type);
     void glShaderSource(int shader, String source);

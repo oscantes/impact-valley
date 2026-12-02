@@ -7,6 +7,7 @@ public final class GaragePresetCatalog {
     public static final class Preset {
         public final int[] upgrades;
         public final int frontPressureKpa, rearPressureKpa, paint;
+        public final int brakeBiasFrontPct, lsdLockPct, arbBalancePct;
         public final boolean abs, tractionControl, stabilityControl;
         public float zeroTo100Seconds = -1f;
         public float brake100to0Meters = -1f;
@@ -16,6 +17,16 @@ public final class GaragePresetCatalog {
         Preset(int[] upgrades, int frontPressureKpa, int rearPressureKpa,
                boolean abs, boolean tractionControl, boolean stabilityControl,
                int paint) {
+            this(upgrades, frontPressureKpa, rearPressureKpa,
+                    VehicleSetup.STOCK_BRAKE_BIAS_PCT, VehicleSetup.STOCK_LSD_LOCK_PCT,
+                    VehicleSetup.STOCK_ARB_BALANCE_PCT,
+                    abs, tractionControl, stabilityControl, paint);
+        }
+
+        Preset(int[] upgrades, int frontPressureKpa, int rearPressureKpa,
+               int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+               boolean abs, boolean tractionControl, boolean stabilityControl,
+               int paint) {
             if (upgrades == null || upgrades.length != VehicleUpgradeCatalog.PART_COUNT)
                 throw new IllegalArgumentException("one stage per upgrade is required");
             this.upgrades = upgrades.clone();
@@ -23,6 +34,9 @@ public final class GaragePresetCatalog {
                 this.upgrades[i] = clamp(this.upgrades[i], 0, VehicleUpgradeCatalog.MAX_STAGE);
             this.frontPressureKpa = VehicleSetup.normalizePressure(frontPressureKpa);
             this.rearPressureKpa = VehicleSetup.normalizePressure(rearPressureKpa);
+            this.brakeBiasFrontPct = VehicleSetup.normalizeBrakeBias(brakeBiasFrontPct);
+            this.lsdLockPct = VehicleSetup.normalizeLsdLock(lsdLockPct);
+            this.arbBalancePct = VehicleSetup.normalizeArbBalance(arbBalancePct);
             this.abs = abs;
             this.tractionControl = tractionControl;
             this.stabilityControl = stabilityControl;
@@ -31,6 +45,7 @@ public final class GaragePresetCatalog {
 
         public Preset copy() {
             Preset copy = new Preset(upgrades, frontPressureKpa, rearPressureKpa,
+                    brakeBiasFrontPct, lsdLockPct, arbBalancePct,
                     abs, tractionControl, stabilityControl, paint);
             copy.zeroTo100Seconds = zeroTo100Seconds;
             copy.brake100to0Meters = brake100to0Meters;
@@ -45,6 +60,9 @@ public final class GaragePresetCatalog {
                 return false;
             if (frontPressureKpa != setup.frontColdPressureKpa
                     || rearPressureKpa != setup.rearColdPressureKpa
+                    || brakeBiasFrontPct != setup.brakeBiasFrontPct
+                    || lsdLockPct != setup.lsdLockPct
+                    || arbBalancePct != setup.arbBalancePct
                     || abs != setup.absEnabled
                     || tractionControl != setup.tractionControlEnabled
                     || stabilityControl != setup.stabilityControlEnabled
@@ -75,7 +93,8 @@ public final class GaragePresetCatalog {
         if (setup == null) throw new NullPointerException("setup");
         Preset old = presets[vehicle][slot];
         Preset next = new Preset(upgrades, setup.frontColdPressureKpa,
-                setup.rearColdPressureKpa, setup.absEnabled,
+                setup.rearColdPressureKpa, setup.brakeBiasFrontPct,
+                setup.lsdLockPct, setup.arbBalancePct, setup.absEnabled,
                 setup.tractionControlEnabled, setup.stabilityControlEnabled, paint);
         // Saving an unchanged setup retains its measured results. Changing any
         // part creates a new tune, so old benchmark times cannot be reused.

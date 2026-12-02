@@ -25,4 +25,7 @@ public interface AudioOutput {
                             float listenerYaw, float listenerSpeedKmh,
                             Simulation.TrafficCar[] cars);
     void impact(float strength, int material, float localX);
+    void exhaustBackfire(float intensity);
+    default void setHorn(boolean active) { }
+    default void setRemotePeersSnapshot(RemotePlayer[] peers) { }
 }

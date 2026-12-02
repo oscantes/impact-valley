@@ -34,6 +34,24 @@ public final class RemotePlayer {
     public float damage;
     public boolean brakeLight;
     public boolean headlights;
+    public boolean hornActive;
+    public boolean engineRunning = true;
+
+    // Extended BeamNG-style physical & sensory presence state
+    public float rpm = 900f;
+    public float throttle;
+    public float turboSpool;
+    public float tireSlip;
+    public float engineTemp = 90f;
+    public int turboLevel;
+    public int packedRegionDamage;
+    public final float[] regionDamage = new float[6];
+    public int impactSeq;
+    public float pendingSparkBurst;
+
+    // Floating multiplayer chat / quick-chat bubble above 3D nameplate
+    public String chatBubbleText = "";
+    public float chatBubbleSeconds;
 
     // Interpolation & staleness tracking
     public float timeSincePacket;
@@ -57,6 +75,20 @@ public final class RemotePlayer {
         damage = 0f;
         brakeLight = false;
         headlights = false;
+        hornActive = false;
+        engineRunning = true;
+        rpm = 900f;
+        throttle = 0f;
+        turboSpool = 0f;
+        tireSlip = 0f;
+        engineTemp = 90f;
+        turboLevel = 0;
+        packedRegionDamage = 0;
+        for (int i = 0; i < 6; i++) regionDamage[i] = 0f;
+        impactSeq = 0;
+        pendingSparkBurst = 0f;
+        chatBubbleText = "";
+        chatBubbleSeconds = 0f;
         timeSincePacket = 0f;
         bumpCooldown = 0f;
         invalidateRenderPrev();
@@ -94,7 +126,33 @@ public final class RemotePlayer {
                                   int nvehicleType, int npaintIndex,
                                   int ndetachedMask, float ndamage,
                                   boolean nbrakeLight, boolean nheadlights) {
+        float estRpm = 900f + Math.min(5800f, Math.abs(nspeedKmh) * 32f);
+        applyNetworkState(peerId, playerName,
+                nx, ny, nz, nvx, nvy, nvz,
+                nyaw, npitch, nroll, nsteer, nspeedKmh,
+                nvehicleType, npaintIndex, ndetachedMask, ndamage,
+                nbrakeLight, nheadlights,
+                false, true,
+                estRpm, Math.abs(nspeedKmh) > 6f ? 0.35f : 0f,
+                0f, 0f, 90f, 0, 0, impactSeq);
+    }
+
+    public void applyNetworkState(String peerId, String playerName,
+                                  float nx, float ny, float nz,
+                                  float nvx, float nvy, float nvz,
+                                  float nyaw, float npitch, float nroll,
+                                  float nsteer, float nspeedKmh,
+                                  int nvehicleType, int npaintIndex,
+                                  int ndetachedMask, float ndamage,
+                                  boolean nbrakeLight, boolean nheadlights,
+                                  boolean nhornActive, boolean nengineRunning,
+                                  float nrpm, float nthrottle,
+                                  float nturboSpool, float ntireSlip,
+                                  float nengineTemp, int npackedRegionDamage,
+                                  int nturboLevel, int nimpactSeq) {
         boolean firstPacket = !active || !peerId.equals(this.id);
+        float prevDamage = this.damage;
+        int prevImpactSeq = this.impactSeq;
         this.active = true;
         this.id = peerId;
         this.name = (playerName == null || playerName.isEmpty()) ? "Driver" : playerName;
@@ -115,6 +173,26 @@ public final class RemotePlayer {
         this.damage = Math.max(0f, Math.min(1f, ndamage));
         this.brakeLight = nbrakeLight;
         this.headlights = nheadlights;
+        this.hornActive = nhornActive;
+        this.engineRunning = nengineRunning;
+        this.rpm = Math.max(0f, Math.min(8500f, Float.isFinite(nrpm) ? nrpm : 900f));
+        this.throttle = Math.max(0f, Math.min(1f, Float.isFinite(nthrottle) ? nthrottle : 0f));
+        this.turboSpool = Math.max(0f, Math.min(1f, Float.isFinite(nturboSpool) ? nturboSpool : 0f));
+        this.tireSlip = Math.max(0f, Math.min(1f, Float.isFinite(ntireSlip) ? ntireSlip : 0f));
+        this.engineTemp = Math.max(20f, Math.min(160f, Float.isFinite(nengineTemp) ? nengineTemp : 90f));
+        this.turboLevel = Math.max(0, Math.min(5, nturboLevel));
+        this.packedRegionDamage = npackedRegionDamage & 0x00ffffff;
+        for (int r = 0; r < 6; r++) {
+            regionDamage[r] = ((this.packedRegionDamage >>> (r * 4)) & 0xf) / 15f;
+        }
+        this.impactSeq = nimpactSeq;
+        if (!firstPacket) {
+            float damageJump = this.damage - prevDamage;
+            if (nimpactSeq > prevImpactSeq || damageJump > 0.025f) {
+                float strength = Math.max(0.45f, Math.min(1f, 0.45f + damageJump * 5.5f));
+                this.pendingSparkBurst = Math.max(this.pendingSparkBurst, strength);
+            }
+        }
         this.timeSincePacket = 0f;
 
         // Snap immediately on first sight or large teleport (> 18 m)
@@ -134,11 +212,21 @@ public final class RemotePlayer {
         }
     }
 
+    public void setChatBubble(String text) {
+        if (text == null || text.isEmpty()) return;
+        this.chatBubbleText = text.length() > 64 ? text.substring(0, 64) : text;
+        this.chatBubbleSeconds = 4.6f;
+    }
+
     /** Advances smooth dead-reckoning interpolation during fixed physics ticks. */
     public void interpolate(float dt) {
         if (!active) return;
         timeSincePacket += dt;
         bumpCooldown = Math.max(0f, bumpCooldown - dt);
+        if (chatBubbleSeconds > 0f) {
+            chatBubbleSeconds = Math.max(0f, chatBubbleSeconds - dt);
+            if (chatBubbleSeconds == 0f) chatBubbleText = "";
+        }
         if (timeSincePacket > 8.0f) {
             reset();
             return;

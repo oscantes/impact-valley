@@ -581,6 +581,22 @@ public final class VehicleSoundSynthTest {
         check(rainWithExternalEngine > 1050,
                 "rain and world effects must remain active when externalEngine is enabled: "
                         + rainWithExternalEngine);
+
+        // External turbo & tire flags must isolate procedural turbo & tire skid cleanly
+        frame.rainIntensity = 0f;
+        frame.speedKmh = 110f;
+        frame.tireSlip = 0.85f;
+        frame.turboLevel = 4;
+        frame.turboSpool = 1f;
+        frame.externalTurbo = false;
+        frame.externalTires = false;
+        double procTurboAndTire = rms(renderTail(frame));
+        frame.externalTurbo = true;
+        frame.externalTires = true;
+        double mutedTurboAndTire = rms(renderTail(frame));
+        check(mutedTurboAndTire < procTurboAndTire * 0.25,
+                "externalTurbo and externalTires should suppress procedural turbo and tire skid hiss: "
+                        + mutedTurboAndTire + "/" + procTurboAndTire);
     }
 
     private static VehicleSoundSynth.Frame drivingFrame() {

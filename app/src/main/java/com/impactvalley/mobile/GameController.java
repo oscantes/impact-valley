@@ -43,6 +43,7 @@ public final class GameController implements HudOverlay.Actions {
         default void onHapticGearShift(int newGear) { }
         default void onHapticImpact(float strength) { }
         default void onTiltModeSelected() { }
+        default void onControlModeChanged(int mode) { }
     }
 
     private static final float FIXED_STEP = 1f / 60f;
@@ -89,6 +90,9 @@ public final class GameController implements HudOverlay.Actions {
     private boolean keyAccelerate;
     private boolean keyBrake;
     private boolean keyHandbrake;
+    private boolean keyHorn;
+    private boolean gpHorn;
+    private boolean touchHorn;
     private boolean keyFreeCamUp;
     private boolean keyFreeCamDown;
     private boolean keyFreeCamFast;
@@ -133,6 +137,7 @@ public final class GameController implements HudOverlay.Actions {
     private long previousFrameNanos;
     private float accumulator;
     private Simulation.DamageEvent lastSoundImpact;
+    private int lastAudioAfterfireCounter = -1;
     private int lastHapticGear = Integer.MIN_VALUE;
     private int activeSpawnIndex;
     private long trafficSeedSerial;
@@ -165,11 +170,21 @@ public final class GameController implements HudOverlay.Actions {
                         VehicleSetup.STOCK_PRESSURE_KPA),
                 preferences.getInt("rear_cold_pressure_kpa",
                         VehicleSetup.STOCK_PRESSURE_KPA),
+                preferences.getInt("brake_bias_front_pct",
+                        VehicleSetup.STOCK_BRAKE_BIAS_PCT),
+                preferences.getInt("lsd_lock_pct",
+                        VehicleSetup.STOCK_LSD_LOCK_PCT),
+                preferences.getInt("arb_balance_pct",
+                        VehicleSetup.STOCK_ARB_BALANCE_PCT),
                 preferences.getBoolean("abs_enabled", true),
                 preferences.getBoolean("traction_control_enabled", true),
                 preferences.getBoolean("stability_control_enabled", true));
         overlay.setVehicleSetup(vehicleSetup.frontColdPressureKpa,
-                vehicleSetup.rearColdPressureKpa, vehicleSetup.absEnabled,
+                vehicleSetup.rearColdPressureKpa,
+                vehicleSetup.brakeBiasFrontPct,
+                vehicleSetup.lsdLockPct,
+                vehicleSetup.arbBalancePct,
+                vehicleSetup.absEnabled,
                 vehicleSetup.tractionControlEnabled,
                 vehicleSetup.stabilityControlEnabled);
         for (int i = 0; i < CrashChallenges.count(); i++) {
@@ -249,6 +264,9 @@ public final class GameController implements HudOverlay.Actions {
                         stages,
                         preferences.getInt(key + "front_kpa", VehicleSetup.STOCK_PRESSURE_KPA),
                         preferences.getInt(key + "rear_kpa", VehicleSetup.STOCK_PRESSURE_KPA),
+                        preferences.getInt(key + "brake_bias", VehicleSetup.STOCK_BRAKE_BIAS_PCT),
+                        preferences.getInt(key + "lsd_lock", VehicleSetup.STOCK_LSD_LOCK_PCT),
+                        preferences.getInt(key + "arb_balance", VehicleSetup.STOCK_ARB_BALANCE_PCT),
                         preferences.getBoolean(key + "abs", true),
                         preferences.getBoolean(key + "tc", true),
                         preferences.getBoolean(key + "esc", true),
@@ -269,6 +287,9 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putBoolean(key + "saved", true);
         preferences.putInt(key + "front_kpa", preset.frontPressureKpa);
         preferences.putInt(key + "rear_kpa", preset.rearPressureKpa);
+        preferences.putInt(key + "brake_bias", preset.brakeBiasFrontPct);
+        preferences.putInt(key + "lsd_lock", preset.lsdLockPct);
+        preferences.putInt(key + "arb_balance", preset.arbBalancePct);
         preferences.putBoolean(key + "abs", preset.abs);
         preferences.putBoolean(key + "tc", preset.tractionControl);
         preferences.putBoolean(key + "esc", preset.stabilityControl);
@@ -336,6 +357,9 @@ public final class GameController implements HudOverlay.Actions {
 
     public void releaseTransientControls() {
         keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
+        keyHorn = gpHorn = touchHorn = false;
+        overlay.setHornActive(false);
+        if (audio != null) audio.setHorn(false);
         keyFreeCamUp = keyFreeCamDown = keyFreeCamFast = keyFreeCamSlow = false;
         cancelIgnitionPress();
         cancelResetPress();
@@ -360,6 +384,8 @@ public final class GameController implements HudOverlay.Actions {
         if (!connected) {
             gpSteer = gpLeftY = gpThrottle = gpBrake = gpHandbrake = gpOrbitX = gpOrbitY = 0f;
             gpHandbrakeHeld = false;
+            gpHorn = false;
+            updateHornAudioState();
             gpFovDownHeld = gpFovUpHeld = false;
             gpFovHoldSeconds = 0f;
             clearMenuDpadHold();
@@ -515,7 +541,7 @@ public final class GameController implements HudOverlay.Actions {
             }
         }
         if (button == GP_START) {
-            handleBackNavigation();
+            onMenuRequested();
             return true;
         }
         int action = bindings.actionForGamepad(button);
@@ -537,6 +563,10 @@ public final class GameController implements HudOverlay.Actions {
             case ControlBindings.ACT_RESET_CAR: beginResetPress(RESET_SRC_GAMEPAD); return true;
             case ControlBindings.ACT_FOV_DOWN: beginFovAdjust(-1); return true;
             case ControlBindings.ACT_FOV_UP: beginFovAdjust(1); return true;
+            case ControlBindings.ACT_HORN:
+                gpHorn = true;
+                updateHornAudioState();
+                return true;
             default: return false;
         }
     }
@@ -570,6 +600,11 @@ public final class GameController implements HudOverlay.Actions {
         }
         if (action == ControlBindings.ACT_FOV_UP || (gpFovUpHeld && button == GP_RB)) {
             endFovAdjust(1);
+            return true;
+        }
+        if (action == ControlBindings.ACT_HORN) {
+            gpHorn = false;
+            updateHornAudioState();
             return true;
         }
         return false;
@@ -665,6 +700,7 @@ public final class GameController implements HudOverlay.Actions {
             if (renderScene) host.requestRender();
             sceneRendering = renderScene;
         }
+        renderer.setFrameTimeNanos(frameTimeNanos);
         float frameDt = previousFrameNanos != 0L
                 ? Math.min(0.10f, Math.max(0f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f))
                 : 0f;
@@ -790,6 +826,12 @@ public final class GameController implements HudOverlay.Actions {
                         recordHandlingResults();
                     }
                     navigator.update(car.x, car.z, car.y, car.yaw);
+                    if (navigator.hasArrived()) {
+                        String arrivedDest = navigator.destinationName();
+                        navigator.clear();
+                        overlay.showNavigationArrivedFeedback(arrivedDest);
+                        if (audio != null && overlay.areMenuClicksEnabled()) audio.playUiClick();
+                    }
                     int priorChallengeStatus = challenges.status;
                     challenges.sample(car, controls, FIXED_STEP);
                     if (priorChallengeStatus != CrashChallenges.COMPLETED
@@ -813,6 +855,8 @@ public final class GameController implements HudOverlay.Actions {
                                 car.gear, car.turboSpool);
                         audio.setTrafficSnapshot(car.x, car.z, car.yaw,
                                 car.speedKmh, simulation.audioSnapshotCars());
+                        audio.setHorn(isHornActive());
+                        audio.setRemotePeersSnapshot(simulation.remotePlayers);
                         Simulation.DamageEvent latest = car.damageEvents.isEmpty() ? null
                                 : car.damageEvents.get(car.damageEvents.size() - 1);
                         if (latest != null && latest != lastSoundImpact) {
@@ -823,6 +867,12 @@ public final class GameController implements HudOverlay.Actions {
                             host.onHapticImpact(impactNorm);
                         }
                         lastSoundImpact = latest;
+                        if (lastAudioAfterfireCounter < 0) {
+                            lastAudioAfterfireCounter = car.afterfireCounter;
+                        } else if (car.afterfireCounter != lastAudioAfterfireCounter) {
+                            lastAudioAfterfireCounter = car.afterfireCounter;
+                            audio.exhaustBackfire(car.afterfireIntensity);
+                        }
                     }
                     if (lastHapticGear != Integer.MIN_VALUE && car.gear != lastHapticGear) {
                         host.onHapticGearShift(car.gear);
@@ -850,6 +900,7 @@ public final class GameController implements HudOverlay.Actions {
             accumulator = 0f;
         }
         synchronized (simulation) {
+            renderer.rewindingActive = rewindingActive;
             renderer.renderInterpolation = overlay.isDriving()
                     && previousFrameNanos != 0L && !rewindingActive
                     ? clamp(accumulator / FIXED_STEP, 0f, 1f) : 1f;
@@ -1017,6 +1068,10 @@ public final class GameController implements HudOverlay.Actions {
             case ControlBindings.ACT_IGNITION:
                 if (!isRepeat) beginIgnitionPress(IGNITION_SRC_KEY);
                 return true;
+            case ControlBindings.ACT_HORN:
+                keyHorn = true;
+                updateHornAudioState();
+                return true;
             default:
                 if ("KeyP".equals(code)) {
                     if (!isRepeat) handleBackNavigation();
@@ -1054,6 +1109,10 @@ public final class GameController implements HudOverlay.Actions {
             case ControlBindings.ACT_HANDBRAKE: keyHandbrake = false; return true;
             case ControlBindings.ACT_IGNITION: endIgnitionPress(IGNITION_SRC_KEY); return true;
             case ControlBindings.ACT_RESET_CAR: endResetPress(RESET_SRC_KEY); return true;
+            case ControlBindings.ACT_HORN:
+                keyHorn = false;
+                updateHornAudioState();
+                return true;
             default: return handled;
         }
     }
@@ -1259,6 +1318,13 @@ public final class GameController implements HudOverlay.Actions {
             Simulation.Car car = simulation.car;
             navigator.planToPoint(car.x, car.z, car.y, goalName, goalX, goalZ, goalY);
             navigator.update(car.x, car.z, car.y, car.yaw);
+            if (navigator.hasArrived()) {
+                String arrivedDest = navigator.destinationName();
+                navigator.clear();
+                overlay.showNavigationArrivedFeedback(arrivedDest);
+            } else {
+                overlay.clearNavigationArrivedFeedback();
+            }
         }
         overlay.showGame();
         accumulator = 0f;
@@ -1270,6 +1336,7 @@ public final class GameController implements HudOverlay.Actions {
         synchronized (simulation) {
             navigator.clear();
         }
+        overlay.clearNavigationArrivedFeedback();
         host.requestOverlayRedraw();
     }
     @Override public void onMapClosed() {
@@ -1478,6 +1545,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setTiltSteer(0f);
         preferences.putInt("control_mode", mode);
         preferences.flush();
+        host.onControlModeChanged(mode);
         if (mode == HudOverlay.CONTROLS_TILT) host.onTiltModeSelected();
     }
 
@@ -1506,6 +1574,54 @@ public final class GameController implements HudOverlay.Actions {
                     : "rear_cold_pressure_kpa", pressure);
             preferences.flush();
         }
+    }
+
+    @Override
+    public void onBrakeBiasChanged(int frontPercent) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int bias = vehicleSetup.setBrakeBiasFrontPct(frontPercent);
+            vehicleSetup.applyHandling(simulation.car);
+            preferences.putInt("brake_bias_front_pct", bias);
+            preferences.flush();
+        }
+    }
+
+    @Override
+    public void onLsdLockChanged(int lockPercent) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int lock = vehicleSetup.setLsdLockPct(lockPercent);
+            vehicleSetup.applyHandling(simulation.car);
+            preferences.putInt("lsd_lock_pct", lock);
+            preferences.flush();
+        }
+    }
+
+    @Override
+    public void onArbBalanceChanged(int balancePercent) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int balance = vehicleSetup.setArbBalancePct(balancePercent);
+            vehicleSetup.applyHandling(simulation.car);
+            preferences.putInt("arb_balance_pct", balance);
+            preferences.flush();
+        }
+    }
+
+    @Override
+    public void onResetSetupHandlingRequested() {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            vehicleSetup.resetHandlingToStock();
+            vehicleSetup.apply(simulation.car);
+        }
+        preferences.putInt("front_cold_pressure_kpa", vehicleSetup.frontColdPressureKpa);
+        preferences.putInt("rear_cold_pressure_kpa", vehicleSetup.rearColdPressureKpa);
+        preferences.putInt("brake_bias_front_pct", vehicleSetup.brakeBiasFrontPct);
+        preferences.putInt("lsd_lock_pct", vehicleSetup.lsdLockPct);
+        preferences.putInt("arb_balance_pct", vehicleSetup.arbBalancePct);
+        preferences.flush();
     }
 
     @Override
@@ -1645,6 +1761,7 @@ public final class GameController implements HudOverlay.Actions {
     private void finishOrCancelResetPress(boolean allowShortReset) {
         boolean wasRewinding = rewindingActive;
         rewindingActive = false;
+        renderer.rewindingActive = false;
         resetHoldSeconds = 0f;
         overlay.setResetButtonState(false, 0f, false, 0f, false);
         if (wasRewinding) {
@@ -1903,6 +2020,9 @@ public final class GameController implements HudOverlay.Actions {
             upgradeCatalog.applyTo(vehicle, simulation.car);
             vehicleSetup.frontColdPressureKpa = preset.frontPressureKpa;
             vehicleSetup.rearColdPressureKpa = preset.rearPressureKpa;
+            vehicleSetup.brakeBiasFrontPct = preset.brakeBiasFrontPct;
+            vehicleSetup.lsdLockPct = preset.lsdLockPct;
+            vehicleSetup.arbBalancePct = preset.arbBalancePct;
             vehicleSetup.absEnabled = preset.abs;
             vehicleSetup.tractionControlEnabled = preset.tractionControl;
             vehicleSetup.stabilityControlEnabled = preset.stabilityControl;
@@ -1914,10 +2034,14 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setPaintIndex(preset.paint);
         overlay.setUpgradeLevels(preset.upgrades);
         overlay.setVehicleSetup(preset.frontPressureKpa, preset.rearPressureKpa,
+                preset.brakeBiasFrontPct, preset.lsdLockPct, preset.arbBalancePct,
                 preset.abs, preset.tractionControl, preset.stabilityControl);
         preferences.putInt("paint", preset.paint);
         preferences.putInt("front_cold_pressure_kpa", preset.frontPressureKpa);
         preferences.putInt("rear_cold_pressure_kpa", preset.rearPressureKpa);
+        preferences.putInt("brake_bias_front_pct", preset.brakeBiasFrontPct);
+        preferences.putInt("lsd_lock_pct", preset.lsdLockPct);
+        preferences.putInt("arb_balance_pct", preset.arbBalancePct);
         preferences.putBoolean("abs_enabled", preset.abs);
         preferences.putBoolean("traction_control_enabled", preset.tractionControl);
         preferences.putBoolean("stability_control_enabled", preset.stabilityControl);
@@ -2000,6 +2124,26 @@ public final class GameController implements HudOverlay.Actions {
         }
     }
 
+    public boolean isHornActive() {
+        return overlay.isDriving() && (keyHorn || gpHorn || touchHorn);
+    }
+
+    public float currentThrottle() {
+        return controls.throttle;
+    }
+
+    private void updateHornAudioState() {
+        boolean activeNow = isHornActive();
+        overlay.setHornActive(activeNow);
+        if (audio != null) audio.setHorn(activeNow);
+    }
+
+    @Override
+    public void onHornButtonChanged(boolean active) {
+        touchHorn = active;
+        updateHornAudioState();
+    }
+
     public void applyRemotePlayerState(int slot, String peerId, String name,
                                        float x, float y, float z,
                                        float vx, float vy, float vz,
@@ -2015,6 +2159,39 @@ public final class GameController implements HudOverlay.Actions {
                     yaw, pitch, roll, steer, speedKmh,
                     vehicleType, paintIndex, detachedMask, damage,
                     brakeLight, headlights);
+        }
+    }
+
+    public void applyRemotePlayerState(int slot, String peerId, String name,
+                                       float x, float y, float z,
+                                       float vx, float vy, float vz,
+                                       float yaw, float pitch, float roll,
+                                       float steer, float speedKmh,
+                                       int vehicleType, int paintIndex,
+                                       int detachedMask, float damage,
+                                       boolean brakeLight, boolean headlights,
+                                       boolean hornActive, boolean engineRunning,
+                                       float rpm, float throttle,
+                                       float turboSpool, float tireSlip,
+                                       float engineTemp, int packedRegionDamage,
+                                       int turboLevel, int impactSeq) {
+        if (slot < 0 || slot >= simulation.remotePlayers.length) return;
+        synchronized (simulation) {
+            simulation.remotePlayers[slot].applyNetworkState(
+                    peerId, name, x, y, z, vx, vy, vz,
+                    yaw, pitch, roll, steer, speedKmh,
+                    vehicleType, paintIndex, detachedMask, damage,
+                    brakeLight, headlights, hornActive, engineRunning,
+                    rpm, throttle, turboSpool, tireSlip,
+                    engineTemp, packedRegionDamage, turboLevel, impactSeq);
+        }
+    }
+
+    public void setRemotePlayerChatBubble(int slot, String text) {
+        if (slot < 0 || slot >= simulation.remotePlayers.length) return;
+        synchronized (simulation) {
+            RemotePlayer p = simulation.remotePlayers[slot];
+            if (p.active) p.setChatBubble(text);
         }
     }
 

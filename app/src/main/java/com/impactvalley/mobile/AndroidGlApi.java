@@ -29,6 +29,9 @@ public final class AndroidGlApi implements GlApi {
     @Override public void glBlendFunc(int sfactor, int dfactor) { GLES30.glBlendFunc(sfactor, dfactor); }
     @Override public void glDepthFunc(int func) { GLES30.glDepthFunc(func); }
     @Override public void glDepthMask(boolean flag) { GLES30.glDepthMask(flag); }
+    @Override public void glColorMask(boolean r, boolean g, boolean b, boolean a) {
+        GLES30.glColorMask(r, g, b, a);
+    }
 
     @Override public int glCreateShader(int type) { return GLES30.glCreateShader(type); }
     @Override public void glShaderSource(int shader, String source) { GLES30.glShaderSource(shader, source); }

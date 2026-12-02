@@ -20,6 +20,10 @@ public final class WebApp implements GameController.Host {
 
     private int pixelWidth = 1;
     private int pixelHeight = 1;
+    private int safeLeftPx = -1;
+    private int safeTopPx = -1;
+    private int safeRightPx = -1;
+    private int safeBottomPx = -1;
     private boolean hudDirty = true;
     private boolean glDirty = true;
     private boolean continuousRender;
@@ -99,6 +103,7 @@ public final class WebApp implements GameController.Host {
                 this::onContextLost,
                 this::onContextRestored,
                 this::onAnimationFrame);
+        jsSyncTiltMode(controller.overlay.getControlMode() == HudOverlay.CONTROLS_TILT);
         jsHideLoading();
     }
 
@@ -108,19 +113,28 @@ public final class WebApp implements GameController.Host {
         int cssH = Math.max(1, jsViewportHeight());
         int nextW = Math.max(1, Math.round(cssW * dpr));
         int nextH = Math.max(1, Math.round(cssH * dpr));
-        if (nextW == pixelWidth && nextH == pixelHeight) return;
-        pixelWidth = nextW;
-        pixelHeight = nextH;
-        jsSetCanvasSize(glCanvas, pixelWidth, pixelHeight);
-        jsSetCanvasSize(hudCanvas, pixelWidth, pixelHeight);
-        controller.overlay.setSafeInsets(
-                Math.round(jsSafeInset("--sal") * dpr),
-                Math.round(jsSafeInset("--sat") * dpr),
-                Math.round(jsSafeInset("--sar") * dpr),
-                Math.round(jsSafeInset("--sab") * dpr));
-        controller.renderer.onSurfaceChanged(pixelWidth, pixelHeight);
+        int nextSafeL = Math.round(jsSafeInset("--sal") * dpr);
+        int nextSafeT = Math.round(jsSafeInset("--sat") * dpr);
+        int nextSafeR = Math.round(jsSafeInset("--sar") * dpr);
+        int nextSafeB = Math.round(jsSafeInset("--sab") * dpr);
+        boolean sizeChanged = nextW != pixelWidth || nextH != pixelHeight;
+        boolean insetsChanged = nextSafeL != safeLeftPx || nextSafeT != safeTopPx
+                || nextSafeR != safeRightPx || nextSafeB != safeBottomPx;
+        if (!sizeChanged && !insetsChanged) return;
+        safeLeftPx = nextSafeL;
+        safeTopPx = nextSafeT;
+        safeRightPx = nextSafeR;
+        safeBottomPx = nextSafeB;
+        controller.overlay.setSafeInsets(safeLeftPx, safeTopPx, safeRightPx, safeBottomPx);
+        if (sizeChanged) {
+            pixelWidth = nextW;
+            pixelHeight = nextH;
+            jsSetCanvasSize(glCanvas, pixelWidth, pixelHeight);
+            jsSetCanvasSize(hudCanvas, pixelWidth, pixelHeight);
+            controller.renderer.onSurfaceChanged(pixelWidth, pixelHeight);
+            glDirty = true;
+        }
         hudDirty = true;
-        glDirty = true;
     }
 
     private void onResize() {
@@ -311,7 +325,13 @@ public final class WebApp implements GameController.Host {
 
     @Override
     public void onTiltModeSelected() {
+        jsSyncTiltMode(true);
         jsRequestTiltPermission();
+    }
+
+    @Override
+    public void onControlModeChanged(int mode) {
+        jsSyncTiltMode(mode == HudOverlay.CONTROLS_TILT);
     }
 
     @Override
@@ -357,10 +377,14 @@ public final class WebApp implements GameController.Host {
     @JSBody(script = "return window.devicePixelRatio || 1;")
     private static native float jsDevicePixelRatio();
 
-    @JSBody(script = "return Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1280);")
+    @JSBody(script = "var vv = window.visualViewport;"
+            + "var w = (vv && vv.width > 0) ? Math.round(vv.width) : (window.innerWidth || document.documentElement.clientWidth || 1280);"
+            + "return Math.max(1, w);")
     private static native int jsViewportWidth();
 
-    @JSBody(script = "return Math.max(1, window.innerHeight || document.documentElement.clientHeight || 720);")
+    @JSBody(script = "var vv = window.visualViewport;"
+            + "var h = (vv && vv.height > 0) ? Math.round(vv.height) : (window.innerHeight || document.documentElement.clientHeight || 720);"
+            + "return Math.max(1, h);")
     private static native int jsViewportHeight();
 
     @JSBody(params = {"canvas", "w", "h"}, script = "canvas.width = w; canvas.height = h;")
@@ -424,19 +448,18 @@ public final class WebApp implements GameController.Host {
             script = "var el = document.getElementById('kb-hint');"
                     + "if (!el) return;"
                     + "el.textContent = connected"
-                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ign/Hold Start \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB/RB FOV \u2022 D-Left Reset/Hold Rewind \u2022 D-Down Repair \u2022 RS Orbit \u2022 Start Pause'"
-                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 I: Ign/Hold Start \u2022 C: Camera \u2022 Ctrl+C: Free Cam \u2022 [/]: FOV \u2022 R: Reset/Hold Rewind \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Pause';")
+                    + "  ? 'Gamepad: LS Steer \u2022 L3 Ign/Hold Start \u2022 RT/LT Gas/Brake \u2022 B Handbrake \u2022 A/X Shift \u2022 Y Camera \u2022 LB/RB FOV \u2022 D-Left Reset/Hold Rewind \u2022 D-Right Horn \u2022 D-Down Repair \u2022 RS Orbit \u2022 Start Menu'"
+                    + "  : 'WASD / Arrows: Drive \u2022 Space: Handbrake \u2022 H: Horn \u2022 I: Ign/Hold Start \u2022 C: Camera \u2022 Ctrl+C: Free Cam \u2022 [/]: FOV \u2022 R: Reset/Hold Rewind \u2022 T: Repair \u2022 Q/E: Shift \u2022 F: Fullscreen \u2022 P/Esc: Menu';")
     private static native void jsUpdateGamepadHint(boolean connected);
 
     @JSBody(script = "if (window.__ivmPollGamepad) window.__ivmPollGamepad();")
     private static native void jsPollGamepad();
 
-    @JSBody(script = "try {"
-            + "if (typeof DeviceOrientationEvent !== 'undefined'"
-            + "    && typeof DeviceOrientationEvent.requestPermission === 'function') {"
-            + "  DeviceOrientationEvent.requestPermission().catch(function() {});"
-            + "}"
-            + "} catch (err) {}")
+    @JSBody(params = {"enabled"},
+            script = "if (window.__ivmSyncTiltMode) window.__ivmSyncTiltMode(Boolean(enabled));")
+    private static native void jsSyncTiltMode(boolean enabled);
+
+    @JSBody(script = "if (window.__ivmRequestTiltPermission) window.__ivmRequestTiltPermission();")
     private static native void jsRequestTiltPermission();
 
     @JSBody(params = {"active"},
@@ -470,7 +493,10 @@ public final class WebApp implements GameController.Host {
                     + "window.addEventListener('orientationchange', scheduleResize);"
                     + "document.addEventListener('fullscreenchange', scheduleResize);"
                     + "document.addEventListener('webkitfullscreenchange', scheduleResize);"
-                    + "if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleResize);"
+                    + "if (window.visualViewport) {"
+                    + "  window.visualViewport.addEventListener('resize', scheduleResize);"
+                    + "  window.visualViewport.addEventListener('scroll', scheduleResize);"
+                    + "}"
                     + "hud.addEventListener('contextmenu', function(ev) { ev.preventDefault(); });"
                     + "hud.addEventListener('touchstart', function(ev) { ev.preventDefault(); }, { passive: false });"
                     + "hud.addEventListener('touchmove', function(ev) { ev.preventDefault(); }, { passive: false });"
@@ -503,11 +529,42 @@ public final class WebApp implements GameController.Host {
                     + "  if (document.hidden) onHidden(); else onVisible();"
                     + "});"
                     + "window.addEventListener('blur', function() { onHidden(); });"
+                    + "var getOrientAngle = function() {"
+                    + "  var a = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number')"
+                    + "    ? window.screen.orientation.angle"
+                    + "    : (typeof window.orientation === 'number' ? window.orientation : 0);"
+                    + "  return ((a % 360) + 360) % 360;"
+                    + "};"
+                    + "var lastOrientationSampleMs = 0;"
                     + "window.addEventListener('deviceorientation', function(ev) {"
-                    + "  if (ev.beta == null) return;"
-                    + "  var orient = (window.screen && window.screen.orientation) ? window.screen.orientation.angle : 0;"
-                    + "  var dir = orient === 270 || orient === -90 ? -1 : 1;"
-                    + "  onTilt(Math.max(-1, Math.min(1, dir * (ev.beta / 35.0))));"
+                    + "  if (ev.beta == null && ev.gamma == null) return;"
+                    + "  lastOrientationSampleMs = Date.now();"
+                    + "  if (window.__ivmOnTiltSample) window.__ivmOnTiltSample();"
+                    + "  var angle = getOrientAngle();"
+                    + "  var raw = 0;"
+                    + "  if (angle === 90 && ev.beta != null) raw = ev.beta / 35.0;"
+                    + "  else if (angle === 270 && ev.beta != null) raw = -ev.beta / 35.0;"
+                    + "  else if (angle === 180 && ev.gamma != null) raw = -ev.gamma / 35.0;"
+                    + "  else if (ev.gamma != null) raw = ev.gamma / 35.0;"
+                    + "  else if (ev.beta != null) raw = ev.beta / 35.0;"
+                    + "  if (Math.abs(raw) < 0.03) raw = 0;"
+                    + "  onTilt(Math.max(-1, Math.min(1, raw)));"
+                    + "});"
+                    + "window.addEventListener('devicemotion', function(ev) {"
+                    + "  if (Date.now() - lastOrientationSampleMs < 800) return;"
+                    + "  var g = ev.accelerationIncludingGravity;"
+                    + "  if (!g || g.x == null || g.y == null) return;"
+                    + "  if (window.__ivmOnTiltSample) window.__ivmOnTiltSample();"
+                    + "  var angle = getOrientAngle();"
+                    + "  var isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);"
+                    + "  var sign = isIos ? 1 : -1;"
+                    + "  var raw = 0;"
+                    + "  if (angle === 90) raw = sign * (g.y / 5.8);"
+                    + "  else if (angle === 270) raw = -sign * (g.y / 5.8);"
+                    + "  else if (angle === 180) raw = -sign * (g.x / 5.8);"
+                    + "  else raw = sign * (g.x / 5.8);"
+                    + "  if (Math.abs(raw) < 0.04) raw = 0;"
+                    + "  onTilt(Math.max(-1, Math.min(1, raw)));"
                     + "});"
                     + "var gpConnected = false, gpIdx = -1, gpId = '', gpPrevMask = 0;"
                     + "window.__ivmGpIdx = -1;"

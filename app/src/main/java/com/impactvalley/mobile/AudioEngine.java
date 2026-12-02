@@ -224,6 +224,11 @@ public final class AudioEngine implements AudioOutput {
         } while (!pendingImpact.compareAndSet(old, next));
     }
 
+    @Override
+    public void exhaustBackfire(float intensity) {
+        // Android synth handles exhaust overrun internally via VehicleSoundSynth.
+    }
+
     private void runAudio() {
         AudioTrack track = null;
         boolean devicePlaying = false;

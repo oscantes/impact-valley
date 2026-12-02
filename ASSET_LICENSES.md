@@ -10,3 +10,20 @@ Record the source, license, author, and attribution requirement here before addi
 - **Source**: ATG-Simulator `VehicleNoiseSynthesizer` (`Assets/DemoSceneNWHSample/CarSample/`) — https://github.com/ATG-Simulator/VehicleNoiseSynthesizer
 - **Author / Credits**: ATG Simulator; gasoline car engine and exhaust recordings generously provided by **Streiter_V12** from **Street Shift Game**.
 - **License**: MIT License (`Copyright (c) 2023 ATG Simulator`) — https://github.com/ATG-Simulator/VehicleNoiseSynthesizer/blob/main/LICENSE
+
+## Third-Party Audio Assets (Web Turbo, Exhaust Backfire & Tire Samples)
+
+- **Turbo Spool & Blow-Off Valve**: `web/public/sounds/sfx/turbo_bov.mp3` (and `docs/sounds/sfx/turbo_bov.mp3`)
+  - **Source**: "Turbo Spooling and Blow Off.WAV" by **EwanPenman11** on Freesound — https://freesound.org/people/EwanPenman11/sounds/659544/
+  - **License**: CC0 1.0 Universal (Public Domain Dedication) — https://creativecommons.org/publicdomain/zero/1.0/
+- **Exhaust Pops & Bangs**: `web/public/sounds/sfx/backfire_pops.mp3`, `web/public/sounds/sfx/backfire_bang.mp3` (and `docs/sounds/sfx/`)
+  - **Sources**:
+    - "S41-25 Car backfires; reverberant.wav" by **craigsmith** on Freesound — https://freesound.org/people/craigsmith/sounds/675723/ (CC0 1.0)
+    - "BACKFIRE.ogg" by **CeebFrack** on Freesound — https://freesound.org/people/CeebFrack/sounds/105351/ (CC0 1.0)
+  - **License**: CC0 1.0 Universal (Public Domain Dedication)
+- **Asphalt Tire Squeal Loop**: `web/public/sounds/sfx/tire_squeal.wav` (downsampled to 32 kHz 16-bit mono PCM; and `docs/sounds/sfx/tire_squeal.wav`)
+  - **Source**: "Car Tire Squeal / Skid Loop" (`tires_squal_loop.wav`) by **qubodup** on OpenGameArt — https://opengameart.org/content/car-tire-squeal-skid-loop
+  - **License**: CC-BY 3.0 — https://creativecommons.org/licenses/by/3.0/ (Attribution: qubodup / OpenGameArt.org)
+- **Gravel Skid Scrub**: `web/public/sounds/sfx/tire_gravel.mp3` (and `docs/sounds/sfx/tire_gravel.mp3`)
+  - **Source**: "auto car or van stop brake skid gravel short.flac" by **kyles** on Freesound — https://freesound.org/people/kyles/sounds/637161/
+  - **License**: CC0 1.0 Universal (Public Domain Dedication)

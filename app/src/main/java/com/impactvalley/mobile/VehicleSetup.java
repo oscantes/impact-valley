@@ -1,14 +1,32 @@
 package com.impactvalley.mobile;
 
-/** Driver-adjustable tire inflation and electronic assists shared across cars. */
+/** Driver-adjustable tire inflation, chassis balance, diff, brakes, and assists. */
 final class VehicleSetup {
     static final int MIN_PRESSURE_KPA = 180;
     static final int MAX_PRESSURE_KPA = 280;
     static final int PRESSURE_STEP_KPA = 10;
     static final int STOCK_PRESSURE_KPA = 230;
 
+    static final int MIN_BRAKE_BIAS_PCT = 55;
+    static final int MAX_BRAKE_BIAS_PCT = 85;
+    static final int BRAKE_BIAS_STEP_PCT = 5;
+    static final int STOCK_BRAKE_BIAS_PCT = 75;
+
+    static final int MIN_LSD_LOCK_PCT = 0;
+    static final int MAX_LSD_LOCK_PCT = 100;
+    static final int LSD_LOCK_STEP_PCT = 10;
+    static final int STOCK_LSD_LOCK_PCT = 40;
+
+    static final int MIN_ARB_BALANCE_PCT = -30;
+    static final int MAX_ARB_BALANCE_PCT = 30;
+    static final int ARB_BALANCE_STEP_PCT = 10;
+    static final int STOCK_ARB_BALANCE_PCT = 10;
+
     int frontColdPressureKpa;
     int rearColdPressureKpa;
+    int brakeBiasFrontPct;
+    int lsdLockPct;
+    int arbBalancePct;
     boolean absEnabled;
     boolean tractionControlEnabled;
     boolean stabilityControlEnabled;
@@ -16,8 +34,20 @@ final class VehicleSetup {
     VehicleSetup(int frontPressureKpa, int rearPressureKpa,
                  boolean absEnabled, boolean tractionControlEnabled,
                  boolean stabilityControlEnabled) {
+        this(frontPressureKpa, rearPressureKpa,
+                STOCK_BRAKE_BIAS_PCT, STOCK_LSD_LOCK_PCT, STOCK_ARB_BALANCE_PCT,
+                absEnabled, tractionControlEnabled, stabilityControlEnabled);
+    }
+
+    VehicleSetup(int frontPressureKpa, int rearPressureKpa,
+                 int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+                 boolean absEnabled, boolean tractionControlEnabled,
+                 boolean stabilityControlEnabled) {
         frontColdPressureKpa = normalizePressure(frontPressureKpa);
         rearColdPressureKpa = normalizePressure(rearPressureKpa);
+        this.brakeBiasFrontPct = normalizeBrakeBias(brakeBiasFrontPct);
+        this.lsdLockPct = normalizeLsdLock(lsdLockPct);
+        this.arbBalancePct = normalizeArbBalance(arbBalancePct);
         this.absEnabled = absEnabled;
         this.tractionControlEnabled = tractionControlEnabled;
         this.stabilityControlEnabled = stabilityControlEnabled;
@@ -31,10 +61,40 @@ final class VehicleSetup {
         return pressure;
     }
 
+    int setBrakeBiasFrontPct(int requestedPct) {
+        brakeBiasFrontPct = normalizeBrakeBias(requestedPct);
+        return brakeBiasFrontPct;
+    }
+
+    int setLsdLockPct(int requestedPct) {
+        lsdLockPct = normalizeLsdLock(requestedPct);
+        return lsdLockPct;
+    }
+
+    int setArbBalancePct(int requestedPct) {
+        arbBalancePct = normalizeArbBalance(requestedPct);
+        return arbBalancePct;
+    }
+
+    void resetHandlingToStock() {
+        frontColdPressureKpa = STOCK_PRESSURE_KPA;
+        rearColdPressureKpa = STOCK_PRESSURE_KPA;
+        brakeBiasFrontPct = STOCK_BRAKE_BIAS_PCT;
+        lsdLockPct = STOCK_LSD_LOCK_PCT;
+        arbBalancePct = STOCK_ARB_BALANCE_PCT;
+    }
+
     void apply(Simulation.Car car) {
         applyPressure(car, 0);
         applyPressure(car, 1);
+        applyHandling(car);
         applyAssists(car);
+    }
+
+    void applyHandling(Simulation.Car car) {
+        car.brakeBiasFront = brakeBiasFrontPct / 100f;
+        car.lsdLock = lsdLockPct / 100f;
+        car.arbBalance = arbBalancePct / 100f;
     }
 
     void applyPressure(Simulation.Car car, int axle) {
@@ -72,5 +132,29 @@ final class VehicleSetup {
         return MIN_PRESSURE_KPA + Math.round(
                 (bounded - MIN_PRESSURE_KPA) / (float) PRESSURE_STEP_KPA)
                 * PRESSURE_STEP_KPA;
+    }
+
+    static int normalizeBrakeBias(int requestedPct) {
+        int bounded = Math.max(MIN_BRAKE_BIAS_PCT,
+                Math.min(MAX_BRAKE_BIAS_PCT, requestedPct));
+        return MIN_BRAKE_BIAS_PCT + Math.round(
+                (bounded - MIN_BRAKE_BIAS_PCT) / (float) BRAKE_BIAS_STEP_PCT)
+                * BRAKE_BIAS_STEP_PCT;
+    }
+
+    static int normalizeLsdLock(int requestedPct) {
+        int bounded = Math.max(MIN_LSD_LOCK_PCT,
+                Math.min(MAX_LSD_LOCK_PCT, requestedPct));
+        return MIN_LSD_LOCK_PCT + Math.round(
+                (bounded - MIN_LSD_LOCK_PCT) / (float) LSD_LOCK_STEP_PCT)
+                * LSD_LOCK_STEP_PCT;
+    }
+
+    static int normalizeArbBalance(int requestedPct) {
+        int bounded = Math.max(MIN_ARB_BALANCE_PCT,
+                Math.min(MAX_ARB_BALANCE_PCT, requestedPct));
+        return MIN_ARB_BALANCE_PCT + Math.round(
+                (bounded - MIN_ARB_BALANCE_PCT) / (float) ARB_BALANCE_STEP_PCT)
+                * ARB_BALANCE_STEP_PCT;
     }
 }

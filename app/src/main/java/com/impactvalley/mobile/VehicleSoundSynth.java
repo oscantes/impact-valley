@@ -14,6 +14,7 @@ public final class VehicleSoundSynth {
     public static final int SPORT_COUPE = 2;
     /** Fixed voice pool: no allocations are made by the audio rendering loop. */
     public static final int MAX_TRAFFIC = 32;
+    public static final int MAX_PEERS = RemotePlayer.MAX_REMOTE_PLAYERS;
     private static final float TWO_PI = (float) (Math.PI * 2.0);
     private static final int TRAFFIC_SINE_BITS = 11;
     private static final int TRAFFIC_SINE_SIZE = 1 << TRAFFIC_SINE_BITS;
@@ -40,6 +41,7 @@ public final class VehicleSoundSynth {
         public int turboLevel;
         public int vehicleType;
         public boolean cockpit;
+        public boolean horn;
         public int gear = 1;
         public int impactType = IMPACT_METAL;
         public float impactStrength;
@@ -51,6 +53,10 @@ public final class VehicleSoundSynth {
         public boolean uiOnly;
         /** True when host Web Audio renders the player's base engine from audio samples. */
         public boolean externalEngine;
+        /** True when host Web Audio renders turbo spool & blow-off valve from samples. */
+        public boolean externalTurbo;
+        /** True when host Web Audio renders tire squeal & gravel skid from samples. */
+        public boolean externalTires;
         public float listenerX, listenerZ, listenerYaw, listenerSpeedKmh;
         public int trafficCount;
         public final float[] trafficX = new float[MAX_TRAFFIC];
@@ -58,6 +64,19 @@ public final class VehicleSoundSynth {
         public final float[] trafficYaw = new float[MAX_TRAFFIC];
         public final float[] trafficSpeedKmh = new float[MAX_TRAFFIC];
         public final int[] trafficType = new int[MAX_TRAFFIC];
+        public int peerCount;
+        public final float[] peerX = new float[MAX_PEERS];
+        public final float[] peerZ = new float[MAX_PEERS];
+        public final float[] peerYaw = new float[MAX_PEERS];
+        public final float[] peerSpeedKmh = new float[MAX_PEERS];
+        public final float[] peerRpm = new float[MAX_PEERS];
+        public final float[] peerThrottle = new float[MAX_PEERS];
+        public final float[] peerTurboSpool = new float[MAX_PEERS];
+        public final float[] peerTireSlip = new float[MAX_PEERS];
+        public final int[] peerType = new int[MAX_PEERS];
+        public final int[] peerTurboLevel = new int[MAX_PEERS];
+        public final boolean[] peerHorn = new boolean[MAX_PEERS];
+        public final boolean[] peerEngineRunning = new boolean[MAX_PEERS];
     }
 
     private float enginePhase, crankPhase, turboPhase, turboBladePhase;
@@ -67,12 +86,12 @@ public final class VehicleSoundSynth {
     private float glassPhaseA, glassPhaseB;
     private float impactPitch = 1f, crushEnvelope, crushBurst;
     private int crushCountdown;
-    private float uiClickPhase, uiClickEnvelope;
+    private float uiClickPhase, uiClickHighPhase, uiClickEnvelope, uiClickHighEnvelope, uiClickAttack;
     private float bankPhase, resonancePhase, intakeThroatPhase;
     private float smoothRpm = 900f, smoothSpeed, smoothThrottle, smoothHandbrake;
     private float smoothBrake, smoothTireSlip, smoothCabin;
     private float smoothSpool, smoothOffroad, smoothVolume = 0.8f, smoothSfxVolume = 1f;
-    private float smoothExternalEngine;
+    private float smoothExternalEngine, smoothExternalTurbo, smoothExternalTires;
     private float smoothRain, smoothWetRoad;
     private float exhaustLowPass, intakeFastLowPass, intakeSlowLowPass;
     private float exhaustMidPass, exhaustImpulseLowPass, intakeThroatLowPass;
@@ -130,6 +149,38 @@ public final class VehicleSoundSynth {
     private final float[] trafficAirWeight = new float[MAX_TRAFFIC];
     private final int[] trafficNoiseState = new int[MAX_TRAFFIC];
     private int trafficActiveCount;
+    private float hornPhaseA, hornPhaseB, smoothHorn;
+    private final float[] peerPhase = new float[MAX_PEERS];
+    private final float[] peerTurboPhase = new float[MAX_PEERS];
+    private final float[] peerHornPhaseA = new float[MAX_PEERS];
+    private final float[] peerHornPhaseB = new float[MAX_PEERS];
+    private final float[] peerSquealPhase = new float[MAX_PEERS];
+    private final float[] peerHz = new float[MAX_PEERS];
+    private final float[] peerTargetHz = new float[MAX_PEERS];
+    private final float[] peerDoppler = new float[MAX_PEERS];
+    private final float[] peerGainLeft = new float[MAX_PEERS];
+    private final float[] peerGainRight = new float[MAX_PEERS];
+    private final float[] peerTargetLeft = new float[MAX_PEERS];
+    private final float[] peerTargetRight = new float[MAX_PEERS];
+    private final float[] peerHornGainLeft = new float[MAX_PEERS];
+    private final float[] peerHornGainRight = new float[MAX_PEERS];
+    private final float[] peerHornTargetLeft = new float[MAX_PEERS];
+    private final float[] peerHornTargetRight = new float[MAX_PEERS];
+    private final float[] peerHornFreqA = new float[MAX_PEERS];
+    private final float[] peerHornFreqB = new float[MAX_PEERS];
+    private final float[] peerFundW = new float[MAX_PEERS];
+    private final float[] peerHarmW = new float[MAX_PEERS];
+    private final float[] peerLoadW = new float[MAX_PEERS];
+    private final float[] peerTurboTarget = new float[MAX_PEERS];
+    private final float[] peerTurboSmooth = new float[MAX_PEERS];
+    private final float[] peerBlowOffEnv = new float[MAX_PEERS];
+    private final float[] peerPrevThrottle = new float[MAX_PEERS];
+    private final float[] peerTireTarget = new float[MAX_PEERS];
+    private final float[] peerTireSmooth = new float[MAX_PEERS];
+    private final int[] peerNoiseState = new int[MAX_PEERS];
+    private float peerCabinLeft, peerCabinRight;
+    private float peerBusEnvLeft, peerBusEnvRight;
+    private int peerActiveCount;
 
     public VehicleSoundSynth() {
         int seed = 0x4f1bbcdc;
@@ -142,6 +193,18 @@ public final class VehicleSoundSynth {
             mixed ^= mixed >>> 16;
             trafficNoiseState[i] = mixed == 0 ? 0x59a74c3d : mixed;
         }
+        for (int i = 0; i < MAX_PEERS; i++) {
+            seed += 0x9e3779b9;
+            int mixed = seed ^ (seed >>> 16);
+            mixed *= 0x7feb352d;
+            mixed ^= mixed >>> 15;
+            mixed *= 0x846ca68b;
+            mixed ^= mixed >>> 16;
+            peerNoiseState[i] = mixed == 0 ? 0x3b71a95d : mixed;
+            peerDoppler[i] = 1f;
+            peerHornFreqA[i] = 392f;
+            peerHornFreqB[i] = 494f;
+        }
     }
 
     /** Clears one-shot sounds after an app pause without resetting engine pitch. */
@@ -150,7 +213,7 @@ public final class VehicleSoundSynth {
         overrunEnvelope = backfireEnvelope = 0f;
         thudEnvelope = crackEnvelope = 0f;
         metalEnvelope = glassEnvelope = 0f;
-        crushEnvelope = crushBurst = uiClickEnvelope = 0f;
+        crushEnvelope = crushBurst = uiClickEnvelope = uiClickHighEnvelope = uiClickAttack = 0f;
         contactEnvelope = rattleEnvelope = rattleBurst = 0f;
         panelDisplacement = panelVelocity = intakeSurgeEnvelope = 0f;
         crushCountdown = rattleCountdown = 0;
@@ -171,6 +234,18 @@ public final class VehicleSoundSynth {
             trafficTargetLeft[i] = trafficTargetRight[i] = 0f;
         }
         trafficActiveCount = 0;
+        smoothHorn = 0f;
+        peerCabinLeft = peerCabinRight = 0f;
+        peerBusEnvLeft = peerBusEnvRight = 0f;
+        for (int i = 0; i < MAX_PEERS; i++) {
+            peerGainLeft[i] = peerGainRight[i] = 0f;
+            peerTargetLeft[i] = peerTargetRight[i] = 0f;
+            peerHornGainLeft[i] = peerHornGainRight[i] = 0f;
+            peerHornTargetLeft[i] = peerHornTargetRight[i] = 0f;
+            peerTurboTarget[i] = peerTurboSmooth[i] = peerBlowOffEnv[i] = 0f;
+            peerTireTarget[i] = peerTireSmooth[i] = 0f;
+        }
+        peerActiveCount = 0;
     }
 
     /** Renders mono, signed 16-bit audio into a reusable buffer. */
@@ -206,6 +281,8 @@ public final class VehicleSoundSynth {
         if (requestedTurboLevel == 0) blowOffEnvelope = 0f;
         float requestedCabin = state.cockpit ? 1f : 0f;
         float requestedExternalEngine = state.externalEngine ? 1f : 0f;
+        float requestedExternalTurbo = state.externalTurbo ? 1f : 0f;
+        float requestedExternalTires = state.externalTires ? 1f : 0f;
         float cylinderDivisor = requestedVehicle == PICKUP ? 15f : 20f;
         float firstWeight = requestedVehicle == PICKUP ? 0.50f
                 : requestedVehicle == SPORT_COUPE ? 0.39f : 0.56f;
@@ -253,7 +330,10 @@ public final class VehicleSoundSynth {
         }
         if (state.uiClick) {
             uiClickEnvelope = 1f;
+            uiClickHighEnvelope = 1f;
+            uiClickAttack = 0f;
             uiClickPhase = 0f;
+            uiClickHighPhase = 0f;
         }
 
         // A loaded compressor vents on throttle lift. The gear edge gives a brief
@@ -296,6 +376,12 @@ public final class VehicleSoundSynth {
         lastGear = requestedGear;
         lastRequestedThrottle = requestedThrottle;
         updateTrafficTargets(state);
+        updatePeerTargets(state);
+        float requestedHorn = state.horn ? 1f : 0f;
+        float hornFreqA = requestedVehicle == PICKUP ? 311f
+                : requestedVehicle == SPORT_COUPE ? 440f : 392f;
+        float hornFreqB = requestedVehicle == PICKUP ? 392f
+                : requestedVehicle == SPORT_COUPE ? 554.37f : 493.88f;
 
         for (int i = 0; i < frames; i++) {
             smoothRpm += (requestedRpm - smoothRpm) * 0.00085f;
@@ -312,6 +398,8 @@ public final class VehicleSoundSynth {
             smoothSfxVolume += (requestedSfxVolume - smoothSfxVolume) * 0.001f;
             smoothCabin += (requestedCabin - smoothCabin) * 0.00055f;
             smoothExternalEngine += (requestedExternalEngine - smoothExternalEngine) * 0.0015f;
+            smoothExternalTurbo += (requestedExternalTurbo - smoothExternalTurbo) * 0.0015f;
+            smoothExternalTires += (requestedExternalTires - smoothExternalTires) * 0.0015f;
 
             noiseState ^= noiseState << 13;
             noiseState ^= noiseState >>> 17;
@@ -493,28 +581,30 @@ public final class VehicleSoundSynth {
                 backfireEnvelope *= 0.995f;
             }
 
-            // Pavement hiss, handbrake squeal, and uneven gravel crunch.
+            float tireScale = 1f - smoothExternalTires;
             float rolling = finite(smoothSpeed / 110f, 0f, 1.35f);
             float skid = finite((smoothSpeed - 5f) / 45f, 0f, 1f)
                     * Math.max(smoothTireSlip, 0.6f * smoothHandbrake)
                     * (1f - 0.72f * smoothOffroad);
             tireLowPass += (noise - tireLowPass) * 0.08f;
-            float tires = (0.018f * rolling + 0.103f * skid)
-                    * (noise - tireLowPass * 0.6f);
+            float rollingNoise = 0.014f * rolling * tireLowPass
+                    + (0.010f * rolling * tireScale) * (noise - tireLowPass * 0.6f);
+            float skidSound = 0.103f * skid * (noise - tireLowPass * 0.6f);
             if (skid > 0.001f) {
                 squealPhase = wrapPhase(squealPhase
                         + TWO_PI * (580f + 4f * smoothSpeed) / SAMPLE_RATE);
-                tires += 0.058f * skid * (float) Math.sin(squealPhase);
+                skidSound += 0.058f * skid * (float) Math.sin(squealPhase);
             }
+            float tires = rollingNoise + skidSound * tireScale;
             // Brakes contribute a quieter disc hiss before the tires break loose.
-            tires += 0.012f * smoothBrake * rolling * (noise - tireLowPass);
+            tires += 0.012f * smoothBrake * rolling * (noise - tireLowPass) * (0.35f + 0.65f * tireScale);
             if (smoothOffroad > 0.001f && rolling > 0.001f) {
                 gravelLowPass += (noise - gravelLowPass) * 0.022f;
                 grainPhase = wrapPhase(grainPhase + TWO_PI
                         * (16f + 0.82f * smoothSpeed) / SAMPLE_RATE);
                 float grain = Math.max(0f, (float) Math.sin(grainPhase));
-                tires += smoothOffroad * rolling *
-                        (0.052f * gravelLowPass + 0.035f * noise * grain);
+                tires += smoothOffroad * rolling * tireScale
+                        * (0.052f * gravelLowPass + 0.035f * noise * grain);
             }
             // A damp road continues to throw water after the shower has passed.
             // The texture follows road speed and fades when driving onto dirt.
@@ -808,15 +898,20 @@ public final class VehicleSoundSynth {
                 crushEnvelope *= 0.99948f;
             }
 
-            // A quiet, tactile switch tick is mixed on the same audio stream.
-            // This also sounds when the world audio is paused for a menu.
+            // Sleek, damped tactile UI micro-tick (warm wood/glass body + crisp crystalline ping,
+            // zero harsh white-noise buzz). Plays even while world audio is paused for a menu.
             float interfaceClick = 0f;
-            if (uiClickEnvelope > 0.001f) {
+            if (uiClickEnvelope > 0.0008f) {
+                uiClickAttack = Math.min(1f, uiClickAttack + 0.038f);
                 uiClickPhase = wrapPhase(uiClickPhase + TWO_PI
-                        * (760f + 180f * uiClickEnvelope) / SAMPLE_RATE);
-                interfaceClick = uiClickEnvelope * (0.092f
-                        * (float) Math.sin(uiClickPhase) + 0.024f * noise);
-                uiClickEnvelope *= 0.9973f;
+                        * (380f + 95f * uiClickEnvelope) / SAMPLE_RATE);
+                uiClickHighPhase = wrapPhase(uiClickHighPhase + TWO_PI
+                        * (1640f + 220f * uiClickHighEnvelope) / SAMPLE_RATE);
+                float bodyTick = 0.135f * uiClickEnvelope * (float) Math.sin(uiClickPhase);
+                float glassTick = 0.068f * uiClickHighEnvelope * (float) Math.sin(uiClickHighPhase);
+                interfaceClick = uiClickAttack * (bodyTick + glassTick);
+                uiClickEnvelope *= 0.9942f;
+                uiClickHighEnvelope *= 0.9865f;
             }
 
             float trafficLeft = 0f;
@@ -859,13 +954,117 @@ public final class VehicleSoundSynth {
             trafficLeft /= 1f + 1.7f * trafficBusEnvelopeLeft;
             trafficRight /= 1f + 1.7f * trafficBusEnvelopeRight;
 
+            // Local dual-tone vehicle horn (brassy diaphragm harmonics with crisp attack/release)
+            smoothHorn += (requestedHorn - smoothHorn)
+                    * (requestedHorn > smoothHorn ? 0.0045f : 0.0018f);
+            float localHorn = 0f;
+            if (smoothHorn > 0.001f) {
+                hornPhaseA = wrapPhase(hornPhaseA + TWO_PI * hornFreqA / SAMPLE_RATE);
+                hornPhaseB = wrapPhase(hornPhaseB + TWO_PI * hornFreqB / SAMPLE_RATE);
+                float rawHorn = 0.56f * trafficSine(hornPhaseA)
+                        + 0.44f * trafficSine(hornPhaseB)
+                        + 0.24f * trafficSine(hornPhaseA * 2f)
+                        + 0.18f * trafficSine(hornPhaseB * 2f)
+                        + 0.14f * trafficSine(hornPhaseA * 3f + 0.2f)
+                        + 0.10f * trafficSine(hornPhaseB * 3f + 0.5f);
+                float saturated = rawHorn / (1f + 0.55f * Math.abs(rawHorn));
+                localHorn = 0.30f * smoothHorn * saturated;
+            }
+
+            // Spatial 3D multiplayer peer voices: engine + turbo + blow-off + tire screech + horn
+            float peerLeft = 0f;
+            float peerRight = 0f;
+            for (int p = 0; p < peerActiveCount; p++) {
+                peerGainLeft[p] += (peerTargetLeft[p] - peerGainLeft[p]) * 0.0018f;
+                peerGainRight[p] += (peerTargetRight[p] - peerGainRight[p]) * 0.0018f;
+                peerHornGainLeft[p] += (peerHornTargetLeft[p] - peerHornGainLeft[p]) * 0.0042f;
+                peerHornGainRight[p] += (peerHornTargetRight[p] - peerHornGainRight[p]) * 0.0042f;
+                float gEngine = peerGainLeft[p] + peerGainRight[p];
+                float gHorn = peerHornGainLeft[p] + peerHornGainRight[p];
+                if (gEngine < 0.00006f && gHorn < 0.00006f) continue;
+
+                float sig = 0f;
+                if (gEngine >= 0.00006f) {
+                    peerHz[p] += (peerTargetHz[p] - peerHz[p]) * 0.0015f;
+                    peerPhase[p] = wrapPhase(peerPhase[p] + TWO_PI * peerHz[p] / SAMPLE_RATE);
+                    float p1 = trafficSine(peerPhase[p]);
+                    float p2 = trafficSine(peerPhase[p] * 2f + 0.35f);
+                    float p3 = trafficSine(peerPhase[p] * 3f + 0.72f);
+                    float load = peerLoadW[p];
+                    float pEngine = (peerFundW[p] * p1 + peerHarmW[p] * p2
+                            + (0.14f + 0.18f * load) * p3) * (0.62f + 0.58f * load);
+                    sig += pEngine;
+
+                    // Peer turbo whine & throttle-lift blow-off flutter
+                    peerTurboSmooth[p] += (peerTurboTarget[p] - peerTurboSmooth[p]) * 0.0012f;
+                    if (peerTurboSmooth[p] > 0.01f || peerBlowOffEnv[p] > 0.005f) {
+                        float turboHz = (1450f + 2450f * peerTurboSmooth[p]) * peerDoppler[p];
+                        peerTurboPhase[p] = wrapPhase(peerTurboPhase[p] + TWO_PI * turboHz / SAMPLE_RATE);
+                        sig += 0.24f * peerTurboSmooth[p] * trafficSine(peerTurboPhase[p]);
+                        if (peerBlowOffEnv[p] > 0.005f) {
+                            int ns = peerNoiseState[p];
+                            ns ^= ns << 13; ns ^= ns >>> 17; ns ^= ns << 5;
+                            peerNoiseState[p] = ns;
+                            float pn = (ns & 0xffff) * (1f / 32767.5f) - 1f;
+                            float flutter = 0.55f + 0.45f * trafficSine(peerTurboPhase[p] * 0.014f);
+                            sig += 0.34f * peerBlowOffEnv[p] * flutter * pn;
+                            peerBlowOffEnv[p] *= 0.99945f;
+                        }
+                    }
+
+                    // Peer tire screech (drifting / lockup / burnouts)
+                    peerTireSmooth[p] += (peerTireTarget[p] - peerTireSmooth[p]) * 0.0015f;
+                    if (peerTireSmooth[p] > 0.01f) {
+                        int ns = peerNoiseState[p];
+                        ns ^= ns << 13; ns ^= ns >>> 17; ns ^= ns << 5;
+                        peerNoiseState[p] = ns;
+                        float pn = (ns & 0xffff) * (1f / 32767.5f) - 1f;
+                        float screechHz = (760f + 340f * peerTireSmooth[p]) * peerDoppler[p];
+                        peerSquealPhase[p] = wrapPhase(peerSquealPhase[p] + TWO_PI * screechHz / SAMPLE_RATE);
+                        float sq = 0.56f * trafficSine(peerSquealPhase[p])
+                                + 0.32f * trafficSine(peerSquealPhase[p] * 1.49f)
+                                + 0.28f * pn;
+                        sig += 0.62f * peerTireSmooth[p] * sq;
+                    }
+                    peerLeft += peerGainLeft[p] * sig;
+                    peerRight += peerGainRight[p] * sig;
+                }
+
+                // Spatial 3D dual-tone peer horn
+                if (gHorn >= 0.00006f) {
+                    peerHornPhaseA[p] = wrapPhase(peerHornPhaseA[p]
+                            + TWO_PI * peerHornFreqA[p] * peerDoppler[p] / SAMPLE_RATE);
+                    peerHornPhaseB[p] = wrapPhase(peerHornPhaseB[p]
+                            + TWO_PI * peerHornFreqB[p] * peerDoppler[p] / SAMPLE_RATE);
+                    float hRaw = 0.56f * trafficSine(peerHornPhaseA[p])
+                            + 0.44f * trafficSine(peerHornPhaseB[p])
+                            + 0.22f * trafficSine(peerHornPhaseA[p] * 2f)
+                            + 0.16f * trafficSine(peerHornPhaseB[p] * 2f)
+                            + 0.12f * trafficSine(peerHornPhaseA[p] * 3f);
+                    float hSat = hRaw / (1f + 0.52f * Math.abs(hRaw));
+                    peerLeft += peerHornGainLeft[p] * hSat;
+                    peerRight += peerHornGainRight[p] * hSat;
+                }
+            }
+            float peerLvlL = Math.abs(peerLeft);
+            float peerLvlR = Math.abs(peerRight);
+            peerBusEnvLeft += (peerLvlL - peerBusEnvLeft) * (peerLvlL > peerBusEnvLeft ? 0.012f : 0.0007f);
+            peerBusEnvRight += (peerLvlR - peerBusEnvRight) * (peerLvlR > peerBusEnvRight ? 0.012f : 0.0007f);
+            peerLeft /= 1f + 1.35f * peerBusEnvLeft;
+            peerRight /= 1f + 1.35f * peerBusEnvRight;
+
             float engineMixScale = 1f - smoothExternalEngine;
+            float turboMixScale = 1f - smoothExternalTurbo;
             float playerMotor = motor * engineMixScale;
-            float exterior = playerMotor + gearWhine * engineMixScale + turbo + blowOff
-                    + shiftPop + backfire + tires + wind;
+            float activeTurbo = turbo * turboMixScale;
+            float activeBlowOff = blowOff * turboMixScale;
+            float activeBackfire = backfire * engineMixScale;
+            float exterior = playerMotor + gearWhine * engineMixScale + activeTurbo + activeBlowOff
+                    + shiftPop + activeBackfire + tires + wind + localHorn;
             cabinLowPass += (exterior - cabinLowPass) * (0.062f + 0.022f * highRevCurve);
             float interior = 0.82f * cabinLowPass + 0.14f * playerMotor
-                    + 0.44f * turbo + 0.50f * blowOff + 0.28f * backfire;
+                    + 0.44f * activeTurbo + 0.50f * activeBlowOff + 0.28f * activeBackfire
+                    + 0.34f * localHorn;
             float centered = (1f - smoothCabin) * exterior
                     + smoothCabin * interior + interfaceClick;
             if (state.uiOnly) {
@@ -880,10 +1079,12 @@ public final class VehicleSoundSynth {
             }
             trafficCabinLeft += (trafficLeft - trafficCabinLeft) * 0.052f;
             trafficCabinRight += (trafficRight - trafficCabinRight) * 0.052f;
-            float heardLeft = (1f - smoothCabin) * trafficLeft
-                    + smoothCabin * (0.43f * trafficCabinLeft);
-            float heardRight = (1f - smoothCabin) * trafficRight
-                    + smoothCabin * (0.43f * trafficCabinRight);
+            peerCabinLeft += (peerLeft - peerCabinLeft) * 0.065f;
+            peerCabinRight += (peerRight - peerCabinRight) * 0.065f;
+            float heardLeft = (1f - smoothCabin) * (trafficLeft + peerLeft)
+                    + smoothCabin * (0.43f * trafficCabinLeft + 0.56f * peerCabinLeft);
+            float heardRight = (1f - smoothCabin) * (trafficRight + peerRight)
+                    + smoothCabin * (0.43f * trafficCabinRight + 0.56f * peerCabinRight);
             if (stereo) {
                 float width = (0.011f * intakeBand
                         * finite(smoothRpm / 1400f, 0f, 1f)
@@ -964,6 +1165,100 @@ public final class VehicleSoundSynth {
             int last = trafficActiveCount - 1;
             if (trafficGainLeft[last] + trafficGainRight[last] >= 0.00008f) break;
             trafficActiveCount--;
+        }
+    }
+
+    /** Calculates 3D attenuation, stereo panning, Doppler, turbo, tire screech, and horn for multiplayer peers. */
+    private void updatePeerTargets(Frame state) {
+        int count = Math.max(0, Math.min(MAX_PEERS, state.peerCount));
+        peerActiveCount = Math.max(peerActiveCount, count);
+        float listenerYaw = Float.isFinite(state.listenerYaw) ? state.listenerYaw : 0f;
+        float rightX = (float) Math.cos(listenerYaw);
+        float rightZ = (float) Math.sin(listenerYaw);
+        float forwardX = (float) Math.sin(listenerYaw);
+        float forwardZ = -(float) Math.cos(listenerYaw);
+        float listenerSpeed = finite(state.listenerSpeedKmh / 3.6f, 0f, 95f);
+        float listenerX = Float.isFinite(state.listenerX) ? state.listenerX : 0f;
+        float listenerZ = Float.isFinite(state.listenerZ) ? state.listenerZ : 0f;
+        for (int i = 0; i < peerActiveCount; i++) {
+            peerTargetLeft[i] = peerTargetRight[i] = 0f;
+            peerHornTargetLeft[i] = peerHornTargetRight[i] = 0f;
+            peerTurboTarget[i] = 0f;
+            peerTireTarget[i] = 0f;
+            if (i >= count) continue;
+            float dx = state.peerX[i] - listenerX;
+            float dz = state.peerZ[i] - listenerZ;
+            if (!Float.isFinite(dx) || !Float.isFinite(dz)) continue;
+            float distSq = dx * dx + dz * dz;
+            if (distSq > 175f * 175f) continue;
+            float dist = (float) Math.sqrt(Math.max(0.35f, distSq));
+            float bearingX = dx / dist;
+            float bearingZ = dz / dist;
+            float speedKmh = finite(Math.abs(state.peerSpeedKmh[i]), 0f, 340f);
+            float sourceYaw = Float.isFinite(state.peerYaw[i]) ? state.peerYaw[i] : 0f;
+            float sourceSpeed = speedKmh / 3.6f;
+            float sourceRadial = sourceSpeed * ((float) Math.sin(sourceYaw) * bearingX
+                    - (float) Math.cos(sourceYaw) * bearingZ);
+            float listenerRadial = listenerSpeed * (forwardX * bearingX + forwardZ * bearingZ);
+            float approach = listenerRadial - sourceRadial;
+            float doppler = finite(343f / (343f - approach), 0.76f, 1.24f);
+            peerDoppler[i] = doppler;
+
+            int type = Math.max(SEDAN, Math.min(SPORT_COUPE, state.peerType[i]));
+            float rpm = finite(state.peerRpm[i], 0f, 8500f);
+            float thr = unit(state.peerThrottle[i]);
+            boolean running = state.peerEngineRunning[i] && rpm > 220f;
+            float div = type == PICKUP ? 15f : 20f;
+            peerTargetHz[i] = finite(Math.max(20f, rpm / div) * doppler, 20f, 440f);
+            if (peerGainLeft[i] + peerGainRight[i] < 0.00008f) {
+                peerHz[i] = peerTargetHz[i];
+            }
+            peerFundW[i] = type == PICKUP ? 0.74f : type == SPORT_COUPE ? 0.44f : 0.62f;
+            peerHarmW[i] = type == PICKUP ? 0.22f : type == SPORT_COUPE ? 0.40f : 0.28f;
+            peerLoadW[i] = thr;
+
+            int turboLvl = Math.max(0, Math.min(5, state.peerTurboLevel[i]));
+            float spool = turboLvl > 0 ? unit(state.peerTurboSpool[i]) : 0f;
+            peerTurboTarget[i] = running && turboLvl > 0
+                    ? spool * (0.45f + 0.11f * turboLvl) : 0f;
+            if (running && turboLvl > 0 && spool > 0.25f
+                    && peerPrevThrottle[i] - thr > 0.28f
+                    && peerBlowOffEnv[i] < 0.18f) {
+                peerBlowOffEnv[i] = spool * (0.55f + 0.09f * turboLvl);
+            }
+            peerPrevThrottle[i] = thr;
+
+            float slip = unit(state.peerTireSlip[i]);
+            peerTireTarget[i] = slip > 0.22f && speedKmh > 6f
+                    ? finite((slip - 0.22f) / 0.78f, 0f, 1f) : 0f;
+
+            float pan = finite((dx * rightX + dz * rightZ) / dist, -1f, 1f);
+            float panL = (float) Math.sqrt(0.5f * (1f - pan));
+            float panR = (float) Math.sqrt(0.5f * (1f + pan));
+
+            float spread = dist / 11f;
+            float atten = 1f / (1f + spread * spread);
+            float rpmBoost = 0.55f + 0.45f * finite(rpm / 6200f, 0f, 1f);
+            float activeGain = (running ? 0.34f * rpmBoost : (peerTireTarget[i] > 0.01f ? 0.26f : 0f)) * atten;
+            peerTargetLeft[i] = activeGain * panL;
+            peerTargetRight[i] = activeGain * panR;
+
+            peerHornFreqA[i] = type == PICKUP ? 311f : type == SPORT_COUPE ? 440f : 392f;
+            peerHornFreqB[i] = type == PICKUP ? 392f : type == SPORT_COUPE ? 554.37f : 493.88f;
+            if (state.peerHorn[i]) {
+                float hSpread = dist / 18f;
+                float hGain = 0.42f / (1f + hSpread * hSpread);
+                peerHornTargetLeft[i] = hGain * panL;
+                peerHornTargetRight[i] = hGain * panR;
+            }
+        }
+        while (peerActiveCount > count) {
+            int last = peerActiveCount - 1;
+            if (peerGainLeft[last] + peerGainRight[last] >= 0.00006f
+                    || peerHornGainLeft[last] + peerHornGainRight[last] >= 0.00006f) {
+                break;
+            }
+            peerActiveCount--;
         }
     }
 

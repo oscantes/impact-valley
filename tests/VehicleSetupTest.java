@@ -17,7 +17,89 @@ public final class VehicleSetupTest {
         lateralBreakawayDriftAndControlledBodyRoll();
         handbrakeProvidesStrongRearDecelerationAndDriftInitiation();
         hardBrakingStaysStableAndCounterSteerCatchesDrift();
+        fastSTurnWithoutBrakingStaysComposedAndSetupParametersTunePhysics();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void fastSTurnWithoutBrakingStaysComposedAndSetupParametersTunePhysics() {
+        // 1) High-speed S-turn without any brake applied and assists OFF must not snap-oversteer.
+        Simulation sTurn = new Simulation();
+        sTurn.selectVehicle(2);
+        sTurn.car.upgradeEngine = 5;
+        sTurn.car.upgradeTurbo = 5;
+        sTurn.car.upgradeEcu = 5;
+        sTurn.car.upgradeDifferential = 3;
+        sTurn.car.absEnabled = false;
+        sTurn.car.tractionControlEnabled = false;
+        sTurn.car.stabilityControlEnabled = false;
+        sTurn.car.speedSensitiveSteering = 0.50f;
+        for (Simulation.TrafficCar traffic : sTurn.trafficCars) traffic.active = false;
+        sTurn.car.x = 0f;
+        sTurn.car.z = 1100f;
+        sTurn.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls sc = new Simulation.Controls();
+        sc.throttle = 1f;
+        for (int i = 0; i < 400 && sTurn.car.speedKmh < 110f; i++) {
+            sTurn.step(1f / 60f, sc);
+        }
+        sc.throttle = 0.4f;
+        sc.steer = -1f;
+        float peakSTurnSlip = 0f;
+        for (int i = 0; i < 35; i++) {
+            sTurn.step(1f / 60f, sc);
+            float c = (float) Math.cos(sTurn.car.yaw), s = (float) Math.sin(sTurn.car.yaw);
+            float fwd = sTurn.carVx() * s - sTurn.carVz() * c;
+            float right = sTurn.carVx() * c + sTurn.carVz() * s;
+            peakSTurnSlip = Math.max(peakSTurnSlip,
+                    (float) Math.abs(Math.atan2(right, Math.max(2f, Math.abs(fwd)))));
+        }
+        sc.steer = 1f;
+        for (int i = 0; i < 60; i++) {
+            sTurn.step(1f / 60f, sc);
+            float c = (float) Math.cos(sTurn.car.yaw), s = (float) Math.sin(sTurn.car.yaw);
+            float fwd = sTurn.carVx() * s - sTurn.carVz() * c;
+            float right = sTurn.carVx() * c + sTurn.carVz() * s;
+            peakSTurnSlip = Math.max(peakSTurnSlip,
+                    (float) Math.abs(Math.atan2(right, Math.max(2f, Math.abs(fwd)))));
+        }
+        check(peakSTurnSlip < 0.09f,
+                "110 km/h S-turn without brakes should stay composed (< 5 deg): "
+                        + Math.toDegrees(peakSTurnSlip) + " deg");
+
+        // 2) Tunable VehicleSetup handling parameters clamp, apply, and reset cleanly.
+        VehicleSetup setup = new VehicleSetup(230, 230, 50, 120, -45, true, true, true);
+        check(setup.brakeBiasFrontPct == VehicleSetup.MIN_BRAKE_BIAS_PCT,
+                "brake bias should clamp to min 55%");
+        check(setup.lsdLockPct == VehicleSetup.MAX_LSD_LOCK_PCT,
+                "LSD lock should clamp to max 100%");
+        check(setup.arbBalancePct == VehicleSetup.MIN_ARB_BALANCE_PCT,
+                "ARB balance should clamp to min -30%");
+        Simulation sim = new Simulation();
+        setup.apply(sim.car);
+        check(close(sim.car.brakeBiasFront, 0.55f)
+                        && close(sim.car.lsdLock, 1.0f)
+                        && close(sim.car.arbBalance, -0.30f),
+                "tuned handling setup must reach Simulation.Car");
+
+        // Changing handling setup must distinguish presets in GaragePresetCatalog.
+        GaragePresetCatalog presets = new GaragePresetCatalog();
+        int[] stages = new int[VehicleUpgradeCatalog.PART_COUNT];
+        presets.save(0, 0, stages, setup, 0);
+        check(presets.get(0, 0).matches(stages, setup, 0),
+                "saved preset should match identical handling setup");
+        setup.setLsdLockPct(20);
+        check(!presets.get(0, 0).matches(stages, setup, 0),
+                "changing LSD lock must invalidate prior preset match");
+
+        setup.resetHandlingToStock();
+        setup.apply(sim.car);
+        check(setup.brakeBiasFrontPct == VehicleSetup.STOCK_BRAKE_BIAS_PCT
+                        && setup.lsdLockPct == VehicleSetup.STOCK_LSD_LOCK_PCT
+                        && setup.arbBalancePct == VehicleSetup.STOCK_ARB_BALANCE_PCT
+                        && close(sim.car.brakeBiasFront, 0.75f)
+                        && close(sim.car.lsdLock, 0.40f)
+                        && close(sim.car.arbBalance, 0.10f),
+                "resetHandlingToStock should restore stock brake bias, LSD lock, and ARB balance");
     }
 
     private static void hardBrakingStaysStableAndCounterSteerCatchesDrift() {

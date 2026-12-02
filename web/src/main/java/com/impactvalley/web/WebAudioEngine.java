@@ -1,6 +1,7 @@
 package com.impactvalley.web;
 
 import com.impactvalley.mobile.AudioOutput;
+import com.impactvalley.mobile.RemotePlayer;
 import com.impactvalley.mobile.Simulation;
 import com.impactvalley.mobile.VehicleSoundSynth;
 import org.teavm.jso.JSBody;
@@ -40,6 +41,7 @@ public final class WebAudioEngine implements AudioOutput {
     private int vehicleType;
     private boolean cockpit;
     private int gear = 1;
+    private boolean horn;
 
     private float pendingImpactStrength;
     private int pendingImpactType = IMPACT_METAL;
@@ -145,10 +147,50 @@ public final class WebAudioEngine implements AudioOutput {
         pendingImpactPan = clampFinite(finiteOrZero(localX), -1f, 1f);
     }
 
+    @Override
+    public void exhaustBackfire(float intensity) {
+        if (!playing || released) return;
+        jsExhaustBackfire(unit(intensity));
+    }
+
+    @Override
+    public void setHorn(boolean active) {
+        horn = active;
+    }
+
+    @Override
+    public void setRemotePeersSnapshot(RemotePlayer[] peers) {
+        if (peers == null) {
+            frame.peerCount = 0;
+            return;
+        }
+        int count = 0;
+        for (int i = 0; i < peers.length && count < VehicleSoundSynth.MAX_PEERS; i++) {
+            RemotePlayer p = peers[i];
+            if (p == null || !p.active) continue;
+            frame.peerX[count] = finiteOrZero(p.x);
+            frame.peerZ[count] = finiteOrZero(p.z);
+            frame.peerYaw[count] = finiteOrZero(p.yaw);
+            frame.peerSpeedKmh[count] = clampFinite(Math.abs(p.speedKmh), 0f, 340f);
+            frame.peerRpm[count] = clampFinite(p.rpm, 0f, 8500f);
+            frame.peerThrottle[count] = unit(p.throttle);
+            frame.peerTurboSpool[count] = unit(p.turboSpool);
+            frame.peerTireSlip[count] = unit(p.tireSlip);
+            frame.peerType[count] = Math.max(VehicleSoundSynth.SEDAN,
+                    Math.min(VehicleSoundSynth.SPORT_COUPE, p.vehicleType));
+            frame.peerTurboLevel[count] = Math.max(0, Math.min(5, p.turboLevel));
+            frame.peerHorn[count] = p.hornActive;
+            frame.peerEngineRunning[count] = p.engineRunning;
+            count++;
+        }
+        frame.peerCount = count;
+    }
+
     /** Called every animation frame to keep the Web Audio ring buffer fed smoothly. */
     public void pump() {
         if (released || !jsIsReady()) return;
-        jsUpdateSampleEngine(rpm, throttle, volume, vehicleType, cockpit, gear, !playing);
+        jsUpdateSampleEngine(rpm, throttle, volume, vehicleType, cockpit, gear, !playing,
+                turboLevel, turboSpool, speedKmh, tireSlip, handbrake, brake, offroad, roadWetness);
         if (!playing && (!uiClicksEnabled || (!pendingUiClick && clickTailBuffers == 0))) {
             return;
         }
@@ -183,9 +225,12 @@ public final class WebAudioEngine implements AudioOutput {
         frame.vehicleType = vehicleType;
         frame.cockpit = cockpit;
         frame.gear = gear;
+        frame.horn = horn;
         frame.uiClick = clickEvent;
         frame.uiOnly = uiOnly;
         frame.externalEngine = jsIsSampleEngineActive();
+        frame.externalTurbo = jsIsTurboSampleActive();
+        frame.externalTires = jsIsTireSampleActive();
         frame.impactStrength = pendingImpactStrength;
         frame.impactType = pendingImpactType;
         frame.impactPan = pendingImpactPan;
@@ -227,10 +272,25 @@ public final class WebAudioEngine implements AudioOutput {
     @JSBody(script = "return Boolean(window.__ivmEngineSampleActive && window.__ivmEngineSampleActive());")
     private static native boolean jsIsSampleEngineActive();
 
-    @JSBody(params = {"rpm", "throttle", "volume", "vehicleType", "cockpit", "gear", "uiOnly"},
+    @JSBody(script = "return Boolean(window.__ivmTurboSampleActive && window.__ivmTurboSampleActive());")
+    private static native boolean jsIsTurboSampleActive();
+
+    @JSBody(script = "return Boolean(window.__ivmTireSampleActive && window.__ivmTireSampleActive());")
+    private static native boolean jsIsTireSampleActive();
+
+    @JSBody(params = {"intensity"},
+            script = "if (window.__ivmExhaustBackfire) window.__ivmExhaustBackfire(intensity);")
+    private static native void jsExhaustBackfire(float intensity);
+
+    @JSBody(params = {"rpm", "throttle", "volume", "vehicleType", "cockpit", "gear", "uiOnly",
+            "turboLevel", "turboSpool", "speedKmh", "tireSlip", "handbrake", "brake",
+            "offroad", "roadWetness"},
             script = "if (window.__ivmEngineSampleUpdate) "
-                    + "window.__ivmEngineSampleUpdate(rpm, throttle, volume, vehicleType, cockpit, gear, uiOnly);")
+                    + "window.__ivmEngineSampleUpdate(rpm, throttle, volume, vehicleType, cockpit, gear, uiOnly,"
+                    + " turboLevel, turboSpool, speedKmh, tireSlip, handbrake, brake, offroad, roadWetness);")
     private static native void jsUpdateSampleEngine(float rpm, float throttle, float volume,
                                                     int vehicleType, boolean cockpit, int gear,
-                                                    boolean uiOnly);
+                                                    boolean uiOnly, int turboLevel, float turboSpool,
+                                                    float speedKmh, float tireSlip, float handbrake,
+                                                    float brake, float offroad, float roadWetness);
 }

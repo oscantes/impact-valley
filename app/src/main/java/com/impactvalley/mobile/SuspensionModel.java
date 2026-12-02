@@ -87,6 +87,11 @@ final class SuspensionModel {
      */
     static void step(State state, float dt, float massKg, float springFactor,
                      float damperFactor, int suspensionUpgrade) {
+        step(state, dt, massKg, springFactor, damperFactor, suspensionUpgrade, 0.10f);
+    }
+
+    static void step(State state, float dt, float massKg, float springFactor,
+                     float damperFactor, int suspensionUpgrade, float arbBalance) {
         if (!(dt > 0f) || !Float.isFinite(dt)) return;
         int upgrade = Math.max(0, Math.min(5, suspensionUpgrade));
         float massScale = clamp(finite(massKg, 1540f) / 1540f, .45f, 2.8f);
@@ -151,8 +156,11 @@ final class SuspensionModel {
         // model already includes body pitch and roll, so the bar adds only its
         // own pair of equal and opposite reactions. One airborne tire cannot
         // provide a balancing road reaction, hence the contact check.
-        applyAntiRoll(state, 0, 1, 8800f * massScale * (1f + .07f * upgrade));
-        applyAntiRoll(state, 2, 3, 6200f * massScale * (1f + .07f * upgrade));
+        float arbShift = clamp(finite(arbBalance, 0.10f) - 0.10f, -0.40f, 0.25f);
+        float frontArb = 8800f * (1f + arbShift * 1.15f);
+        float rearArb = 6200f * (1f - arbShift * 1.15f);
+        applyAntiRoll(state, 0, 1, frontArb * massScale * (1f + .07f * upgrade));
+        applyAntiRoll(state, 2, 3, rearArb * massScale * (1f + .07f * upgrade));
     }
 
     /** A collision near a wheel permanently bends a strut until repaired. */
