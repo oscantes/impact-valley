@@ -648,9 +648,6 @@
     currentVolume = volume;
     currentCockpit = Boolean(cockpit);
     currentUiOnly = Boolean(uiOnly);
-    if (window.__ivmMenuMusicUpdate) {
-      window.__ivmMenuMusicUpdate(Boolean(uiOnly), volume);
-    }
     if (!ctx || ctx.state !== 'running') return;
     var now = ctx.currentTime;
 

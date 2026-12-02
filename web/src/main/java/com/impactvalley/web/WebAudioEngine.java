@@ -27,6 +27,7 @@ public final class WebAudioEngine implements AudioOutput {
 
     private float volume = 0.8f;
     private float sfxVolume = 0.6f;
+    private float menuMusicVolume = 0.75f;
     private float rpm = 900f;
     private float speedKmh;
     private float throttle;
@@ -76,6 +77,7 @@ public final class WebAudioEngine implements AudioOutput {
 
     @Override public void setVolume(float value) { volume = unit(value); }
     @Override public void setSfxVolume(float value) { sfxVolume = unit(value); }
+    @Override public void setMenuMusicVolume(float value) { menuMusicVolume = unit(value); }
     @Override public void setUiClicksEnabled(boolean enabled) {
         uiClicksEnabled = enabled;
         if (!enabled) pendingUiClick = false;
@@ -191,6 +193,7 @@ public final class WebAudioEngine implements AudioOutput {
         if (released || !jsIsReady()) return;
         jsUpdateSampleEngine(rpm, throttle, volume, vehicleType, cockpit, gear, !playing,
                 turboLevel, turboSpool, speedKmh, tireSlip, handbrake, brake, offroad, roadWetness);
+        jsUpdateMenuMusic(!playing, volume * menuMusicVolume);
         if (!playing && (!uiClicksEnabled || (!pendingUiClick && clickTailBuffers == 0))) {
             return;
         }
@@ -281,6 +284,10 @@ public final class WebAudioEngine implements AudioOutput {
     @JSBody(params = {"intensity"},
             script = "if (window.__ivmExhaustBackfire) window.__ivmExhaustBackfire(intensity);")
     private static native void jsExhaustBackfire(float intensity);
+
+    @JSBody(params = {"inMenu", "volume"},
+            script = "if (window.__ivmMenuMusicUpdate) window.__ivmMenuMusicUpdate(inMenu, volume);")
+    private static native void jsUpdateMenuMusic(boolean inMenu, float volume);
 
     @JSBody(params = {"rpm", "throttle", "volume", "vehicleType", "cockpit", "gear", "uiOnly",
             "turboLevel", "turboSpool", "speedKmh", "tireSlip", "handbrake", "brake",

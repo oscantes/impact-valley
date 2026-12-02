@@ -64,8 +64,10 @@ public final class HudOverlay {
         void onGamepadRecenterRequested();
         void onSoundVolumeChanged(float volume);
         void onSfxVolumeChanged(float volume);
+        default void onMenuMusicVolumeChanged(float volume) { }
         void onUpgradeChanged(int part, int level);
         void onVehicleChanged(int vehicleType);
+        default void onMultiplayerRequested() { }
     }
 
     public static final int CONTROLS_BUTTONS = 0;
@@ -199,6 +201,7 @@ public final class HudOverlay {
     private static final int ROLE_SPEED_STEERING = 17;
     private static final int ROLE_RESET = 18;
     private static final int ROLE_HORN = 19;
+    private static final int ROLE_MENU_MUSIC_VOLUME = 20;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
@@ -279,6 +282,7 @@ public final class HudOverlay {
     private float rightStickDeadzone = 0.25f;
     private float volume = 0.8f;
     private float sfxVolume = 0.6f;
+    private float menuMusicVolume = 0.75f;
     private final int[] upgradeLevels = new int[12];
     private final float[] trafficMapCoordinates;
     private final float[] remoteMapCoordinates = new float[RemotePlayer.MAX_REMOTE_PLAYERS * 3];
@@ -324,6 +328,12 @@ public final class HudOverlay {
     private boolean fovToastDefault;
     private float navArrivedToastSeconds;
     private String navArrivedDestination = "";
+    private boolean multiplayerAvailable;
+    private boolean multiplayerConnected;
+    private String multiplayerStatusText = "";
+    private float mainMenuAnimTime;
+    private float minimapScale = MINIMAP_BASE_SCALE;
+    private long lastMinimapFrameNanos;
     private final MenuTarget[] menuTargets = new MenuTarget[48];
     private int menuTargetCount;
     private int menuFocusId = -1;
@@ -429,6 +439,11 @@ public final class HudOverlay {
     public float getSfxVolume() { return sfxVolume; }
     public void setSfxVolume(float value) {
         this.sfxVolume = clamp(value, 0f, 1f);
+        invalidate();
+    }
+    public float getMenuMusicVolume() { return menuMusicVolume; }
+    public void setMenuMusicVolume(float value) {
+        this.menuMusicVolume = clamp(value, 0f, 1f);
         invalidate();
     }
 
@@ -621,6 +636,31 @@ public final class HudOverlay {
             navArrivedDestination = "";
             invalidate();
         }
+    }
+
+    public void setMultiplayerAvailable(boolean available) {
+        if (this.multiplayerAvailable != available) {
+            this.multiplayerAvailable = available;
+            invalidate();
+        }
+    }
+
+    public void setMultiplayerStatus(boolean connected, String statusText) {
+        String clean = statusText == null ? "" : statusText;
+        if (this.multiplayerConnected != connected || !this.multiplayerStatusText.equals(clean)) {
+            this.multiplayerConnected = connected;
+            this.multiplayerStatusText = clean;
+            invalidate();
+        }
+    }
+
+    public boolean isMainMenu() {
+        return screen == Screen.MAIN;
+    }
+
+    public void advanceMainMenuAnimation(float dt) {
+        if (dt <= 0f) return;
+        mainMenuAnimTime = (mainMenuAnimTime + dt) % 3600f;
     }
 
     public boolean tickTransientFeedback(float dt) {
@@ -865,6 +905,21 @@ public final class HudOverlay {
     private static final float VIRTUAL_MIRROR_TOP = 112f;
     private static final float VIRTUAL_MIRROR_INSET = 6f;
 
+    private static final float LOCAL_MAP_TOP = 112f;
+    private static final float LOCAL_MAP_RIGHT_MARGIN = 14f;
+    private static final float LOCAL_MAP_PAD = 10f;
+    private static final float LOCAL_MAP_HEADER_H = 30f;
+    private static final float LOCAL_MAP_VIEW_W = 300f;
+    private static final float LOCAL_MAP_VIEW_H = 180f; // 5:3 rectangular minimap
+    private static final float LOCAL_MAP_FOOTER_H = 28f;
+    private static final float LOCAL_MAP_PANEL_W = LOCAL_MAP_VIEW_W + LOCAL_MAP_PAD * 2f;
+    private static final float LOCAL_MAP_BOTTOM = LOCAL_MAP_TOP + LOCAL_MAP_HEADER_H
+            + LOCAL_MAP_VIEW_H + LOCAL_MAP_FOOTER_H;
+    private static final float MINIMAP_BASE_SCALE = 1.24f;
+    private static final float MINIMAP_HIGH_SPEED_SCALE = 0.88f;
+    private static final float MINIMAP_ZOOM_SPEED_START_KMH = 25f;
+    private static final float MINIMAP_ZOOM_SPEED_RANGE_KMH = 160f;
+
     /** Shared virtual mirror NDC rect [left, bottom, right, top] matching the HUD bezel. */
     static boolean computeVirtualMirrorNdc(int viewW, int viewH,
                                            int safeL, int safeT, int safeR, int safeB,
@@ -901,8 +956,36 @@ public final class HudOverlay {
         canvas.fillLinearGradient(0f, 0f, canvasWidth, canvasHeight,
                 UiCanvas.argb(242, 6, 20, 29), UiCanvas.argb(206, 10, 33, 41),
                 0f, 0f, canvasWidth, canvasHeight);
+        if (screen == Screen.MAIN) {
+            drawMainMenuBackgroundAnim(canvas);
+        }
         fill(canvas, 0f, 0f, 12f, canvasHeight, CYAN);
+        if (screen == Screen.MAIN) {
+            float barPulseY = ((mainMenuAnimTime * 115f) % (canvasHeight + 360f)) - 180f;
+            canvas.fillLinearGradient(0f, barPulseY - 160f, 0f, barPulseY + 160f,
+                    UiCanvas.argb(0, 224, 253, 255), UiCanvas.argb(135, 224, 253, 255),
+                    0f, Math.max(0f, barPulseY - 160f), 12f, Math.min(canvasHeight, barPulseY));
+            canvas.fillLinearGradient(0f, barPulseY, 0f, barPulseY + 160f,
+                    UiCanvas.argb(135, 224, 253, 255), UiCanvas.argb(0, 224, 253, 255),
+                    0f, Math.max(0f, barPulseY), 12f, Math.min(canvasHeight, barPulseY + 160f));
+        }
         fill(canvas, 70f, 1030f, canvasWidth - 70f, 1034f, UiCanvas.argb(125, 45, 216, 222));
+        if (screen == Screen.MAIN) {
+            float span = Math.max(200f, canvasWidth - 140f);
+            float cometX = 70f + ((mainMenuAnimTime * 210f) % (span + 440f)) - 220f;
+            float tailL = Math.max(70f, cometX - 180f);
+            float headR = Math.min(canvasWidth - 70f, cometX + 180f);
+            if (cometX > tailL) {
+                canvas.fillLinearGradient(tailL, 1030f, cometX, 1030f,
+                        UiCanvas.argb(0, 200, 252, 255), UiCanvas.argb(215, 225, 253, 255),
+                        tailL, 1029f, Math.min(canvasWidth - 70f, cometX), 1035f);
+            }
+            if (headR > cometX) {
+                canvas.fillLinearGradient(cometX, 1030f, headR, 1030f,
+                        UiCanvas.argb(215, 225, 253, 255), UiCanvas.argb(0, 200, 252, 255),
+                        Math.max(70f, cometX), 1029f, headR, 1035f);
+            }
+        }
         label(canvas, "IMPACT VALLEY", 90f, 100f, 55f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
         label(canvas, "MOBILE  /  OPEN WORLD CRASH LAB", 92f, 142f, 21f, CYAN, faceBold,
                 UiCanvas.ALIGN_LEFT);
@@ -914,38 +997,159 @@ public final class HudOverlay {
         }
     }
 
+    /** Subtle vsync-synced ambient light, blueprint grid, and proving-ground telemetry waves. */
+    private void drawMainMenuBackgroundAnim(UiCanvas canvas) {
+        float w = canvasWidth;
+        float h = canvasHeight;
+        float t = mainMenuAnimTime;
+
+        canvas.save();
+        canvas.clipRect(0f, 0f, w, h);
+
+        // 1) Slow breathing studio-garage ambient light blooms
+        float c1x = w * 0.74f + (float) Math.sin(t * 0.24f) * 145f;
+        float c1y = h * 0.28f + (float) Math.cos(t * 0.19f) * 75f;
+        circle(canvas, c1x, c1y, 540f, UiCanvas.argb(9, 45, 216, 222));
+        circle(canvas, c1x, c1y, 355f, UiCanvas.argb(12, 45, 216, 222));
+        circle(canvas, c1x, c1y, 195f, UiCanvas.argb(14, 140, 240, 245));
+
+        float c2x = w * 0.46f + (float) Math.cos(t * 0.17f + 1.1f) * 185f;
+        float c2y = h * 0.84f + (float) Math.sin(t * 0.21f) * 58f;
+        circle(canvas, c2x, c2y, 440f, UiCanvas.argb(7, 255, 172, 68));
+        circle(canvas, c2x, c2y, 265f, UiCanvas.argb(10, 45, 216, 222));
+
+        // 2) Gently drifting proving-ground engineering grid
+        float gridStep = 128f;
+        float offsetX = -((t * 14f) % gridStep);
+        float offsetY = -((t * 5.5f) % gridStep);
+        int gridColor = UiCanvas.argb(12, 95, 195, 206);
+        for (float gx = offsetX; gx < w + gridStep; gx += gridStep) {
+            line(canvas, gx, 0f, gx, h, gridColor, 1.2f);
+        }
+        for (float gy = offsetY; gy < h + gridStep; gy += gridStep) {
+            line(canvas, 0f, gy, w, gy, gridColor, 1.2f);
+        }
+
+        // 3) Soft angled showroom sheen gliding across the backdrop
+        float sweepPhase = (t * 0.11f) % 1f;
+        float sweepX = -320f + sweepPhase * (w + 960f);
+        float sweepFade = (float) Math.sin(sweepPhase * Math.PI);
+        int sheenAlpha = Math.round(13f * sweepFade);
+        if (sheenAlpha > 0) {
+            line(canvas, sweepX, 0f, sweepX - 380f, h,
+                    UiCanvas.argb(sheenAlpha, 175, 244, 248), 110f);
+            line(canvas, sweepX + 74f, 0f, sweepX - 306f, h,
+                    UiCanvas.argb(Math.max(1, sheenAlpha / 2), 45, 216, 222), 36f);
+        }
+
+        // 4) Delicate flowing telemetry / test-track contour waves + gliding nodes
+        int segments = 26;
+        float startX = w * 0.34f;
+        float spanX = w - startX + 40f;
+        for (int wave = 0; wave < 3; wave++) {
+            float baseY = h * (0.24f + wave * 0.27f);
+            float amp = 26f + wave * 11f;
+            float freq = 0.0028f + wave * 0.0007f;
+            float speed = 0.65f + wave * 0.22f;
+            int waveColor = wave == 1
+                    ? UiCanvas.argb(20, 255, 172, 68)
+                    : UiCanvas.argb(22, 45, 216, 222);
+            float prevX = startX;
+            float prevY = baseY + (float) Math.sin(prevX * freq - t * speed + wave * 1.4f) * amp;
+            for (int s = 1; s <= segments; s++) {
+                float u = s / (float) segments;
+                float nx = startX + spanX * u;
+                float ny = baseY + (float) Math.sin(nx * freq - t * speed + wave * 1.4f) * amp;
+                line(canvas, prevX, prevY, nx, ny, waveColor, 1.8f);
+                prevX = nx;
+                prevY = ny;
+            }
+            // Soft gliding telemetry dot along each contour wave
+            float dotU = ((t * (0.055f + wave * 0.014f) + wave * 0.33f) % 1f);
+            float dotX = startX + spanX * dotU;
+            float dotY = baseY + (float) Math.sin(dotX * freq - t * speed + wave * 1.4f) * amp;
+            float dotFade = (float) Math.sin(dotU * Math.PI);
+            int glowA = Math.round(42f * dotFade);
+            int coreA = Math.round(145f * dotFade);
+            if (coreA > 4) {
+                int rC = wave == 1 ? 255 : 45;
+                int gC = wave == 1 ? 172 : 216;
+                int bC = wave == 1 ? 68 : 222;
+                circle(canvas, dotX, dotY, 16f, UiCanvas.argb(glowA, rC, gC, bC));
+                circle(canvas, dotX, dotY, 4.2f, UiCanvas.argb(coreA, 232, 252, 255));
+            }
+        }
+
+        canvas.restore();
+    }
+
     private void drawMainMenu(UiCanvas canvas) {
-        label(canvas, "DRIVE. TEST. DEFORM.", 94f, 260f, 58f, WHITE, faceNarrow,
+        label(canvas, "DRIVE. TEST. DEFORM.", 94f, 252f, 58f, WHITE, faceNarrow,
                 UiCanvas.ALIGN_LEFT);
         label(canvas, "A connected proving ground for vehicle dynamics and impact testing.",
-                96f, 302f, 25f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        menuButton(canvas, 95f, 352f, 940f, 440f, "PLAY", "OPEN FREE DRIVE", true);
-        menuButton(canvas, 95f, 451f, 940f, 539f, "GARAGE", "VEHICLE, UPGRADES & ASSISTS", false);
-        menuButton(canvas, 95f, 550f, 940f, 638f, "MAP", "CHOOSE A STARTING ROAD", false);
-        menuButton(canvas, 95f, 649f, 940f, 737f, "CHALLENGES", "CRASH + DRIVING TESTS", false);
-        menuButton(canvas, 95f, 748f, 940f, 836f, "SETTINGS", "CONTROLS + GRAPHICS", false);
-        menuButton(canvas, 95f, 847f, 940f, 935f, exitButtonTitle, exitButtonSubtitle, false);
+                96f, 294f, 25f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        if (multiplayerAvailable) {
+            float top = 342f;
+            float btnH = 78f;
+            float step = 89f;
+            menuButton(canvas, 95f, top, 940f, top + btnH, "PLAY", "OPEN FREE DRIVE", true);
+            String mpCaption = multiplayerConnected && !multiplayerStatusText.isEmpty()
+                    ? multiplayerStatusText : "CREATE OR JOIN P2P ROOM";
+            drawMultiplayerMenuButton(canvas, 95f, top + step, 940f, top + step + btnH,
+                    "MULTIPLAYER", mpCaption, multiplayerConnected);
+            menuButton(canvas, 95f, top + step * 2f, 940f, top + step * 2f + btnH,
+                    "GARAGE", "VEHICLE, UPGRADES & ASSISTS", false);
+            menuButton(canvas, 95f, top + step * 3f, 940f, top + step * 3f + btnH,
+                    "MAP", "CHOOSE A STARTING ROAD", false);
+            menuButton(canvas, 95f, top + step * 4f, 940f, top + step * 4f + btnH,
+                    "CHALLENGES", "CRASH + DRIVING TESTS", false);
+            menuButton(canvas, 95f, top + step * 5f, 940f, top + step * 5f + btnH,
+                    "SETTINGS", "CONTROLS + GRAPHICS", false);
+            menuButton(canvas, 95f, top + step * 6f, 940f, top + step * 6f + btnH,
+                    exitButtonTitle, exitButtonSubtitle, false);
+        } else {
+            menuButton(canvas, 95f, 352f, 940f, 440f, "PLAY", "OPEN FREE DRIVE", true);
+            menuButton(canvas, 95f, 451f, 940f, 539f, "GARAGE", "VEHICLE, UPGRADES & ASSISTS", false);
+            menuButton(canvas, 95f, 550f, 940f, 638f, "MAP", "CHOOSE A STARTING ROAD", false);
+            menuButton(canvas, 95f, 649f, 940f, 737f, "CHALLENGES", "CRASH + DRIVING TESTS", false);
+            menuButton(canvas, 95f, 748f, 940f, 836f, "SETTINGS", "CONTROLS + GRAPHICS", false);
+            menuButton(canvas, 95f, 847f, 940f, 935f, exitButtonTitle, exitButtonSubtitle, false);
+        }
 
         float x = Math.max(1090f, canvasWidth - 1090f);
-        round(canvas, x, 330f, canvasWidth - 95f, 925f, 34f, PANEL_SOFT);
-        strokeRound(canvas, x, 330f, canvasWidth - 95f, 925f, 34f,
+        float cardBottom = multiplayerAvailable ? 954f : 925f;
+        float pillTop = multiplayerAvailable ? 810f : 792f;
+        round(canvas, x, 342f, canvasWidth - 95f, cardBottom, 34f, PANEL_SOFT);
+        strokeRound(canvas, x, 342f, canvasWidth - 95f, cardBottom, 34f,
                 UiCanvas.argb(105, 45, 216, 222), 2f);
-        label(canvas, "THE TEST GROUNDS", x + 50f, 410f, 37f, WHITE, faceBold,
+        label(canvas, "THE TEST GROUNDS", x + 50f, 420f, 37f, WHITE, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, "CRASH FACILITY", x + 50f, 485f, 25f, CYAN, faceBold,
+        label(canvas, "CRASH FACILITY", x + 50f, 495f, 25f, CYAN, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, "Walls  •  ramps  •  barriers", x + 50f, 520f, 23f, MUTED, face,
+        label(canvas, "Walls  \u2022  ramps  \u2022  barriers", x + 50f, 530f, 23f, MUTED, face,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, "ROAD NETWORK", x + 50f, 595f, 25f, CYAN, faceBold,
+        label(canvas, "ROAD NETWORK", x + 50f, 605f, 25f, CYAN, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, "Long straights  •  junctions  •  AI traffic", x + 50f, 630f, 23f, MUTED,
+        label(canvas, "Long straights  \u2022  junctions  \u2022  AI traffic", x + 50f, 640f, 23f, MUTED,
                 face, UiCanvas.ALIGN_LEFT);
-        label(canvas, "ROUGH TERRAIN", x + 50f, 705f, 25f, CYAN, faceBold,
+        label(canvas, "ROUGH TERRAIN", x + 50f, 715f, 25f, CYAN, faceBold,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, "Dirt  •  hills  •  jumps", x + 50f, 740f, 23f, MUTED, face,
+        label(canvas, "Dirt  \u2022  hills  \u2022  jumps", x + 50f, 750f, 23f, MUTED, face,
                 UiCanvas.ALIGN_LEFT);
-        pill(canvas, x + 50f, 792f, canvasWidth - 145f, 884f,
+        pill(canvas, x + 50f, pillTop, canvasWidth - 145f, pillTop + 92f,
                 "HANDLING TEST AREA", true);
+    }
+
+    private void drawMultiplayerMenuButton(UiCanvas canvas, float l, float t, float r, float b,
+                                           String title, String caption, boolean live) {
+        round(canvas, l, t, r, b, 25f, live ? UiCanvas.argb(210, 14, 62, 52) : PANEL);
+        strokeRound(canvas, l, t, r, b, 25f,
+                live ? LIME : UiCanvas.argb(120, 45, 216, 222), 2f);
+        fill(canvas, l + 1f, t + 16f, l + 8f, b - 16f, live ? LIME : CYAN);
+        label(canvas, title, l + 36f, t + (b - t) * 0.54f, 34f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, caption, r - 31f, t + (b - t) * 0.55f, 18f,
+                live ? LIME : MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
     private void drawGarage(UiCanvas canvas) {
@@ -1578,7 +1782,7 @@ public final class HudOverlay {
                 "STEERING, LAYOUT & SENSITIVITY",
                 "KEYBOARD & GAMEPAD KEYS",
                 "DEADZONES & CALIBRATION",
-                "VOLUME, EFFECTS & CLICKS"
+                "VOLUME, MUSIC & EFFECTS"
         };
         for (int i = 0; i < tabTitles.length; i++) {
             float t = 356f + i * 108f;
@@ -1732,21 +1936,27 @@ public final class HudOverlay {
                     (cardL + cardR) * 0.5f, 865f, 15f, gamepadConnected ? WHITE : MUTED,
                     faceBold, UiCanvas.ALIGN_CENTER);
         } else {
-            drawSettingCard(canvas, cardL, 406f, cardR, 530f,
+            drawSettingCard(canvas, cardL, 406f, cardR, 508f,
                     "MASTER VOLUME", "Engine, tires, traffic & crash volume");
-            drawSlider(canvas, SETTINGS_CTRL_X, 442f, SETTINGS_SLIDER_RIGHT, volume, ORANGE);
+            drawSlider(canvas, SETTINGS_CTRL_X, 431f, SETTINGS_SLIDER_RIGHT, volume, ORANGE);
             label(canvas, Math.round(volume * 100f) + "%",
-                    SETTINGS_SLIDER_RIGHT + 45f, 477f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+                    SETTINGS_SLIDER_RIGHT + 45f, 466f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
 
-            drawSettingCard(canvas, cardL, 552f, cardR, 676f,
+            drawSettingCard(canvas, cardL, 526f, cardR, 628f,
                     "SOUND EFFECT VOLUME", "Rain & environmental effects volume");
-            drawSlider(canvas, SETTINGS_CTRL_X, 588f, SETTINGS_SLIDER_RIGHT, sfxVolume, ORANGE);
+            drawSlider(canvas, SETTINGS_CTRL_X, 551f, SETTINGS_SLIDER_RIGHT, sfxVolume, ORANGE);
             label(canvas, Math.round(sfxVolume * 100f) + "%",
-                    SETTINGS_SLIDER_RIGHT + 45f, 623f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+                    SETTINGS_SLIDER_RIGHT + 45f, 586f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
 
-            drawSettingCard(canvas, cardL, 698f, cardR, 822f,
+            drawSettingCard(canvas, cardL, 646f, cardR, 748f,
+                    "MENU MUSIC VOLUME", "8-bit menu & garage soundtrack volume");
+            drawSlider(canvas, SETTINGS_CTRL_X, 671f, SETTINGS_SLIDER_RIGHT, menuMusicVolume, ORANGE);
+            label(canvas, Math.round(menuMusicVolume * 100f) + "%",
+                    SETTINGS_SLIDER_RIGHT + 45f, 706f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+
+            drawSettingCard(canvas, cardL, 766f, cardR, 868f,
                     "MENU CLICK SOUND", "Audio feedback on menu button taps");
-            optionTwo(canvas, SETTINGS_CTRL_X, 734f, "OFF", "ON", menuClicksEnabled);
+            optionTwo(canvas, SETTINGS_CTRL_X, 791f, "OFF", "ON", menuClicksEnabled);
         }
 
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
@@ -1952,25 +2162,46 @@ public final class HudOverlay {
                 "MAP", "CHANGE START ROAD");
         drawPauseCompactButton(canvas, midX + 12f, 702f, rBtnR, 804f,
                 "CHALLENGES", "CRASH & DRIVE TESTS");
-        round(canvas, rBtnL, 828f, rBtnR, 930f, 22f, PANEL);
-        strokeRound(canvas, rBtnL, 828f, rBtnR, 930f, 22f,
-                UiCanvas.argb(140, 255, 172, 68), 2f);
-        fill(canvas, rBtnL + 1f, 846f, rBtnL + 8f, 912f, ORANGE);
-        label(canvas, "MAIN MENU", rBtnL + 36f, 885f, 32f, WHITE,
-                faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "LEAVE CURRENT DRIVE", rBtnR - 30f, 885f, 18f,
-                ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+        if (multiplayerAvailable) {
+            String mpCaption = multiplayerConnected && !multiplayerStatusText.isEmpty()
+                    ? multiplayerStatusText : "P2P ROOM & DRIVERS";
+            drawPauseCompactAccentedButton(canvas, rBtnL, 828f, midX - 12f, 930f,
+                    "MULTIPLAYER", mpCaption,
+                    multiplayerConnected ? LIME : CYAN,
+                    multiplayerConnected ? UiCanvas.argb(205, 14, 60, 50) : PANEL,
+                    multiplayerConnected ? LIME : MUTED);
+            drawPauseCompactAccentedButton(canvas, midX + 12f, 828f, rBtnR, 930f,
+                    "MAIN MENU", "LEAVE CURRENT DRIVE",
+                    ORANGE, PANEL, ORANGE);
+        } else {
+            round(canvas, rBtnL, 828f, rBtnR, 930f, 22f, PANEL);
+            strokeRound(canvas, rBtnL, 828f, rBtnR, 930f, 22f,
+                    UiCanvas.argb(140, 255, 172, 68), 2f);
+            fill(canvas, rBtnL + 1f, 846f, rBtnL + 8f, 912f, ORANGE);
+            label(canvas, "MAIN MENU", rBtnL + 36f, 885f, 32f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "LEAVE CURRENT DRIVE", rBtnR - 30f, 885f, 18f,
+                    ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+        }
     }
 
     private void drawPauseCompactButton(UiCanvas canvas, float l, float t, float r, float b,
                                         String title, String caption) {
-        round(canvas, l, t, r, b, 22f, PANEL);
-        strokeRound(canvas, l, t, r, b, 22f,
-                UiCanvas.argb(110, 91, 139, 148), 2f);
-        fill(canvas, l + 1f, t + 16f, l + 7f, b - 16f, CYAN);
+        drawPauseCompactAccentedButton(canvas, l, t, r, b, title, caption, CYAN, PANEL, MUTED);
+    }
+
+    private void drawPauseCompactAccentedButton(UiCanvas canvas, float l, float t, float r, float b,
+                                                String title, String caption,
+                                                int accent, int bg, int captionColor) {
+        round(canvas, l, t, r, b, 22f, bg);
+        int border = accent == ORANGE ? UiCanvas.argb(145, 255, 172, 68)
+                : accent == LIME ? LIME
+                : UiCanvas.argb(110, 91, 139, 148);
+        strokeRound(canvas, l, t, r, b, 22f, border, 2f);
+        fill(canvas, l + 1f, t + 16f, l + 7f, b - 16f, accent);
         label(canvas, title, l + 28f, t + 45f, 28f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, caption, l + 28f, t + 79f, 17f, MUTED,
+        label(canvas, caption, l + 28f, t + 79f, 17f, captionColor,
                 faceBold, UiCanvas.ALIGN_LEFT);
     }
 
@@ -2254,7 +2485,7 @@ public final class HudOverlay {
                 ignitionOn, engineRunning, starterSeconds, engine, parkingBrakeLatched);
         drawDriveStats(canvas);
         drawWeatherHud(canvas, weatherCondition, rainIntensity, asphaltWetness);
-        drawLocalMap(canvas, w, renderCarX, renderCarZ, renderCarYaw);
+        drawLocalMap(canvas, w, renderCarX, renderCarZ, renderCarYaw, Math.abs(speed));
         if (rearViewMirrorEnabled && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
             drawVirtualMirrorBezel(canvas, w);
         }
@@ -2724,28 +2955,57 @@ public final class HudOverlay {
         }
     }
 
+    private static float targetMinimapScale(float speedKmh) {
+        float speed = Float.isFinite(speedKmh) ? Math.abs(speedKmh) : 0f;
+        float t = clamp((speed - MINIMAP_ZOOM_SPEED_START_KMH) / MINIMAP_ZOOM_SPEED_RANGE_KMH,
+                0f, 1f);
+        float smooth = t * t * (3f - 2f * t);
+        return MINIMAP_BASE_SCALE + (MINIMAP_HIGH_SPEED_SCALE - MINIMAP_BASE_SCALE) * smooth;
+    }
+
+    private float updateMinimapScale(float speedKmh) {
+        float target = targetMinimapScale(speedKmh);
+        long now = System.nanoTime();
+        if (lastMinimapFrameNanos == 0L) {
+            minimapScale = target;
+            lastMinimapFrameNanos = now;
+            return minimapScale;
+        }
+        float dt = (now - lastMinimapFrameNanos) * 1e-9f;
+        lastMinimapFrameNanos = now;
+        if (!(dt > 0f) || dt > 0.25f) {
+            minimapScale = target;
+        } else {
+            float alpha = 1f - (float) Math.exp(-dt * 3.8f);
+            minimapScale += (target - minimapScale) * alpha;
+        }
+        return minimapScale;
+    }
+
     private void drawLocalMap(UiCanvas canvas, float width,
-                              float carX, float carZ, float carYaw) {
-        float panelL = width - 314f;
-        float panelR = width - 14f;
-        drawHudCard(canvas, panelL, 112f, panelR, 398f, 16f, 0);
+                              float carX, float carZ, float carYaw, float speedKmh) {
+        float panelR = width - LOCAL_MAP_RIGHT_MARGIN;
+        float panelL = panelR - LOCAL_MAP_PANEL_W;
+        drawHudCard(canvas, panelL, LOCAL_MAP_TOP, panelR, LOCAL_MAP_BOTTOM, 16f, 0);
         int heading = ((Math.round((float) Math.toDegrees(carYaw)) + 180) % 360 + 360) % 360;
         String compass = COMPASS_POINTS[((heading + 23) / 45) % 8];
-        label(canvas, "LOCAL MAP", panelL + 16f, 139f, 17f, WHITE,
+        label(canvas, "LOCAL MAP", panelL + 14f, LOCAL_MAP_TOP + 23f, 16f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, compass + "  " + heading + "\u00B0", panelR - 16f, 139f, 16.5f, CYAN,
-                faceBold, UiCanvas.ALIGN_RIGHT);
-        float left = panelL + 14f;
-        float top = 150f;
-        float right = panelR - 14f;
-        float bottom = 350f;
-        round(canvas, left, top, right, bottom, 12f, UiCanvas.rgb(22, 50, 54));
-        strokeRound(canvas, left, top, right, bottom, 12f,
+        label(canvas, compass + "  " + heading + "\u00B0", panelR - 14f, LOCAL_MAP_TOP + 23f,
+                15.5f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+        float left = panelL + LOCAL_MAP_PAD;
+        float top = LOCAL_MAP_TOP + LOCAL_MAP_HEADER_H;
+        float right = panelR - LOCAL_MAP_PAD;
+        float bottom = top + LOCAL_MAP_VIEW_H;
+        round(canvas, left, top, right, bottom, 11f, UiCanvas.rgb(22, 50, 54));
+        strokeRound(canvas, left, top, right, bottom, 11f,
                 UiCanvas.argb(80, 132, 186, 198), 1.4f);
         float playerX = (left + right) * 0.5f;
-        float playerY = (top + bottom) * 0.5f;
-        float scale = 1.24f;
-        float halfDiag = (float) Math.hypot((right - left) * 0.5f, (bottom - top) * 0.5f);
+        float playerY = top + (bottom - top) * 0.55f;
+        float scale = updateMinimapScale(speedKmh);
+        float halfDiag = (float) Math.hypot(
+                Math.max(playerX - left, right - playerX),
+                Math.max(playerY - top, bottom - playerY));
         float span = halfDiag + 90f;
         float highwayU = -carX * scale;
         float roadHalf = Simulation.highwayHalfWidth(carZ) * scale;
@@ -2882,8 +3142,8 @@ public final class HudOverlay {
         // Orbiting upright North indicator around the minimap border (+Z is North)
         float northDirX = (float) Math.sin(carYaw);
         float northDirY = (float) Math.cos(carYaw);
-        float insetX = (right - left) * 0.5f - 15f;
-        float insetY = (bottom - top) * 0.5f - 15f;
+        float insetX = (northDirX >= 0f ? right - playerX : playerX - left) - 15f;
+        float insetY = (northDirY >= 0f ? bottom - playerY : playerY - top) - 15f;
         float edgeT = Math.min(
                 Math.abs(northDirX) > 1e-4f ? insetX / Math.abs(northDirX) : 1e6f,
                 Math.abs(northDirY) > 1e-4f ? insetY / Math.abs(northDirY) : 1e6f);
@@ -2900,10 +3160,11 @@ public final class HudOverlay {
         String distance = metres >= 1000 ?
                 (metres / 1000) + "." + (metres % 1000 / 100) + " KM" :
                 metres + " M";
-        label(canvas, "START  " + distance, panelL + 16f, 381f,
-                16.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "TAP MAP", panelR - 16f, 381f,
-                14.5f, MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+        float footerY = LOCAL_MAP_BOTTOM - 9f;
+        label(canvas, "START  " + distance, panelL + 14f, footerY,
+                15f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "TAP MAP", panelR - 14f, footerY,
+                13.5f, MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
     private void drawVirtualMirrorBezel(UiCanvas canvas, float width) {
@@ -2930,10 +3191,10 @@ public final class HudOverlay {
         boolean hasActiveRoute = route != null && route.hasRoute();
         if (!hasActiveRoute && navArrivedToastSeconds <= 0f) return;
 
-        float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 18f;
-        float right = width - 330f;
-        if (right - left < 330f) {
-            left = right - 330f;
+        float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f;
+        float right = width - LOCAL_MAP_RIGHT_MARGIN - LOCAL_MAP_PANEL_W - 14f;
+        if (right - left < 316f) {
+            left = right - 316f;
         }
         float top = VIRTUAL_MIRROR_TOP;
         float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
@@ -3560,6 +3821,8 @@ public final class HudOverlay {
             setVolume((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
         } else if (role == ROLE_SFX_VOLUME) {
             updateSfxVolume((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
+        } else if (role == ROLE_MENU_MUSIC_VOLUME) {
+            updateMenuMusicVolume((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
         } else if (role == ROLE_LEFT_DEADZONE) {
             setLeftStickDeadzone(((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
         } else if (role == ROLE_RIGHT_DEADZONE) {
@@ -3632,14 +3895,17 @@ public final class HudOverlay {
             if (between(x, w - 786f, w - 644f)) { menuClick(); actions.onRepair(); return; }
             if (between(x, w - 940f, w - 798f)) { menuClick(); actions.onReplayRequested(); return; }
         }
-        if (in(x, y, w - 314f, 112f, w - 14f, 398f)) {
+        float mapPanelR = w - LOCAL_MAP_RIGHT_MARGIN;
+        float mapPanelL = mapPanelR - LOCAL_MAP_PANEL_W;
+        if (in(x, y, mapPanelL, LOCAL_MAP_TOP, mapPanelR, LOCAL_MAP_BOTTOM)) {
             menuClick();
             actions.onMapRequested();
             return;
         }
         if (navigator != null && navigator.hasRoute()) {
-            float navL = Math.min(w - 330f - 330f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 18f);
-            if (in(x, y, navL, VIRTUAL_MIRROR_TOP, w - 330f, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H)) {
+            float navR = mapPanelL - 14f;
+            float navL = Math.min(navR - 316f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f);
+            if (in(x, y, navL, VIRTUAL_MIRROR_TOP, navR, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H)) {
                 menuClick();
                 actions.onMapRequested();
                 return;
@@ -3798,15 +4064,32 @@ public final class HudOverlay {
         float w = canvasWidth;
         float h = canvasHeight;
         if (screen == Screen.MAIN) {
-            if (in(x, y, 95f, 352f, 940f, 440f)) { menuClick(); actions.onPlay(); }
-            else if (in(x, y, 95f, 451f, 940f, 539f)) { menuClick(); showGarage(); }
-            else if (in(x, y, 95f, 550f, 940f, 638f)) { menuClick(); showMap(); }
-            else if (in(x, y, 95f, 649f, 940f, 737f)) { menuClick(); showChallenges(); }
-            else if (in(x, y, 95f, 748f, 940f, 836f)) { menuClick(); showSettings(); }
-            else if (in(x, y, 95f, 847f, 940f, 935f)) { menuClick(); actions.onExitRequested(); }
-            else if (in(x, y, Math.max(1090f, w - 1090f) + 50f,
-                    792f, w - 145f, 884f)) {
-                menuClick(); changeScreen(Screen.HANDLING);
+            if (multiplayerAvailable) {
+                float top = 342f;
+                float btnH = 78f;
+                float step = 89f;
+                if (in(x, y, 95f, top, 940f, top + btnH)) { menuClick(); actions.onPlay(); }
+                else if (in(x, y, 95f, top + step, 940f, top + step + btnH)) { menuClick(); actions.onMultiplayerRequested(); }
+                else if (in(x, y, 95f, top + step * 2f, 940f, top + step * 2f + btnH)) { menuClick(); showGarage(); }
+                else if (in(x, y, 95f, top + step * 3f, 940f, top + step * 3f + btnH)) { menuClick(); showMap(); }
+                else if (in(x, y, 95f, top + step * 4f, 940f, top + step * 4f + btnH)) { menuClick(); showChallenges(); }
+                else if (in(x, y, 95f, top + step * 5f, 940f, top + step * 5f + btnH)) { menuClick(); showSettings(); }
+                else if (in(x, y, 95f, top + step * 6f, 940f, top + step * 6f + btnH)) { menuClick(); actions.onExitRequested(); }
+                else if (in(x, y, Math.max(1090f, w - 1090f) + 50f,
+                        810f, w - 145f, 902f)) {
+                    menuClick(); changeScreen(Screen.HANDLING);
+                }
+            } else {
+                if (in(x, y, 95f, 352f, 940f, 440f)) { menuClick(); actions.onPlay(); }
+                else if (in(x, y, 95f, 451f, 940f, 539f)) { menuClick(); showGarage(); }
+                else if (in(x, y, 95f, 550f, 940f, 638f)) { menuClick(); showMap(); }
+                else if (in(x, y, 95f, 649f, 940f, 737f)) { menuClick(); showChallenges(); }
+                else if (in(x, y, 95f, 748f, 940f, 836f)) { menuClick(); showSettings(); }
+                else if (in(x, y, 95f, 847f, 940f, 935f)) { menuClick(); actions.onExitRequested(); }
+                else if (in(x, y, Math.max(1090f, w - 1090f) + 50f,
+                        792f, w - 145f, 884f)) {
+                    menuClick(); changeScreen(Screen.HANDLING);
+                }
             }
         } else if (screen == Screen.PAUSE) {
             float leftL = 90f;
@@ -3834,7 +4117,11 @@ public final class HudOverlay {
                 menuClick(); showMap();
             } else if (in(x, y, midX + 12f, 702f, rBtnR, 804f)) {
                 menuClick(); showChallenges();
-            } else if (in(x, y, rBtnL, 828f, rBtnR, 930f)) {
+            } else if (multiplayerAvailable && in(x, y, rBtnL, 828f, midX - 12f, 930f)) {
+                menuClick(); actions.onMultiplayerRequested();
+            } else if (multiplayerAvailable && in(x, y, midX + 12f, 828f, rBtnR, 930f)) {
+                menuClick(); actions.onMainMenuRequested();
+            } else if (!multiplayerAvailable && in(x, y, rBtnL, 828f, rBtnR, 930f)) {
                 menuClick(); actions.onMainMenuRequested();
             }
         } else if (screen == Screen.DAMAGE) {
@@ -4187,13 +4474,16 @@ public final class HudOverlay {
                     actions.onGamepadRecenterRequested();
                 }
             } else {
-                if (in(x, y, cx - 35f, 438f, SETTINGS_SLIDER_RIGHT + 35f, 500f)) {
+                if (in(x, y, cx - 35f, 427f, SETTINGS_SLIDER_RIGHT + 35f, 489f)) {
                     pointers.put(id, ROLE_VOLUME);
                     setVolume((x - cx) / SETTINGS_SLIDER_WIDTH);
-                } else if (in(x, y, cx - 35f, 584f, SETTINGS_SLIDER_RIGHT + 35f, 646f)) {
+                } else if (in(x, y, cx - 35f, 547f, SETTINGS_SLIDER_RIGHT + 35f, 609f)) {
                     pointers.put(id, ROLE_SFX_VOLUME);
                     updateSfxVolume((x - cx) / SETTINGS_SLIDER_WIDTH);
-                } else if (between(y, 734f, 786f)) {
+                } else if (in(x, y, cx - 35f, 667f, SETTINGS_SLIDER_RIGHT + 35f, 729f)) {
+                    pointers.put(id, ROLE_MENU_MUSIC_VOLUME);
+                    updateMenuMusicVolume((x - cx) / SETTINGS_SLIDER_WIDTH);
+                } else if (between(y, 791f, 843f)) {
                     boolean next = menuClicksEnabled;
                     boolean tapped = false;
                     if (between(x, cx, cx + 475f)) { next = false; tapped = true; }
@@ -4256,6 +4546,14 @@ public final class HudOverlay {
         if (Math.abs(next - sfxVolume) >= 0.003f) {
             sfxVolume = next;
             actions.onSfxVolumeChanged(next);
+        }
+    }
+
+    private void updateMenuMusicVolume(float value) {
+        float next = clamp(value, 0f, 1f);
+        if (Math.abs(next - menuMusicVolume) >= 0.003f) {
+            menuMusicVolume = next;
+            actions.onMenuMusicVolumeChanged(next);
         }
     }
 
@@ -4420,14 +4718,28 @@ public final class HudOverlay {
             addMenuTarget(2, w - 375f, 37f, w - 219f, 96f, 18f, false, false);
             addMenuTarget(3, w - 206f, 37f, w - 50f, 96f, 18f, false, false);
         } else if (screen == Screen.MAIN) {
-            addMenuTarget(0, 95f, 352f, 940f, 440f, 25f, false, false);
-            addMenuTarget(1, 95f, 451f, 940f, 539f, 25f, false, false);
-            addMenuTarget(2, 95f, 550f, 940f, 638f, 25f, false, false);
-            addMenuTarget(3, 95f, 649f, 940f, 737f, 25f, false, false);
-            addMenuTarget(4, 95f, 748f, 940f, 836f, 25f, false, false);
-            addMenuTarget(5, 95f, 847f, 940f, 935f, 25f, false, false);
             float rightPanelX = Math.max(1090f, w - 1090f);
-            addMenuTarget(6, rightPanelX + 50f, 792f, w - 145f, 884f, 21f, false, false);
+            if (multiplayerAvailable) {
+                float top = 342f;
+                float btnH = 78f;
+                float step = 89f;
+                addMenuTarget(0, 95f, top, 940f, top + btnH, 25f, false, false);
+                addMenuTarget(7, 95f, top + step, 940f, top + step + btnH, 25f, false, false);
+                addMenuTarget(1, 95f, top + step * 2f, 940f, top + step * 2f + btnH, 25f, false, false);
+                addMenuTarget(2, 95f, top + step * 3f, 940f, top + step * 3f + btnH, 25f, false, false);
+                addMenuTarget(3, 95f, top + step * 4f, 940f, top + step * 4f + btnH, 25f, false, false);
+                addMenuTarget(4, 95f, top + step * 5f, 940f, top + step * 5f + btnH, 25f, false, false);
+                addMenuTarget(5, 95f, top + step * 6f, 940f, top + step * 6f + btnH, 25f, false, false);
+                addMenuTarget(6, rightPanelX + 50f, 810f, w - 145f, 902f, 21f, false, false);
+            } else {
+                addMenuTarget(0, 95f, 352f, 940f, 440f, 25f, false, false);
+                addMenuTarget(1, 95f, 451f, 940f, 539f, 25f, false, false);
+                addMenuTarget(2, 95f, 550f, 940f, 638f, 25f, false, false);
+                addMenuTarget(3, 95f, 649f, 940f, 737f, 25f, false, false);
+                addMenuTarget(4, 95f, 748f, 940f, 836f, 25f, false, false);
+                addMenuTarget(5, 95f, 847f, 940f, 935f, 25f, false, false);
+                addMenuTarget(6, rightPanelX + 50f, 792f, w - 145f, 884f, 21f, false, false);
+            }
         } else if (screen == Screen.PAUSE) {
             float leftL = 90f;
             float contentW = w - 180f;
@@ -4447,7 +4759,12 @@ public final class HudOverlay {
             addMenuTarget(4, btnL, 840f, btnR, 930f, 25f, false, false);
             addMenuTarget(5, rBtnL, 702f, midX - 12f, 804f, 22f, false, false);
             addMenuTarget(6, midX + 12f, 702f, rBtnR, 804f, 22f, false, false);
-            addMenuTarget(7, rBtnL, 828f, rBtnR, 930f, 22f, false, false);
+            if (multiplayerAvailable) {
+                addMenuTarget(8, rBtnL, 828f, midX - 12f, 930f, 22f, false, false);
+                addMenuTarget(7, midX + 12f, 828f, rBtnR, 930f, 22f, false, false);
+            } else {
+                addMenuTarget(7, rBtnL, 828f, rBtnR, 930f, 22f, false, false);
+            }
         } else if (screen == Screen.GARAGE) {
             for (int type = 0; type < VEHICLE_NAMES.length; type++) {
                 float left = 135f + type * 312f;
@@ -4600,10 +4917,11 @@ public final class HudOverlay {
                     addMenuTarget(240, cardR - 360f, 748f, cardR - 26f, 806f, 16f, false, false);
                 }
             } else {
-                addMenuTarget(234, cx - 22f, 441f, SETTINGS_SLIDER_RIGHT + 22f, 495f, 14f, false, true);
-                addMenuTarget(235, cx - 22f, 587f, SETTINGS_SLIDER_RIGHT + 22f, 641f, 14f, false, true);
-                addMenuTarget(222, cx, 734f, cx + 475f, 786f, 15f, false, false);
-                addMenuTarget(223, cx + 510f, 734f, cx + 985f, 786f, 15f, false, false);
+                addMenuTarget(234, cx - 22f, 430f, SETTINGS_SLIDER_RIGHT + 22f, 484f, 14f, false, true);
+                addMenuTarget(235, cx - 22f, 550f, SETTINGS_SLIDER_RIGHT + 22f, 604f, 14f, false, true);
+                addMenuTarget(236, cx - 22f, 670f, SETTINGS_SLIDER_RIGHT + 22f, 724f, 14f, false, true);
+                addMenuTarget(222, cx, 791f, cx + 475f, 843f, 15f, false, false);
+                addMenuTarget(223, cx + 510f, 791f, cx + 985f, 843f, 15f, false, false);
             }
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
         }
@@ -4675,6 +4993,11 @@ public final class HudOverlay {
                 return true;
             case 235:
                 updateSfxVolume(Math.round((sfxVolume + step) * 20f) / 20f);
+                menuClick();
+                invalidate();
+                return true;
+            case 236:
+                updateMenuMusicVolume(Math.round((menuMusicVolume + step) * 20f) / 20f);
                 menuClick();
                 invalidate();
                 return true;
@@ -4778,6 +5101,7 @@ public final class HudOverlay {
         if (screen == Screen.MAIN) {
             menuClick();
             if (id == 0) actions.onPlay();
+            else if (id == 7) actions.onMultiplayerRequested();
             else if (id == 1) showGarage();
             else if (id == 2) showMap();
             else if (id == 3) showChallenges();
@@ -4795,6 +5119,7 @@ public final class HudOverlay {
             else if (id == 4) actions.onDamageRequested();
             else if (id == 5) showMap();
             else if (id == 6) showChallenges();
+            else if (id == 8) actions.onMultiplayerRequested();
             else if (id == 7) actions.onMainMenuRequested();
             return true;
         }

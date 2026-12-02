@@ -370,7 +370,7 @@
       masterGain.gain.setTargetAtTime(0.0, ctx.currentTime, 0.05);
     } else if (wantPlaying && ctx.state === 'running') {
       nextStepTime = ctx.currentTime + 0.04;
-      masterGain.gain.setTargetAtTime(targetVolume * 0.28, ctx.currentTime, 0.18);
+      masterGain.gain.setTargetAtTime(targetVolume * 0.32, ctx.currentTime, 0.14);
     }
   });
 
@@ -386,9 +386,9 @@
     var now = ctx.currentTime;
     if (wantPlaying && !document.hidden) {
       if (nextStepTime < now - 0.1) nextStepTime = now + 0.03;
-      masterGain.gain.setTargetAtTime(targetVolume * 0.28, now, 0.16);
+      masterGain.gain.setTargetAtTime(targetVolume * 0.32, now, 0.08);
     } else {
-      masterGain.gain.setTargetAtTime(0.0, now, 0.09);
+      masterGain.gain.setTargetAtTime(0.0, now, 0.07);
     }
   };
 

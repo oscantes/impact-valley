@@ -10,6 +10,7 @@ public interface AudioOutput {
     void release();
     void setVolume(float value);
     void setSfxVolume(float value);
+    default void setMenuMusicVolume(float value) { }
     void setUiClicksEnabled(boolean enabled);
     void playUiClick();
     void setSurface(float offroadBlend);

@@ -45,6 +45,7 @@ public final class GameController implements HudOverlay.Actions {
         default void onTiltModeSelected() { }
         default void onControlModeChanged(int mode) { }
         default boolean onGamepadQuickChat(int button) { return false; }
+        default void onMultiplayerRequested() { }
     }
 
     private static final float FIXED_STEP = 1f / 60f;
@@ -206,6 +207,7 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("menu_clicks", true));
         overlay.setRearViewMirrorEnabled(preferences.getBoolean("rear_view_mirror", true));
         overlay.setSfxVolume(preferences.getFloat("sfx_volume", 0.6f));
+        overlay.setMenuMusicVolume(preferences.getFloat("menu_music_volume", 0.75f));
         float speedSensitiveSteering = clamp(
                 preferences.getFloat("speed_sensitive_steering", 0.50f), 0f, 1f);
         overlay.setSpeedSensitiveSteering(speedSensitiveSteering);
@@ -247,6 +249,7 @@ public final class GameController implements HudOverlay.Actions {
         if (audio != null) {
             audio.setVolume(overlay.getSoundVolume());
             audio.setSfxVolume(overlay.getSfxVolume());
+            audio.setMenuMusicVolume(overlay.getMenuMusicVolume());
             audio.setUiClicksEnabled(overlay.areMenuClicksEnabled());
             audio.setVehicleType(savedVehicleType);
             audio.setCockpit(renderer.cameraMode == 2);
@@ -709,6 +712,10 @@ public final class GameController implements HudOverlay.Actions {
                 ? Math.min(0.10f, Math.max(0f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f))
                 : 0f;
         if (frameDt > 0f && overlay.tickTransientFeedback(frameDt)) {
+            host.requestOverlayRedraw();
+        }
+        if (frameDt > 0f && overlay.isMainMenu()) {
+            overlay.advanceMainMenuAnimation(frameDt);
             host.requestOverlayRedraw();
         }
         if (frameDt > 0f && !overlay.isDriving() && !overlay.isReplaying()
@@ -1360,6 +1367,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.showDamageMenu();
     }
     @Override public void onDamageClosed() { overlay.showPauseMenu(); }
+    @Override public void onMultiplayerRequested() { host.onMultiplayerRequested(); }
     @Override public void onReplayRequested() {
         synchronized (simulation) {
             if (!replay.beginPlayback()) return;
@@ -1972,6 +1980,13 @@ public final class GameController implements HudOverlay.Actions {
     public void onSfxVolumeChanged(float volume) {
         if (audio != null) audio.setSfxVolume(volume);
         preferences.putFloat("sfx_volume", volume);
+        preferences.flush();
+    }
+
+    @Override
+    public void onMenuMusicVolumeChanged(float volume) {
+        if (audio != null) audio.setMenuMusicVolume(volume);
+        preferences.putFloat("menu_music_volume", volume);
         preferences.flush();
     }
 
