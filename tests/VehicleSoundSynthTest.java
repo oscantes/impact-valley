@@ -25,6 +25,7 @@ public final class VehicleSoundSynthTest {
         stereoStressDoesNotClip();
         deterministicAndUnclipped();
         externalEngineMutesProceduralMotorOnly();
+        localHornSoundsAndSpatialPeersPan();
         System.out.println("Vehicle sound synth tests passed.");
     }
 
@@ -615,6 +616,59 @@ public final class VehicleSoundSynthTest {
         frame.cockpit = cockpit;
         frame.speedKmh = 0f;
         return renderTail(frame);
+    }
+
+    private static void localHornSoundsAndSpatialPeersPan() {
+        VehicleSoundSynth.Frame silent = new VehicleSoundSynth.Frame();
+        silent.rpm = 0f;
+        silent.speedKmh = 0f;
+        silent.throttle = 0f;
+        silent.externalEngine = true;
+        silent.volume = 1f;
+        short[] base = renderTail(silent);
+
+        VehicleSoundSynth.Frame honking = new VehicleSoundSynth.Frame();
+        honking.rpm = 0f;
+        honking.speedKmh = 0f;
+        honking.throttle = 0f;
+        honking.externalEngine = true;
+        honking.horn = true;
+        honking.volume = 1f;
+        short[] hornOut = renderTail(honking);
+        check(rms(hornOut) > rms(base) + 1200,
+                "local dual-tone horn should be clearly audible: " + rms(hornOut));
+
+        VehicleSoundSynth.Frame peerRight = new VehicleSoundSynth.Frame();
+        peerRight.rpm = 0f;
+        peerRight.speedKmh = 0f;
+        peerRight.externalEngine = true;
+        peerRight.volume = 1f;
+        peerRight.listenerX = 0f;
+        peerRight.listenerZ = 0f;
+        peerRight.listenerYaw = 0f;
+        peerRight.peerCount = 1;
+        peerRight.peerX[0] = 6f;
+        peerRight.peerZ[0] = 0f;
+        peerRight.peerYaw[0] = 0f;
+        peerRight.peerSpeedKmh[0] = 65f;
+        peerRight.peerRpm[0] = 5200f;
+        peerRight.peerThrottle[0] = 0.9f;
+        peerRight.peerTurboSpool[0] = 0.85f;
+        peerRight.peerTurboLevel[0] = 4;
+        peerRight.peerTireSlip[0] = 0.8f;
+        peerRight.peerType[0] = VehicleSoundSynth.SPORT_COUPE;
+        peerRight.peerHorn[0] = true;
+        peerRight.peerEngineRunning[0] = true;
+        short[] stereo = renderStereoTail(peerRight);
+        double leftSq = 0, rightSq = 0;
+        for (int i = 0; i < stereo.length; i += 2) {
+            leftSq += (double) stereo[i] * stereo[i];
+            rightSq += (double) stereo[i + 1] * stereo[i + 1];
+        }
+        double leftRms = Math.sqrt(leftSq / (stereo.length / 2.0));
+        double rightRms = Math.sqrt(rightSq / (stereo.length / 2.0));
+        check(rightRms > 900 && rightRms > leftRms * 2.2,
+                "peer to the right should pan strongly right: L=" + leftRms + " R=" + rightRms);
     }
 
     private static short[] renderTail(VehicleSoundSynth.Frame frame) {

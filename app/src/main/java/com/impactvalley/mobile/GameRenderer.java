@@ -122,6 +122,10 @@ public final class GameRenderer {
     // Traffic shells have their own immutable GPU buffers. A player dent can
     // never bleed into an NPC car that happens to share the same body style.
     private final Mesh[] trafficBodies = new Mesh[3], trafficScars = new Mesh[3];
+    private final Mesh[] remoteDeformedBodies = new Mesh[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final int[] remoteDeformedType = new int[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final int[] remoteDeformedDamage = new int[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final int[] remoteDeformedPanels = new int[RemotePlayer.MAX_REMOTE_PLAYERS];
     private final Mesh[] playerWindows = new Mesh[3], playerTrim = new Mesh[3], playerInterior = new Mesh[3];
     private final Mesh[] playerCockpitInterior = new Mesh[3];
     private final Mesh[] playerFrontBumper = new Mesh[3], playerRearBumper = new Mesh[3];
@@ -207,8 +211,23 @@ public final class GameRenderer {
         float x, y, z, yaw, pitch, roll, steer, wheelSpin, damage;
         float prevX, prevY, prevZ, prevYaw, prevPitch, prevRoll, prevSteer, prevWheelSpin;
         boolean prevValid;
-        int vehicleType, paintIndex, detachedMask;
+        int vehicleType, paintIndex, detachedMask, packedRegionDamage;
+        float speedKmh, tireSlip, engineTemp;
+        final float[] regionDamage = new float[6];
+        float pendingSparkBurst;
+        float engineSmokeAcc, tireSmokeAcc;
         boolean brakeLight, headlights;
+    }
+
+    /** Copies the current vsync-interpolated 3D pose of an active remote peer for HUD nameplates. */
+    public boolean renderedRemotePose(int slot, float[] outXYZ) {
+        if (slot < 0 || slot >= remotes.length || outXYZ == null || outXYZ.length < 3) return false;
+        RemoteSnapshot r = remotes[slot];
+        if (!r.active) return false;
+        outXYZ[0] = r.x;
+        outXYZ[1] = r.y;
+        outXYZ[2] = r.z;
+        return true;
     }
 
     /** Projects a 3D world point to normalized [0..1] screen coordinates (Y top-down). */
@@ -237,7 +256,7 @@ public final class GameRenderer {
         outNormXY[1] = (1f - ndcY) * 0.5f;
         return true;
     }
-    private static final int MAX_SKIDS = 896, MAX_PARTICLES = 176;
+    private static final int MAX_SKIDS = 896, MAX_PARTICLES = 256;
     private static final int MAX_RAIN_STREAKS = 96, MAX_WEATHER_QUADS = 128;
     private final SkidSegment[] skidSegments = new SkidSegment[MAX_SKIDS];
     private final Particle[] particles = new Particle[MAX_PARTICLES];
@@ -486,6 +505,12 @@ public final class GameRenderer {
         trafficBodies[0] = buildBody().upload(gl, false);
         trafficBodies[1] = buildPickupBody().upload(gl, false);
         trafficBodies[2] = buildCoupeBody().upload(gl, false);
+        for (int i = 0; i < remoteDeformedBodies.length; i++) {
+            remoteDeformedBodies[i] = null;
+            remoteDeformedType[i] = -1;
+            remoteDeformedDamage[i] = 0;
+            remoteDeformedPanels[i] = 0;
+        }
         Builder sedanWindows = buildWindows();
         Builder sedanTrim = buildTrim();
         windows = sedanWindows.upload(gl, false);
@@ -1153,6 +1178,14 @@ public final class GameRenderer {
                 dst.vehicleType = src.vehicleType; dst.paintIndex = src.paintIndex;
                 dst.detachedMask = src.detachedMask; dst.damage = src.damage;
                 dst.brakeLight = src.brakeLight; dst.headlights = src.headlights;
+                dst.speedKmh = src.speedKmh; dst.tireSlip = src.tireSlip;
+                dst.engineTemp = src.engineTemp;
+                dst.packedRegionDamage = src.packedRegionDamage;
+                for (int r = 0; r < 6; r++) dst.regionDamage[r] = src.regionDamage[r];
+                if (src.pendingSparkBurst > 0f) {
+                    dst.pendingSparkBurst = Math.max(dst.pendingSparkBurst, src.pendingSparkBurst);
+                    src.pendingSparkBurst = 0f;
+                }
             }
             int damageCount = car.damageEvents.size();
             Simulation.DamageEvent latest = damageCount == 0 ? null : car.damageEvents.get(damageCount - 1);
@@ -1577,11 +1610,38 @@ public final class GameRenderer {
         }
     }
 
-    /** Draws active multiplayer peer vehicles with full 3D pose, steer, paint, and damage state. */
+    /** Lazily creates and updates a per-peer deformed body mesh only when its damage or detached panels change. */
+    private Mesh meshForRemotePeer(int slot, RemoteSnapshot peer, int peerType) {
+        int panelMask = (peer.detachedMask >>> Simulation.PART_HOOD) & 0x0f;
+        if (peer.packedRegionDamage == 0 && panelMask == 0) {
+            return trafficBodies[peerType];
+        }
+        Mesh template = playerBodies[peerType];
+        if (template == null || template.rest == null) return trafficBodies[peerType];
+        Mesh deformed = remoteDeformedBodies[slot];
+        if (deformed == null || remoteDeformedType[slot] != peerType) {
+            if (deformed != null) deformed.dispose(gl);
+            deformed = Mesh.cloneDynamic(gl, template);
+            remoteDeformedBodies[slot] = deformed;
+            remoteDeformedType[slot] = peerType;
+            remoteDeformedDamage[slot] = -1;
+            remoteDeformedPanels[slot] = -1;
+        }
+        if (remoteDeformedDamage[slot] != peer.packedRegionDamage
+                || remoteDeformedPanels[slot] != panelMask) {
+            deformed.deformRegions(gl, peer.regionDamage, panelMask);
+            remoteDeformedDamage[slot] = peer.packedRegionDamage;
+            remoteDeformedPanels[slot] = panelMask;
+        }
+        return deformed;
+    }
+
+    /** Draws active multiplayer peer vehicles with full 3D pose, steer, paint, visible deformation, and detached panels. */
     private void drawRemotePlayers() {
         float visibleRadius = quality <= 0 ? 320f : quality >= 2 ? 620f : 460f;
         float visibleRadiusSquared = visibleRadius * visibleRadius;
-        for (RemoteSnapshot peer : remotes) {
+        for (int slot = 0; slot < remotes.length; slot++) {
+            RemoteSnapshot peer = remotes[slot];
             if (!peer.active) continue;
             float dx = peer.x - carX, dz = peer.z - carZ;
             if (dx * dx + dz * dz > visibleRadiusSquared) continue;
@@ -1604,12 +1664,22 @@ public final class GameRenderer {
 
             int peerType = Math.max(0, Math.min(trafficBodies.length - 1, peer.vehicleType));
             int paint = PALETTE[Math.floorMod(peer.paintIndex, PALETTE.length)];
-            float weathered = 1f - .12f * clamp(peer.damage, 0f, 1f);
-            draw(trafficBodies[peerType], trafficModel,
+            float weathered = 1f - .14f * clamp(peer.damage, 0f, 1f);
+            Mesh peerBody = meshForRemotePeer(slot, peer, peerType);
+            draw(peerBody, trafficModel,
                     weathered * ((paint >>> 16) & 255) / 255f,
                     weathered * ((paint >>> 8) & 255) / 255f,
                     weathered * (paint & 255) / 255f);
-            draw(playerTrim[peerType], trafficModel, 1f, 1f, 1f);
+            int panelMask = (peer.detachedMask >>> Simulation.PART_HOOD) & 0x0f;
+            if (panelMask == 0) {
+                draw(playerTrim[peerType], trafficModel, 1f, 1f, 1f);
+            } else {
+                draw(playerTrimFixed[peerType], trafficModel, 1f, 1f, 1f);
+                for (int region = 0; region < 4; region++) {
+                    if ((panelMask & (1 << region)) == 0)
+                        draw(playerPanelTrim[peerType][region], trafficModel, 1f, 1f, 1f);
+                }
+            }
             if (headlightVisualLevel > .01f || peer.headlights) {
                 float lampBoost = Math.max(headlightVisualLevel, peer.headlights ? 0.85f : 0f);
                 gl.glUniform1f(uLight, weatherLight + 1.7f * lampBoost);
@@ -1634,7 +1704,15 @@ public final class GameRenderer {
             Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
             draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
             gl.glDepthMask(false);
-            draw(playerWindows[peerType], trafficModel, 1f, 1f, 1f);
+            if (panelMask == 0) {
+                draw(playerWindows[peerType], trafficModel, 1f, 1f, 1f);
+            } else {
+                draw(playerWindowFixed[peerType], trafficModel, 1f, 1f, 1f);
+                for (int region = 0; region < 4; region++) {
+                    if ((panelMask & (1 << region)) == 0)
+                        draw(playerDoorGlass[peerType][region], trafficModel, 1f, 1f, 1f);
+                }
+            }
             if (peer.damage > .42f) draw(playerGlassCracks[peerType], trafficModel, 1f, 1f, 1f);
             gl.glDepthMask(true);
 
@@ -2007,6 +2085,10 @@ public final class GameRenderer {
                         p.bounces--;
                     } else p.life=0f;
                 }
+            } else if (p.type == 6 || p.type == 7) {
+                p.vy += 0.85f * dt;
+                p.vx *= 1f - 0.65f * dt;
+                p.vz *= 1f - 0.65f * dt;
             } else if (p.type >= 4) {
                 p.vx *= 1f - 3.2f * dt;
                 p.vz *= 1f - 3.2f * dt;
@@ -2015,6 +2097,7 @@ public final class GameRenderer {
                 p.vz*=1f-.32f*dt;
             }
         }
+        updateRemotePeerEffects(dt);
         float absoluteSpeed=Math.abs(speed);
         for(int i=0;i<4;i++) {
             float side=(i&1)==0?-1f:1f;
@@ -2064,6 +2147,101 @@ public final class GameRenderer {
         }
     }
 
+    /** Emits BeamNG-style impact sparks/debris, engine bay smoke/steam, and tire smoke for nearby peers. */
+    private void updateRemotePeerEffects(float dt) {
+        float maxDistSq = 185f * 185f;
+        for (RemoteSnapshot peer : remotes) {
+            if (!peer.active) continue;
+            float dx = peer.x - carX, dz = peer.z - carZ;
+            if (dx * dx + dz * dz > maxDistSq) {
+                peer.pendingSparkBurst = 0f;
+                continue;
+            }
+            float sinY = (float) Math.sin(peer.yaw);
+            float cosY = (float) Math.cos(peer.yaw);
+
+            // 1. Bright crash sparks & tumbling debris on remote impact events
+            if (peer.pendingSparkBurst > 0f) {
+                float strength = peer.pendingSparkBurst;
+                peer.pendingSparkBurst = 0f;
+                // Anchor sparks near the most damaged side of the peer car
+                float lx = (peer.regionDamage[3] - peer.regionDamage[2]) * 0.9f;
+                float lz = (peer.regionDamage[1] - peer.regionDamage[0]) * 1.85f;
+                if (Math.abs(lx) < 0.1f && Math.abs(lz) < 0.1f) lz = -1.6f;
+                float wx = peer.x + cosY * lx + sinY * lz;
+                float wy = peer.y + 0.15f;
+                float wz = peer.z - sinY * lx + cosY * lz;
+                int sparks = Math.min(20, 8 + Math.round(strength * 12f));
+                for (int i = 0; i < sparks + 4; i++) {
+                    Particle p = nextParticle();
+                    p.type = i < sparks ? 2 : 3;
+                    p.x = wx + (effectRandom() - 0.5f) * 0.45f;
+                    p.y = wy + (effectRandom() - 0.3f) * 0.35f;
+                    p.z = wz + (effectRandom() - 0.5f) * 0.45f;
+                    float spread = p.type == 2 ? (6.5f + 3.5f * strength) : 3.8f;
+                    p.vx = (effectRandom() - 0.5f) * spread;
+                    p.vy = 1.6f + effectRandom() * (p.type == 2 ? 5.0f : 3.0f);
+                    p.vz = (effectRandom() - 0.5f) * spread;
+                    p.maxLife = p.type == 2 ? 0.30f + effectRandom() * 0.42f : 1.0f + effectRandom() * 0.7f;
+                    p.life = p.maxLife;
+                    p.size = p.type == 2 ? 0.036f + effectRandom() * 0.024f : 0.048f + effectRandom() * 0.050f;
+                    p.bounces = p.type == 3 ? 1 : 0;
+                }
+            }
+
+            // 2. Engine bay damage smoke (gray/dark) and overheating radiator steam (white)
+            float smokeSeverity = Math.max(
+                    clamp((peer.damage - 0.30f) / 0.65f, 0f, 1f),
+                    Math.max(clamp((peer.regionDamage[0] - 0.35f) / 0.65f, 0f, 1f),
+                            clamp((peer.engineTemp - 110f) / 30f, 0f, 1f)));
+            if (smokeSeverity > 0.08f) {
+                peer.engineSmokeAcc += dt * (3.5f + 11f * smokeSeverity);
+                int emitted = 0;
+                while (peer.engineSmokeAcc >= 1f && emitted < 2) {
+                    peer.engineSmokeAcc -= 1f;
+                    emitted++;
+                    float hoodLocalZ = -1.62f + (effectRandom() - 0.5f) * 0.45f;
+                    float hoodLocalX = (effectRandom() - 0.5f) * 0.68f;
+                    Particle p = nextParticle();
+                    boolean steam = peer.engineTemp > 116f && (effectRandom() < 0.55f || peer.damage < 0.45f);
+                    p.type = steam ? 7 : 6;
+                    p.x = peer.x + cosY * hoodLocalX + sinY * hoodLocalZ;
+                    p.y = peer.y + 0.14f + effectRandom() * 0.18f;
+                    p.z = peer.z - sinY * hoodLocalX + cosY * hoodLocalZ;
+                    p.vx = (effectRandom() - 0.5f) * 0.9f;
+                    p.vy = 1.25f + effectRandom() * 1.15f;
+                    p.vz = (effectRandom() - 0.5f) * 0.9f;
+                    p.maxLife = 1.05f + effectRandom() * 0.85f;
+                    p.life = p.maxLife;
+                    p.size = (0.18f + 0.18f * smokeSeverity) * (0.85f + effectRandom() * 0.35f);
+                    p.bounces = 0;
+                }
+            } else {
+                peer.engineSmokeAcc = Math.min(0.6f, peer.engineSmokeAcc);
+            }
+
+            // 3. Remote tire smoke / offroad dust when drifting or burning out
+            float absSpeed = Math.abs(peer.speedKmh);
+            if (peer.tireSlip > 0.30f && absSpeed > 8f) {
+                peer.tireSmokeAcc += dt * (peer.tireSlip - 0.25f) * 18f;
+                int emitted = 0;
+                while (peer.tireSmokeAcc >= 1f && emitted < 2) {
+                    peer.tireSmokeAcc -= 1f;
+                    emitted++;
+                    float side = effectRandom() < 0.5f ? -0.86f : 0.86f;
+                    float axleZ = effectRandom() < 0.72f ? 1.43f : -1.47f;
+                    float wx = peer.x + cosY * side + sinY * axleZ;
+                    float wz = peer.z - sinY * side + cosY * axleZ;
+                    float groundY = RoadNetwork.drivingSurfaceHeight(wx, wz, peer.y);
+                    boolean onPavement = RoadNetwork.asphaltBlend(wx, wz, peer.y) > 0.52f;
+                    spawnTireParticle(wx, groundY, wz, onPavement, peer.tireSlip);
+                }
+            } else {
+                peer.tireSmokeAcc = Math.min(0.6f, peer.tireSmokeAcc);
+            }
+        }
+    }
+
     private void prepareEffectMeshes() {
         skidMesh.begin();
         float maxSkidDistance=quality<=0?125f:quality>=2?210f:165f;
@@ -2095,7 +2273,7 @@ public final class GameRenderer {
             float cx=p.x-carX,cz=p.z-carZ;
             if(cx*cx+cz*cz>maxSkidDistanceSquared) continue;
             float age=1f-p.life/p.maxLife;
-            float size=p.size*(p.type<2?1f+age*1.65f:p.type>=4?1f+age*0.55f:1f);
+            float size=p.size*(p.type<2?1f+age*1.65f:p.type>=6?1f+age*2.15f:p.type>=4?1f+age*0.55f:1f);
             float rx=rightX*size,rz=rightZ*size;
             int color;
             float alpha;
@@ -2104,8 +2282,10 @@ public final class GameRenderer {
             else if(p.type==2) {color=0xFFFFC66E;alpha=.84f*(1f-age);}
             else if(p.type==4) {color=age<.45f?0xFFA6ECFF:0xFFFFDF8A;alpha=.96f*(1f-age);}
             else if(p.type==5) {color=age<.50f?0xFFFF8A1F:0xFFE83A0C;alpha=.88f*(1f-age*age);}
+            else if(p.type==6) {color=0xFF42484C;alpha=.44f*(1f-age);}
+            else if(p.type==7) {color=0xFFE3EEF2;alpha=.42f*(1f-age);}
             else {color=0xFF606969;alpha=.88f*(1f-age);}
-            float lowY=p.y-size,highY=p.y+size*(p.type<2?1.25f:1f);
+            float lowY=p.y-size,highY=p.y+size*(p.type<2||p.type>=6?1.25f:1f);
             particleMesh.quad(p.x-rx,lowY,p.z-rz,p.x+rx,lowY,p.z+rz,
                     p.x+rx,highY,p.z+rz,p.x-rx,highY,p.z-rz,color,alpha,.02f);
         }
@@ -3498,6 +3678,116 @@ public final class GameRenderer {
                     if (region < 0 || (hiddenPanelMask & (1 << region)) == 0) continue;
                     // A degenerate triangle writes no depth and exposes the
                     // engine bay, bed, or cabin behind the detached panel.
+                    for (int vertex = 1; vertex < 3; vertex++) {
+                        int j = i + vertex * STRIDE;
+                        data[j] = data[i];
+                        data[j + 1] = data[i + 1];
+                        data[j + 2] = data[i + 2];
+                    }
+                }
+            }
+            gl.glBindBuffer(GlApi.GL_ARRAY_BUFFER, vbo);
+            gl.glBufferSubDataFloats(GlApi.GL_ARRAY_BUFFER, 0, data, data.length);
+        }
+        static Mesh cloneDynamic(GlApi gl, Mesh template) {
+            Mesh mesh = new Mesh(template.rest, true);
+            mesh.panelRegions = template.panelRegions;
+            if (template.rest.length == 0) return mesh;
+            mesh.vao = gl.glGenVertexArray();
+            gl.glBindVertexArray(mesh.vao);
+            mesh.vbo = gl.glGenBuffer();
+            gl.glBindBuffer(GlApi.GL_ARRAY_BUFFER, mesh.vbo);
+            gl.glBufferDataFloats(GlApi.GL_ARRAY_BUFFER, mesh.data, mesh.data.length,
+                    GlApi.GL_DYNAMIC_DRAW);
+            gl.glEnableVertexAttribArray(0); gl.glVertexAttribPointer(0, 3, GlApi.GL_FLOAT, false, BYTES, 0);
+            gl.glEnableVertexAttribArray(1); gl.glVertexAttribPointer(1, 3, GlApi.GL_FLOAT, false, BYTES, 3 * 4);
+            gl.glEnableVertexAttribArray(2); gl.glVertexAttribPointer(2, 4, GlApi.GL_FLOAT, false, BYTES, 6 * 4);
+            gl.glEnableVertexAttribArray(3); gl.glVertexAttribPointer(3, 1, GlApi.GL_FLOAT, false, BYTES, 10 * 4);
+            gl.glBindVertexArray(0);
+            return mesh;
+        }
+        /** Deforms a remote peer body shell using its 6 synced BeamNG damage regions and detached panel bitmask. */
+        void deformRegions(GlApi gl, float[] regions, int hiddenPanelMask) {
+            if (!dynamic || rest == null || regions == null || regions.length < 6) return;
+            System.arraycopy(rest, 0, data, 0, rest.length);
+            float rFront = clamp(regions[0], 0f, 1f);
+            float rRear = clamp(regions[1], 0f, 1f);
+            float rLeft = clamp(regions[2], 0f, 1f);
+            float rRight = clamp(regions[3], 0f, 1f);
+            float rRoof = clamp(regions[4], 0f, 1f);
+            float rHood = clamp(regions[5], 0f, 1f);
+            for (int i = 0; i < data.length; i += STRIDE) {
+                float x = rest[i];
+                float y = rest[i + 1];
+                float z = rest[i + 2];
+                float dx = 0f, dy = 0f, dz = 0f, crease = 0f;
+                float ripple = (float) Math.sin(x * 7.3f + z * 5.1f + y * 4.7f);
+                if (rFront > 0.02f && z < -0.55f) {
+                    float w = clamp((-z - 0.55f) / 1.85f, 0f, 1f);
+                    w *= w;
+                    dz += rFront * 0.44f * w * (0.85f + 0.15f * ripple);
+                    dy += rFront * 0.08f * w * ripple;
+                    dx -= Math.signum(x) * rFront * 0.09f * w;
+                    crease = Math.max(crease, rFront * w);
+                }
+                if (rRear > 0.02f && z > 0.55f) {
+                    float w = clamp((z - 0.55f) / 1.95f, 0f, 1f);
+                    w *= w;
+                    dz -= rRear * 0.42f * w * (0.85f + 0.15f * ripple);
+                    dy += rRear * 0.07f * w * ripple;
+                    dx -= Math.signum(x) * rRear * 0.08f * w;
+                    crease = Math.max(crease, rRear * w);
+                }
+                if (rLeft > 0.02f && x < -0.40f) {
+                    float w = clamp((-x - 0.40f) / 0.65f, 0f, 1f);
+                    dx += rLeft * 0.34f * w * (0.82f + 0.18f * ripple);
+                    dy += rLeft * 0.05f * w * ripple;
+                    crease = Math.max(crease, rLeft * w);
+                }
+                if (rRight > 0.02f && x > 0.40f) {
+                    float w = clamp((x - 0.40f) / 0.65f, 0f, 1f);
+                    dx -= rRight * 0.34f * w * (0.82f + 0.18f * ripple);
+                    dy += rRight * 0.05f * w * ripple;
+                    crease = Math.max(crease, rRight * w);
+                }
+                if (rRoof > 0.02f && y > 1.32f) {
+                    float w = clamp((y - 1.32f) / 0.55f, 0f, 1f);
+                    dy -= rRoof * 0.32f * w * (0.85f + 0.15f * ripple);
+                    dx += rRoof * 0.08f * w * ripple;
+                    crease = Math.max(crease, rRoof * w);
+                }
+                if (rHood > 0.02f && z < -0.55f && z > -2.35f && y > 0.88f && Math.abs(x) < 0.90f) {
+                    float mid = 1f - Math.abs(z + 1.45f) / 0.90f;
+                    if (mid > 0f) {
+                        dy += rHood * 0.17f * mid * mid;
+                        crease = Math.max(crease, rHood * mid * 0.8f);
+                    }
+                }
+                if (crease > 0.005f) {
+                    data[i] = x + dx;
+                    data[i + 1] = y + dy;
+                    data[i + 2] = z + dz;
+                    float shade = 1f - 0.24f * clamp(crease, 0f, 1f);
+                    data[i + 6] *= shade;
+                    data[i + 7] *= shade;
+                    data[i + 8] *= shade;
+                }
+            }
+            for (int i = 0; i < data.length; i += STRIDE * 3) {
+                float ax = data[i + STRIDE] - data[i], ay = data[i + STRIDE + 1] - data[i + 1], az = data[i + STRIDE + 2] - data[i + 2];
+                float bx = data[i + STRIDE * 2] - data[i], by = data[i + STRIDE * 2 + 1] - data[i + 1], bz = data[i + STRIDE * 2 + 2] - data[i + 2];
+                float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+                float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+                nx /= length; ny /= length; nz /= length;
+                for (int k = 0; k < 3; k++) {
+                    int j = i + k * STRIDE;
+                    data[j + 3] = nx; data[j + 4] = ny; data[j + 5] = nz;
+                }
+            }
+            if (hiddenPanelMask != 0 && panelRegions != null) {
+                for (int tri = 0, i = 0; tri < panelRegions.length; tri++, i += STRIDE * 3) {
+                    int region = panelRegions[tri];
+                    if (region < 0 || (hiddenPanelMask & (1 << region)) == 0) continue;
                     for (int vertex = 1; vertex < 3; vertex++) {
                         int j = i + vertex * STRIDE;
                         data[j] = data[i];

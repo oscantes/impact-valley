@@ -23,7 +23,48 @@ public final class SimulationSmokeTest {
         crashLocationAndEnergyMatter();
         structuralCageKeepsDamageLocalAndStable();
         repairAndRepeatRemainStable();
+        multiplayerRegionDamageAndHornBindingsWork();
         System.out.println("Simulation smoke tests passed");
+    }
+
+    private static void multiplayerRegionDamageAndHornBindingsWork() {
+        ControlBindings bindings = new ControlBindings();
+        check(ControlBindings.ACTION_COUNT == 15, "ControlBindings should include ACT_HORN");
+        check("KeyH".equals(bindings.keyCode(ControlBindings.ACT_HORN)),
+                "ACT_HORN default key should be KeyH");
+        check(bindings.gamepadButton(ControlBindings.ACT_HORN) == ControlBindings.GP_DPAD_RIGHT,
+                "ACT_HORN default gamepad button should be GP_DPAD_RIGHT");
+
+        Simulation simulation = new Simulation();
+        check(simulation.packRegionDamage() == 0, "fresh car should have zero packed region damage");
+        simulation.applyRemoteBump(0f, 14f, 18f);
+        int packed = simulation.packRegionDamage();
+        check(packed != 0, "remote impact should produce non-zero packed region damage");
+        check(simulation.car.damageEventSeq > 0, "impact should increment damageEventSeq");
+
+        RemotePlayer peer = new RemotePlayer();
+        peer.applyNetworkState("p1", "Racer",
+                5f, 1.1f, -8f, 0f, 0f, -12f,
+                0f, 0f, 0f, 0.1f, 45f,
+                2, 1, 1 << Simulation.PART_HOOD, 0.1f,
+                false, true, true, true,
+                4800f, 0.85f, 0.7f, 0.65f, 122f, packed, 3, 1);
+        check(peer.hornActive && peer.engineRunning, "extended flags should unpack cleanly");
+        check(peer.packedRegionDamage == (packed & 0x00ffffff), "packed region damage should round-trip");
+        check(peer.pendingSparkBurst == 0f, "first packet should not fire false crash sparks");
+        peer.applyNetworkState("p1", "Racer",
+                5f, 1.1f, -10f, 0f, 0f, -8f,
+                0f, 0f, 0f, 0.1f, 30f,
+                2, 1, 1 << Simulation.PART_HOOD, 0.35f,
+                true, true, false, true,
+                3200f, 0.2f, 0.2f, 0.1f, 124f, packed, 3, 2);
+        check(peer.pendingSparkBurst > 0.4f, "subsequent impactSeq jump should trigger remote sparks");
+        peer.setChatBubble("3-honk roll race!");
+        check("3-honk roll race!".equals(peer.chatBubbleText) && peer.chatBubbleSeconds > 4f,
+                "chat bubble should attach to peer");
+        peer.interpolate(5f);
+        check(peer.chatBubbleSeconds == 0f && peer.chatBubbleText.isEmpty(),
+                "chat bubble should expire cleanly");
     }
 
     private static void carResetKeepsTheWeatherAndClock() {

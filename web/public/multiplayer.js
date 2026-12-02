@@ -28,8 +28,25 @@
   var hostConn = null;
   // Roster for UI (excludes self? includes all players with isSelf flag)
   var roster = [];
-  // Reusable Float32Array to avoid per-packet GC in hot 25Hz path
-  var rxBuffer = new Float32Array(16);
+  // Reusable Float32Array to avoid per-packet GC in hot 25Hz path (24 floats, backward-compatible with 16)
+  var STATE_LEN = 24;
+  var rxBuffer = new Float32Array(STATE_LEN);
+  var rxBufferLegacy = new Float32Array(16);
+
+  var QUICK_CALLOUTS = [
+    '3-honk roll race!',
+    'Meet at Downtown',
+    'Drag Strip?',
+    'Nice save!',
+    'Watch out!',
+    'Wait up!',
+    'My bad!',
+    'GG!'
+  ];
+  var quickWheelOpen = false;
+  var quickWheelIndex = 0;
+  var chatBarOpen = false;
+  var lastChatSentMs = 0;
 
   function loadSavedName() {
     try {
@@ -103,6 +120,13 @@
         fab.textContent = 'MULTIPLAYER';
         fab.classList.remove('mp-live');
       }
+    }
+    if (document.body) {
+      document.body.classList.toggle('mp-connected', Boolean(connected));
+    }
+    if (!connected) {
+      closeQuickWheel();
+      closeChatBar();
     }
     if (lobbyView) lobbyView.style.display = connected ? 'none' : 'block';
     if (roomView) roomView.style.display = connected ? 'block' : 'none';
@@ -196,8 +220,140 @@
   function handleIncomingState(slot, peerId, name, arr) {
     if (!callbacks || !callbacks.onRemote || !arr || arr.length < 16) return;
     if (peerId === localId) return;
-    for (var i = 0; i < 16; i++) rxBuffer[i] = arr[i];
-    callbacks.onRemote(slot, peerId, name || 'Driver', rxBuffer);
+    if (arr.length >= STATE_LEN) {
+      for (var i = 0; i < STATE_LEN; i++) rxBuffer[i] = arr[i];
+      callbacks.onRemote(slot, peerId, name || 'Driver', rxBuffer);
+    } else {
+      for (var j = 0; j < 16; j++) rxBufferLegacy[j] = arr[j];
+      callbacks.onRemote(slot, peerId, name || 'Driver', rxBufferLegacy);
+    }
+  }
+
+  function sanitizeChat(raw) {
+    if (raw == null) return '';
+    return String(raw).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+  }
+
+  function appendChatLine(author, text, isSelf, isQuick, isSystem) {
+    var feed = document.getElementById('mp-chat-feed');
+    if (!feed) return;
+    var row = document.createElement('div');
+    row.className = 'mp-chat-line'
+      + (isQuick ? ' mp-chat-quick' : '')
+      + (isSystem ? ' mp-chat-sys' : '');
+    if (!isSystem && author) {
+      var who = document.createElement('span');
+      who.className = 'mp-chat-author' + (isSelf ? ' self' : '');
+      who.textContent = author + ':';
+      row.appendChild(who);
+    }
+    var body = document.createElement('span');
+    body.textContent = text;
+    row.appendChild(body);
+    feed.appendChild(row);
+    while (feed.children.length > 4) {
+      feed.removeChild(feed.firstChild);
+    }
+    setTimeout(function () {
+      row.style.opacity = '0';
+      setTimeout(function () {
+        if (row.parentNode === feed) feed.removeChild(row);
+      }, 600);
+    }, 8200);
+  }
+
+  function handleIncomingChat(slot, peerId, name, text, isQuick) {
+    var clean = sanitizeChat(text);
+    if (!clean) return;
+    var isSelf = peerId === localId;
+    appendChatLine(name || 'Driver', clean, isSelf, Boolean(isQuick), false);
+    if (!isSelf && callbacks && callbacks.onChat) {
+      callbacks.onChat(slot, name || 'Driver', clean, Boolean(isQuick));
+    }
+  }
+
+  function sendChatMessage(rawText, isQuick) {
+    if (!connected) return false;
+    var clean = sanitizeChat(rawText);
+    if (!clean) return false;
+    var now = Date.now();
+    if (now - lastChatSentMs < 420) return false;
+    lastChatSentMs = now;
+    appendChatLine(localName, clean, true, Boolean(isQuick), false);
+    var payload = {
+      t: 'chat',
+      id: localId,
+      name: localName,
+      slot: localSlot,
+      text: clean,
+      quick: Boolean(isQuick)
+    };
+    if (isHost) {
+      broadcastFromHost(payload, null);
+    } else if (hostConn && hostConn.open) {
+      try { hostConn.send(payload); } catch (_) {}
+    }
+    return true;
+  }
+
+  function renderQuickWheelFocus() {
+    var grid = document.getElementById('mp-qw-grid');
+    if (!grid) return;
+    var btns = grid.querySelectorAll('.mp-qw-btn');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('focused', i === quickWheelIndex);
+    }
+  }
+
+  function openQuickWheel() {
+    if (!connected) return;
+    closeChatBar();
+    quickWheelOpen = true;
+    var wheel = document.getElementById('mp-quick-wheel');
+    var btn = document.getElementById('mp-quick-toggle-btn');
+    if (wheel) wheel.classList.add('open');
+    if (btn) btn.classList.add('active');
+    renderQuickWheelFocus();
+  }
+
+  function closeQuickWheel() {
+    quickWheelOpen = false;
+    var wheel = document.getElementById('mp-quick-wheel');
+    var btn = document.getElementById('mp-quick-toggle-btn');
+    if (wheel) wheel.classList.remove('open');
+    if (btn) btn.classList.remove('active');
+  }
+
+  function toggleQuickWheel() {
+    if (quickWheelOpen) closeQuickWheel();
+    else openQuickWheel();
+  }
+
+  function openChatBar() {
+    if (!connected) return;
+    closeQuickWheel();
+    chatBarOpen = true;
+    var bar = document.getElementById('mp-chat-bar');
+    var input = document.getElementById('mp-chat-input');
+    var btn = document.getElementById('mp-chat-toggle-btn');
+    if (bar) bar.classList.add('open');
+    if (btn) btn.classList.add('active');
+    if (input) {
+      input.value = '';
+      setTimeout(function () { try { input.focus(); } catch (_) {} }, 10);
+    }
+  }
+
+  function closeChatBar() {
+    chatBarOpen = false;
+    var bar = document.getElementById('mp-chat-bar');
+    var input = document.getElementById('mp-chat-input');
+    var btn = document.getElementById('mp-chat-toggle-btn');
+    if (bar) bar.classList.remove('open');
+    if (btn) btn.classList.remove('active');
+    if (input && document.activeElement === input) {
+      try { input.blur(); } catch (_) {}
+    }
   }
 
   function cleanupConnection(notifyGame) {
@@ -289,6 +445,20 @@
         if (msg.t === 'hello') {
           guest.name = (msg.name || 'Driver').toString().slice(0, 14);
           broadcastRoster();
+          appendChatLine('', guest.name + ' joined the room', false, false, true);
+        } else if (msg.t === 'chat' && typeof msg.text === 'string') {
+          var cleanMsg = sanitizeChat(msg.text);
+          if (cleanMsg) {
+            handleIncomingChat(guest.slot, guest.id, guest.name, cleanMsg, Boolean(msg.quick));
+            broadcastFromHost({
+              t: 'chat',
+              id: guest.id,
+              name: guest.name,
+              slot: guest.slot,
+              text: cleanMsg,
+              quick: Boolean(msg.quick)
+            }, guest.id);
+          }
         } else if (msg.t === 's' && Array.isArray(msg.d)) {
           handleIncomingState(guest.slot, guest.id, guest.name, msg.d);
           broadcastFromHost({
@@ -313,9 +483,11 @@
       var removeGuest = function () {
         if (!guests.has(conn.peer)) return;
         var removedSlot = guest.slot;
+        var leftName = guest.name;
         guests.delete(conn.peer);
         if (callbacks && callbacks.onRemoteLeft) callbacks.onRemoteLeft(removedSlot);
-        broadcastFromHost({ t: 'left', slot: removedSlot }, null);
+        broadcastFromHost({ t: 'left', slot: removedSlot, name: leftName }, null);
+        appendChatLine('', (leftName || 'Driver') + ' left the room', false, false, true);
         broadcastRoster();
       };
       conn.on('close', removeGuest);
@@ -403,6 +575,9 @@
           handleIncomingState(msg.slot, msg.id, msg.name, msg.d);
         } else if (msg.t === 'left') {
           if (callbacks && callbacks.onRemoteLeft) callbacks.onRemoteLeft(msg.slot);
+          if (msg.name) appendChatLine('', msg.name + ' left the room', false, false, true);
+        } else if (msg.t === 'chat' && typeof msg.text === 'string') {
+          handleIncomingChat(msg.slot, msg.id, msg.name, msg.text, Boolean(msg.quick));
         } else if (msg.t === 'w' && typeof msg.sec === 'number') {
           if (callbacks && callbacks.onWeather) callbacks.onWeather(msg.sec);
         } else if (msg.t === 'bump') {
@@ -441,11 +616,15 @@
 
   window.__ivmMpSendState = function (float32Arr) {
     if (!connected || !float32Arr) return;
-    var arr = new Array(16);
-    for (var i = 0; i < 16; i++) {
+    var len = Math.min(STATE_LEN, float32Arr.length);
+    var arr = new Array(len);
+    for (var i = 0; i < len; i++) {
       var val = float32Arr[i];
-      // Quantize floats to 3 decimals for compact JSON packets
-      arr[i] = i >= 11 ? Math.round(val * 1000) / 1000 : Math.round(val * 1000) / 1000;
+      if (i === 11 || i === 12 || i === 13 || i === 15 || i === 21 || i === 22 || i === 23) {
+        arr[i] = Math.round(val);
+      } else {
+        arr[i] = Math.round(val * 1000) / 1000;
+      }
     }
     if (isHost) {
       if (guests.size === 0) return;
@@ -453,6 +632,36 @@
     } else if (hostConn && hostConn.open) {
       try { hostConn.send({ t: 's', d: arr }); } catch (_) {}
     }
+  };
+
+  window.__ivmMpSendChat = function (text, isQuick) {
+    return sendChatMessage(text, Boolean(isQuick));
+  };
+
+  // Gamepad Quick-Chat Wheel controls (GP_A=0, GP_B=1, LEFT=9, RIGHT=10, DOWN=11, UP=13)
+  window.__ivmMpGamepadQuickChat = function (button) {
+    if (!connected) return false;
+    if (!quickWheelOpen) {
+      if (button === 13) {
+        openQuickWheel();
+        return true;
+      }
+      return false;
+    }
+    if (button === 0) {
+      sendChatMessage(QUICK_CALLOUTS[quickWheelIndex], true);
+      closeQuickWheel();
+      return true;
+    }
+    if (button === 1) {
+      closeQuickWheel();
+      return true;
+    }
+    if (button === 9) { quickWheelIndex = quickWheelIndex ^ 1; renderQuickWheelFocus(); return true; }
+    if (button === 10) { quickWheelIndex = quickWheelIndex ^ 1; renderQuickWheelFocus(); return true; }
+    if (button === 13) { quickWheelIndex = (quickWheelIndex + 6) % 8; renderQuickWheelFocus(); return true; }
+    if (button === 11) { quickWheelIndex = (quickWheelIndex + 2) % 8; renderQuickWheelFocus(); return true; }
+    return true;
   };
 
   window.__ivmMpSendBump = function (targetPeerId, dvx, dvz, imp) {
@@ -484,6 +693,91 @@
     var copyBtn = document.getElementById('mp-copy-btn');
     var leaveBtn = document.getElementById('mp-leave-btn');
     var trafficCheckbox = document.getElementById('mp-traffic-toggle');
+    var quickToggleBtn = document.getElementById('mp-quick-toggle-btn');
+    var chatToggleBtn = document.getElementById('mp-chat-toggle-btn');
+    var chatInput = document.getElementById('mp-chat-input');
+    var chatSendBtn = document.getElementById('mp-chat-send-btn');
+    var qwGrid = document.getElementById('mp-qw-grid');
+
+    if (qwGrid && qwGrid.children.length === 0) {
+      for (var q = 0; q < QUICK_CALLOUTS.length; q++) {
+        (function (idx) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'mp-qw-btn';
+          btn.innerHTML = '<span class="mp-qw-num">' + (idx + 1) + '</span><span></span>';
+          btn.lastChild.textContent = QUICK_CALLOUTS[idx];
+          btn.addEventListener('click', function () {
+            sendChatMessage(QUICK_CALLOUTS[idx], true);
+            closeQuickWheel();
+          });
+          qwGrid.appendChild(btn);
+        })(q);
+      }
+    }
+    if (quickToggleBtn) {
+      quickToggleBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        toggleQuickWheel();
+      });
+    }
+    if (chatToggleBtn) {
+      chatToggleBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        if (chatBarOpen) closeChatBar();
+        else openChatBar();
+      });
+    }
+    var submitChatInput = function () {
+      if (!chatInput) return;
+      var text = sanitizeChat(chatInput.value);
+      if (text) sendChatMessage(text, false);
+      closeChatBar();
+    };
+    if (chatSendBtn) {
+      chatSendBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        submitChatInput();
+      });
+    }
+    if (chatInput) {
+      chatInput.addEventListener('keydown', function (ev) {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          submitChatInput();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeChatBar();
+        }
+      });
+    }
+    window.addEventListener('keydown', function (ev) {
+      if (!connected || !document.body || !document.body.classList.contains('driving')) return;
+      var tag = document.activeElement ? document.activeElement.tagName : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (ev.code === 'KeyG' && !ev.repeat && !ev.ctrlKey && !ev.altKey) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        toggleQuickWheel();
+      } else if (ev.code === 'Enter' && !ev.repeat) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        openChatBar();
+      } else if (quickWheelOpen) {
+        if (ev.code === 'Escape') {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          closeQuickWheel();
+        } else if (ev.key >= '1' && ev.key <= '8') {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          var idx = parseInt(ev.key, 10) - 1;
+          sendChatMessage(QUICK_CALLOUTS[idx], true);
+          closeQuickWheel();
+        }
+      }
+    }, true);
 
     if (nameInput) nameInput.value = localName;
     if (fab) fab.addEventListener('click', openModal);

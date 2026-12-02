@@ -284,6 +284,10 @@ public final class HudOverlay {
     private final float[] remoteMapCoordinates = new float[RemotePlayer.MAX_REMOTE_PLAYERS * 3];
     private final String[] remoteNames = new String[RemotePlayer.MAX_REMOTE_PLAYERS];
     private final boolean[] remoteActive = new boolean[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final boolean[] remoteHorn = new boolean[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final String[] remoteChatText = new String[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final float[] remoteChatSeconds = new float[RemotePlayer.MAX_REMOTE_PLAYERS];
+    private final float[] remoteInterpPose = new float[3];
     private final float[] projectedTag = new float[2];
     private static final int LIME = UiCanvas.rgb(82, 242, 155);
     private float tiltSteer;
@@ -2152,9 +2156,9 @@ public final class HudOverlay {
             label(canvas, camLabel, w * 0.50f, 61f,
                     20f, camColor, faceBold, UiCanvas.ALIGN_CENTER);
         }
-        drawHudTopPill(canvas, 396f, 122f, "MAP", CYAN);
-        drawHudTopPill(canvas, 530f, 132f, "VIEW", CYAN);
-        drawHudHornTopPill(canvas, 674f, 120f);
+        drawHudTopPill(canvas, 396f, 118f, "MAP", CYAN);
+        drawHudTopPill(canvas, 526f, 154f, "RESET VIEW", CYAN);
+        drawHudHornTopPill(canvas, 692f, 106f);
         drawHudTopPill(canvas, w - 940f, 142f, "REPLAY", CYAN);
         drawHudTopPill(canvas, w - 786f, 142f, "REPAIR", CYAN);
         drawHudResetTopPill(canvas, w - 632f, 142f);
@@ -2233,6 +2237,9 @@ public final class HudOverlay {
                     remoteMapCoordinates[i * 3 + 1] = remote.y;
                     remoteMapCoordinates[i * 3 + 2] = remote.z;
                     remoteNames[i] = remote.name;
+                    remoteHorn[i] = remote.hornActive;
+                    remoteChatText[i] = remote.chatBubbleText;
+                    remoteChatSeconds[i] = remote.chatBubbleSeconds;
                 }
             }
         }
@@ -2670,23 +2677,50 @@ public final class HudOverlay {
                                       float carX, float carZ) {
         for (int i = 0; i < remoteActive.length; i++) {
             if (!remoteActive[i]) continue;
-            float rx = remoteMapCoordinates[i * 3];
-            float ry = remoteMapCoordinates[i * 3 + 1];
-            float rz = remoteMapCoordinates[i * 3 + 2];
+            float rx, ry, rz;
+            if (renderer.renderedRemotePose(i, remoteInterpPose)) {
+                rx = remoteInterpPose[0];
+                ry = remoteInterpPose[1];
+                rz = remoteInterpPose[2];
+            } else {
+                rx = remoteMapCoordinates[i * 3];
+                ry = remoteMapCoordinates[i * 3 + 1];
+                rz = remoteMapCoordinates[i * 3 + 2];
+            }
             float dist = (float) Math.hypot(rx - carX, rz - carZ);
             if (dist > 420f) continue;
             if (!renderer.projectWorldToScreen(rx, ry + 1.48f, rz, projectedTag)) continue;
             float sx = projectedTag[0] * w;
             float sy = projectedTag[1] * h;
             if (sx < 60f || sx > w - 60f || sy < 118f || sy > h - 80f) continue;
+            boolean honking = remoteHorn[i];
             String tag = remoteNames[i] == null ? "Driver" : remoteNames[i];
             if (dist >= 18f) tag = tag + "  " + Math.round(dist) + "M";
+            if (honking) tag = tag + "  (( ))";
             float pillHalf = Math.max(62f, tag.length() * 6.8f + 18f);
             round(canvas, sx - pillHalf, sy - 34f, sx + pillHalf, sy - 2f,
-                    12f, UiCanvas.argb(182, 6, 23, 31));
+                    12f, honking ? UiCanvas.argb(215, 72, 42, 10) : UiCanvas.argb(182, 6, 23, 31));
             strokeRound(canvas, sx - pillHalf, sy - 34f, sx + pillHalf, sy - 2f,
-                    12f, LIME, 2f);
-            label(canvas, tag, sx, sy - 11f, 20f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+                    12f, honking ? ORANGE : LIME, honking ? 2.5f : 2f);
+            label(canvas, tag, sx, sy - 11f, 20f, honking ? ORANGE : WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+
+            String bubble = remoteChatText[i];
+            float bubbleTime = remoteChatSeconds[i];
+            if (bubble != null && !bubble.isEmpty() && bubbleTime > 0f) {
+                float alpha = clamp(bubbleTime / 0.7f, 0f, 1f);
+                int bgA = Math.round(215f * alpha);
+                int borderA = Math.round(230f * alpha);
+                int textA = Math.round(255f * alpha);
+                float bHalf = Math.max(82f, Math.min(280f, bubble.length() * 6.4f + 22f));
+                float bTop = sy - 76f;
+                float bBot = sy - 41f;
+                round(canvas, sx - bHalf, bTop, sx + bHalf, bBot,
+                        13f, UiCanvas.argb(bgA, 8, 30, 42));
+                strokeRound(canvas, sx - bHalf, bTop, sx + bHalf, bBot,
+                        13f, UiCanvas.argb(borderA, 45, 216, 222), 1.8f);
+                label(canvas, bubble, sx, bBot - 10f, 18.5f,
+                        UiCanvas.argb(textA, 236, 247, 249), faceBold, UiCanvas.ALIGN_CENTER);
+            }
         }
     }
 
@@ -3578,9 +3612,9 @@ public final class HudOverlay {
         float w = canvasWidth;
         float h = canvasHeight;
         if (y >= 16f && y <= 92f) {
-            if (between(x, 396f, 518f)) { menuClick(); actions.onMapRequested(); return; }
-            if (between(x, 530f, 662f)) { menuClick(); actions.onCameraViewReset(); return; }
-            if (between(x, 674f, 794f)) {
+            if (between(x, 396f, 514f)) { menuClick(); actions.onMapRequested(); return; }
+            if (between(x, 526f, 680f)) { menuClick(); actions.onCameraViewReset(); return; }
+            if (between(x, 692f, 798f)) {
                 boolean firstPress = !hasRole(ROLE_HORN);
                 pointers.put(id, ROLE_HORN);
                 if (firstPress) actions.onHornButtonChanged(true);

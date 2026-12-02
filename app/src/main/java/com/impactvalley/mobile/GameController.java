@@ -44,6 +44,7 @@ public final class GameController implements HudOverlay.Actions {
         default void onHapticImpact(float strength) { }
         default void onTiltModeSelected() { }
         default void onControlModeChanged(int mode) { }
+        default boolean onGamepadQuickChat(int button) { return false; }
     }
 
     private static final float FIXED_STEP = 1f / 60f;
@@ -542,6 +543,9 @@ public final class GameController implements HudOverlay.Actions {
         }
         if (button == GP_START) {
             onMenuRequested();
+            return true;
+        }
+        if (host.onGamepadQuickChat(button)) {
             return true;
         }
         int action = bindings.actionForGamepad(button);

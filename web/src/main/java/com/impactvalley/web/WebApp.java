@@ -335,6 +335,11 @@ public final class WebApp implements GameController.Host {
     }
 
     @Override
+    public boolean onGamepadQuickChat(int button) {
+        return multiplayer != null && multiplayer.onGamepadQuickChat(button);
+    }
+
+    @Override
     public void requestRender() {
         this.glDirty = true;
     }

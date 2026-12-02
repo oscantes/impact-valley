@@ -28,7 +28,12 @@ public final class WebMultiplayerBridge {
                 this::onRemoteLeft,
                 this::onRemoteBump,
                 this::onWeatherSync,
-                this::onTeleportRequest);
+                this::onTeleportRequest,
+                this::onRemoteChat);
+    }
+
+    public boolean onGamepadQuickChat(int button) {
+        return jsIsConnected() && jsHandleGamepadQuickChat(button);
     }
 
     public void tick(double nowMs) {
@@ -148,6 +153,10 @@ public final class WebMultiplayerBridge {
         controller.teleportToRemotePlayer(slot);
     }
 
+    private void onRemoteChat(int slot, String name, String text, boolean isQuick) {
+        controller.setRemotePlayerChatBubble(slot, text);
+    }
+
     @JSFunctor interface EnterCallback extends JSObject { void run(int slot, boolean suppressTraffic); }
     @JSFunctor interface VoidCallback extends JSObject { void run(); }
     @JSFunctor interface BoolCallback extends JSObject { void run(boolean value); }
@@ -157,13 +166,16 @@ public final class WebMultiplayerBridge {
     @JSFunctor interface IntCallback extends JSObject { void run(int slot); }
     @JSFunctor interface BumpCallback extends JSObject { void run(float dvx, float dvz, float imp); }
     @JSFunctor interface DoubleCallback extends JSObject { void run(double sec); }
+    @JSFunctor interface ChatCallback extends JSObject {
+        void run(int slot, String name, String text, boolean isQuick);
+    }
 
     @JSBody(params = {"onEnter", "onLeave", "onTraffic", "onRemote", "onRemoteLeft",
-                      "onBump", "onWeather", "onTeleport"},
+                      "onBump", "onWeather", "onTeleport", "onChat"},
             script = "if (window.__ivmMpBind) window.__ivmMpBind({"
                     + "onEnter: onEnter, onLeave: onLeave, onTraffic: onTraffic,"
                     + "onRemote: onRemote, onRemoteLeft: onRemoteLeft,"
-                    + "onBump: onBump, onWeather: onWeather, onTeleport: onTeleport"
+                    + "onBump: onBump, onWeather: onWeather, onTeleport: onTeleport, onChat: onChat"
                     + "});")
     private static native void jsBind(EnterCallback onEnter,
                                       VoidCallback onLeave,
@@ -172,7 +184,12 @@ public final class WebMultiplayerBridge {
                                       IntCallback onRemoteLeft,
                                       BumpCallback onBump,
                                       DoubleCallback onWeather,
-                                      IntCallback onTeleport);
+                                      IntCallback onTeleport,
+                                      ChatCallback onChat);
+
+    @JSBody(params = {"button"},
+            script = "return Boolean(window.__ivmMpGamepadQuickChat && window.__ivmMpGamepadQuickChat(button));")
+    private static native boolean jsHandleGamepadQuickChat(int button);
 
     @JSBody(script = "return Boolean(window.__ivmMpConnected && window.__ivmMpConnected());")
     private static native boolean jsIsConnected();
