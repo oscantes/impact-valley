@@ -19,7 +19,26 @@ public final class VehicleSetupTest {
         hardBrakingStaysStableAndCounterSteerCatchesDrift();
         fastSTurnWithoutBrakingStaysComposedAndSetupParametersTunePhysics();
         combinedSlipBrakingAndAbsOutperformLockupAndRespondToBias();
+        carsAccelerateCleanlyOnDryAndWetGrass();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void carsAccelerateCleanlyOnDryAndWetGrass() {
+        Simulation sim = new Simulation();
+        sim.selectVehicle(2);
+        sim.car.upgradeTires = TireModel.COMPOUND_RACE_SLICK;
+        for (Simulation.TrafficCar traffic : sim.trafficCars) traffic.active = false;
+        RoadNetwork.setActiveMap(RoadNetwork.MAP_IMPACT_VALLEY);
+        sim.car.x = 60f;
+        sim.car.z = 1100f;
+        sim.car.y = Simulation.terrainHeight(60f, 1100f) + 1.075f;
+        sim.weather.step(340f);
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        for (int i = 0; i < 360; i++) sim.step(1f / 60f, controls);
+        check(sim.car.speedKmh > 40f,
+                "even race-slick coupe on wet grass should accelerate cleanly (> 40 km/h in 6s): "
+                        + sim.car.speedKmh);
     }
 
     private static void combinedSlipBrakingAndAbsOutperformLockupAndRespondToBias() {

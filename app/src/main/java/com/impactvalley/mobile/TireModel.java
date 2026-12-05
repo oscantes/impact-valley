@@ -40,7 +40,7 @@ final class TireModel {
             1.00f, 1.30f, 0.92f, 0.80f, 0.68f, 0.58f
     };
     private static final float[] COMPOUND_GRASS_SCALE = {
-            1.00f, 1.34f, 0.90f, 0.78f, 0.66f, 0.56f
+            1.02f, 1.34f, 0.96f, 0.88f, 0.79f, 0.72f
     };
     private static final float[] COMPOUND_STIFFNESS = {
             0.95f, 0.88f, 1.08f, 1.18f, 1.28f, 1.38f

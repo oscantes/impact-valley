@@ -202,7 +202,7 @@ public final class WeatherSystem {
         }
         if (surface == RoadNetwork.SURFACE_GRAVEL)
             return clamp(1f - .17f * gravelWetness, .78f, 1f);
-        return clamp(1f - .25f * grassWetness, .69f, 1f);
+        return clamp(1f - .16f * grassWetness, .80f, 1f);
     }
 
     /** A fast spatial blend for road shoulders where materials overlap. */

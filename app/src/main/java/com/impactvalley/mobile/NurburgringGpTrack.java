@@ -26,7 +26,7 @@ public final class NurburgringGpTrack {
     public static final float KERB_GRIP = 0.96f;
     public static final float RUNOFF_GRIP = 1.04f;
     public static final float GRAVEL_TRAP_GRIP = 0.72f;
-    public static final float GRASS_GRIP = 0.62f;
+    public static final float GRASS_GRIP = 0.70f;
 
     public static final float KERB_WIDTH = 1.35f;
     private static final float KERB_RIPPLE_PERIOD = 1.55f;

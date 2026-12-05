@@ -85,7 +85,7 @@ public final class RoadNetwork {
 
     private static final float ASPHALT_GRIP = 1.07f;
     private static final float GRAVEL_GRIP = .86f;
-    private static final float GRASS_GRIP = .65f;
+    private static final float GRASS_GRIP = .74f;
     private static final float SHOULDER_BLEND = 2.5f;
     private static final float TERRAIN_BLEND = 7f;
     private static final float BRIDGE_HALF_WIDTH = 5.2f;
