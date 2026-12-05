@@ -186,6 +186,8 @@ public final class GameController implements HudOverlay.Actions {
                         VehicleSetup.STOCK_LSD_LOCK_PCT),
                 preferences.getInt("arb_balance_pct",
                         VehicleSetup.STOCK_ARB_BALANCE_PCT),
+                preferences.getInt("max_steer_angle_deg",
+                        VehicleSetup.STOCK_STEER_ANGLE_DEG),
                 preferences.getBoolean("abs_enabled", true),
                 preferences.getBoolean("traction_control_enabled", true),
                 preferences.getBoolean("stability_control_enabled", true));
@@ -194,6 +196,7 @@ public final class GameController implements HudOverlay.Actions {
                 vehicleSetup.brakeBiasFrontPct,
                 vehicleSetup.lsdLockPct,
                 vehicleSetup.arbBalancePct,
+                vehicleSetup.maxSteerAngleDeg,
                 vehicleSetup.absEnabled,
                 vehicleSetup.tractionControlEnabled,
                 vehicleSetup.stabilityControlEnabled);
@@ -321,6 +324,7 @@ public final class GameController implements HudOverlay.Actions {
                         preferences.getInt(key + "brake_bias", VehicleSetup.STOCK_BRAKE_BIAS_PCT),
                         preferences.getInt(key + "lsd_lock", VehicleSetup.STOCK_LSD_LOCK_PCT),
                         preferences.getInt(key + "arb_balance", VehicleSetup.STOCK_ARB_BALANCE_PCT),
+                        preferences.getInt(key + "max_steer_angle", VehicleSetup.STOCK_STEER_ANGLE_DEG),
                         preferences.getBoolean(key + "abs", true),
                         preferences.getBoolean(key + "tc", true),
                         preferences.getBoolean(key + "esc", true),
@@ -344,6 +348,7 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt(key + "brake_bias", preset.brakeBiasFrontPct);
         preferences.putInt(key + "lsd_lock", preset.lsdLockPct);
         preferences.putInt(key + "arb_balance", preset.arbBalancePct);
+        preferences.putInt(key + "max_steer_angle", preset.maxSteerAngleDeg);
         preferences.putBoolean(key + "abs", preset.abs);
         preferences.putBoolean(key + "tc", preset.tractionControl);
         preferences.putBoolean(key + "esc", preset.stabilityControl);
@@ -748,9 +753,9 @@ public final class GameController implements HudOverlay.Actions {
     private float shapedGamepadSteer() {
         float mag = Math.abs(gpSteer);
         if (mag <= 0.0001f) return 0f;
-        // Progressive BeamNG-style stick curve: fine center precision at moderate
-        // steering sensitivity while still reaching full steering authority cleanly.
-        float exponent = 2.15f - 1.15f * overlay.getSteeringSensitivity();
+        // Progressive BeamNG-style stick curve: smooth fine control around center
+        // at highway speeds (150+ km/h) while still reaching full lock cleanly.
+        float exponent = 2.85f - 1.45f * overlay.getSteeringSensitivity();
         float shaped = (float) Math.pow(mag, exponent);
         return gpSteer < 0f ? -shaped : shaped;
     }
@@ -1870,6 +1875,17 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     @Override
+    public void onMaxSteerAngleChanged(int angleDeg) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int angle = vehicleSetup.setMaxSteerAngleDeg(angleDeg);
+            vehicleSetup.applyHandling(simulation.car);
+            preferences.putInt("max_steer_angle_deg", angle);
+            preferences.flush();
+        }
+    }
+
+    @Override
     public void onResetSetupHandlingRequested() {
         setActivePresetSlot(-1);
         synchronized (simulation) {
@@ -1881,6 +1897,7 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("brake_bias_front_pct", vehicleSetup.brakeBiasFrontPct);
         preferences.putInt("lsd_lock_pct", vehicleSetup.lsdLockPct);
         preferences.putInt("arb_balance_pct", vehicleSetup.arbBalancePct);
+        preferences.putInt("max_steer_angle_deg", vehicleSetup.maxSteerAngleDeg);
         preferences.flush();
     }
 
@@ -2290,6 +2307,7 @@ public final class GameController implements HudOverlay.Actions {
             vehicleSetup.brakeBiasFrontPct = preset.brakeBiasFrontPct;
             vehicleSetup.lsdLockPct = preset.lsdLockPct;
             vehicleSetup.arbBalancePct = preset.arbBalancePct;
+            vehicleSetup.maxSteerAngleDeg = preset.maxSteerAngleDeg;
             vehicleSetup.absEnabled = preset.abs;
             vehicleSetup.tractionControlEnabled = preset.tractionControl;
             vehicleSetup.stabilityControlEnabled = preset.stabilityControl;
@@ -2302,6 +2320,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setUpgradeLevels(preset.upgrades);
         overlay.setVehicleSetup(preset.frontPressureKpa, preset.rearPressureKpa,
                 preset.brakeBiasFrontPct, preset.lsdLockPct, preset.arbBalancePct,
+                preset.maxSteerAngleDeg,
                 preset.abs, preset.tractionControl, preset.stabilityControl);
         preferences.putInt("paint", preset.paint);
         preferences.putInt("front_cold_pressure_kpa", preset.frontPressureKpa);
@@ -2309,6 +2328,7 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("brake_bias_front_pct", preset.brakeBiasFrontPct);
         preferences.putInt("lsd_lock_pct", preset.lsdLockPct);
         preferences.putInt("arb_balance_pct", preset.arbBalancePct);
+        preferences.putInt("max_steer_angle_deg", preset.maxSteerAngleDeg);
         preferences.putBoolean("abs_enabled", preset.abs);
         preferences.putBoolean("traction_control_enabled", preset.tractionControl);
         preferences.putBoolean("stability_control_enabled", preset.stabilityControl);

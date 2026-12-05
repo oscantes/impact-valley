@@ -338,6 +338,7 @@ public final class Simulation {
         public float brakeBiasFront = 0.75f;
         public float lsdLock = 0.40f;
         public float arbBalance = 0.10f;
+        public float maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
         /** 0 = direct full-lock steering at all speeds; 1 = maximum grip-limited speed damping. */
         public float speedSensitiveSteering = 1f;
         /** True when the handbrake was pulled while standing still to hold the car parked. */
@@ -1431,7 +1432,9 @@ public final class Simulation {
         }
         roadControlGrip *= tireControlGrip * .25f;
         int steeringLevel = upgradeLevel(car.upgradeSteering);
-        float parkingSteerLimit = 0.58f * spec.steer
+        float maxSteerRad = (float) Math.toRadians(clamp(finite(car.maxSteerAngleDeg),
+                VehicleSetup.MIN_STEER_ANGLE_DEG, VehicleSetup.MAX_STEER_ANGLE_DEG));
+        float parkingSteerLimit = maxSteerRad * spec.steer
                 * (1f + 0.03f * steeringLevel);
         // Bound road-wheel lock cleanly with speed using a stable reference grip
         // (avoiding sudden curb/puddle steering yanks) plus realistic tire slip-angle
@@ -1487,7 +1490,22 @@ public final class Simulation {
         float steerLimit = car.smoothedSteerLimit;
         float steerTarget = clamp(steerInput * steerLimit + car.steeringBias,
                 -steerLimit, steerLimit);
-        float steerResponse = (6.8f / (1f + speed * 0.012f) + 8.5f * counterBlend)
+        // Natural caster / pneumatic-trail self-alignment: when the driver eases off
+        // the stick during a slide at speed, the front wheels naturally align partially
+        // with the velocity vector instead of lingering into a tank-slapper.
+        if (speed > 8f && absSideslip > 0.025f && handbrake < 0.2f) {
+            float releaseWeight = clamp(1f - Math.abs(steerInput) * 1.4f, 0f, 1f);
+            float casterAssist = clamp(bodySideslip * 0.42f, -steerLimit, steerLimit)
+                    * smoothstep(8f, 20f, speed) * releaseWeight;
+            steerTarget = clamp(steerTarget + casterAssist, -steerLimit, steerLimit);
+        }
+        // Asymmetric steering rate: turning further into a corner at high speed is
+        // calm and progressive, while unwinding toward center or reversing through
+        // zero is fast so the wheel never lags behind into an opposite-way snap.
+        boolean unwinding = Math.abs(steerTarget) < Math.abs(car.steerAngle) - 0.002f
+                || (steerTarget * car.steerAngle < -0.0001f);
+        float baseTurnRate = 5.2f / (1f + speed * 0.016f);
+        float steerResponse = ((unwinding ? 12.5f : baseTurnRate) + 5.5f * counterBlend)
                 * (1f + 0.10f * steeringLevel);
         car.steerAngle += (steerTarget - car.steerAngle)
                 * Math.min(1f, dt * steerResponse);

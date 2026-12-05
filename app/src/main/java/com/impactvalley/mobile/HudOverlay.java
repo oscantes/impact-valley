@@ -48,6 +48,7 @@ public final class HudOverlay {
         void onBrakeBiasChanged(int frontPercent);
         void onLsdLockChanged(int lockPercent);
         void onArbBalanceChanged(int balancePercent);
+        void onMaxSteerAngleChanged(int angleDeg);
         void onResetSetupHandlingRequested();
         void onAbsChanged(boolean enabled);
         void onTractionControlChanged(boolean enabled);
@@ -373,6 +374,7 @@ public final class HudOverlay {
     private int brakeBiasFrontPct = VehicleSetup.STOCK_BRAKE_BIAS_PCT;
     private int lsdLockPct = VehicleSetup.STOCK_LSD_LOCK_PCT;
     private int arbBalancePct = VehicleSetup.STOCK_ARB_BALANCE_PCT;
+    private int maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
     private boolean absEnabled = true;
     private boolean tractionControlEnabled = true;
     private boolean stabilityControlEnabled = true;
@@ -952,6 +954,7 @@ public final class HudOverlay {
 
     public void setVehicleSetup(int frontColdPressureKpa, int rearColdPressureKpa,
                                 int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+                                int maxSteerAngleDeg,
                                 boolean absEnabled, boolean tractionControlEnabled,
                                 boolean stabilityControlEnabled) {
         this.frontColdPressureKpa = VehicleSetup.normalizePressure(frontColdPressureKpa);
@@ -959,6 +962,7 @@ public final class HudOverlay {
         this.brakeBiasFrontPct = VehicleSetup.normalizeBrakeBias(brakeBiasFrontPct);
         this.lsdLockPct = VehicleSetup.normalizeLsdLock(lsdLockPct);
         this.arbBalancePct = VehicleSetup.normalizeArbBalance(arbBalancePct);
+        this.maxSteerAngleDeg = VehicleSetup.normalizeSteerAngle(maxSteerAngleDeg);
         this.absEnabled = absEnabled;
         this.tractionControlEnabled = tractionControlEnabled;
         this.stabilityControlEnabled = stabilityControlEnabled;
@@ -1016,6 +1020,16 @@ public final class HudOverlay {
         invalidate();
     }
 
+    private void changeMaxSteerAngle(int stepDirection) {
+        int next = VehicleSetup.normalizeSteerAngle(maxSteerAngleDeg
+                + stepDirection * VehicleSetup.STEER_ANGLE_STEP_DEG);
+        if (next == maxSteerAngleDeg) return;
+        menuClick();
+        maxSteerAngleDeg = next;
+        actions.onMaxSteerAngleChanged(next);
+        invalidate();
+    }
+
     private void resetSetupHandling() {
         menuClick();
         frontColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
@@ -1023,6 +1037,7 @@ public final class HudOverlay {
         brakeBiasFrontPct = VehicleSetup.STOCK_BRAKE_BIAS_PCT;
         lsdLockPct = VehicleSetup.STOCK_LSD_LOCK_PCT;
         arbBalancePct = VehicleSetup.STOCK_ARB_BALANCE_PCT;
+        maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
         actions.onResetSetupHandlingRequested();
         invalidate();
     }
@@ -1607,37 +1622,37 @@ public final class HudOverlay {
     private void drawSetup(UiCanvas canvas) {
         label(canvas, "VEHICLE SETUP", 92f, 212f, 64f, WHITE,
                 faceNarrow, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Tune tires, brake bias, LSD lock, anti-roll balance, transmission, and assists.",
+        label(canvas, "Tune tires, steering angle, brake bias, LSD, anti-roll, transmission, and assists.",
                 96f, 250f, 22f, MUTED, face, UiCanvas.ALIGN_LEFT);
         round(canvas, 90f, 276f, canvasWidth - 90f, 928f, 30f, PANEL_SOFT);
 
         float[] live = simulation.car.tires.pressureKpa;
         int compound = TireModel.normalizeCompound(upgradeLevels[1]);
-        drawSetupRow(canvas, 294f, "TIRE COMPOUND",
+        drawSetupRow(canvas, 288f, "TIRE COMPOUND",
                 TireModel.compoundDescription(compound),
                 TireModel.compoundShortName(compound),
                 compound > 0,
                 compound < TireModel.COMPOUND_COUNT - 1);
-        drawSetupRow(canvas, 394f, "FRONT TIRE",
+        drawSetupRow(canvas, 374f, "FRONT TIRE",
                 "LIVE " + Math.round(live[0]) + " / " + Math.round(live[1])
                         + " KPA · 230–250 OPTIMAL",
                 frontColdPressureKpa + " KPA",
                 frontColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
                 frontColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
-        drawSetupRow(canvas, 494f, "REAR TIRE",
+        drawSetupRow(canvas, 460f, "REAR TIRE",
                 "LIVE " + Math.round(live[2]) + " / " + Math.round(live[3])
                         + " KPA · 230–250 OPTIMAL",
                 rearColdPressureKpa + " KPA",
                 rearColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
                 rearColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
-        drawSetupRow(canvas, 594f, "BRAKE BIAS",
+        drawSetupRow(canvas, 546f, "BRAKE BIAS",
                 "Higher = stable understeer · Lower = trail-brake rotation",
                 brakeBiasFrontPct + "% FRONT",
                 brakeBiasFrontPct > VehicleSetup.MIN_BRAKE_BIAS_PCT,
                 brakeBiasFrontPct < VehicleSetup.MAX_BRAKE_BIAS_PCT);
         String lsdLabel = lsdLockPct == 0 ? "0% OPEN"
                 : lsdLockPct >= 100 ? "100% LOCKED" : lsdLockPct + "% LSD";
-        drawSetupRow(canvas, 694f, "LSD LOCK",
+        drawSetupRow(canvas, 632f, "LSD LOCK",
                 "Open = smooth turn-in · High = drift rear lock",
                 lsdLabel,
                 lsdLockPct > VehicleSetup.MIN_LSD_LOCK_PCT,
@@ -1645,11 +1660,16 @@ public final class HudOverlay {
         String arbLabel = arbBalancePct == 0 ? "NEUTRAL"
                 : arbBalancePct > 0 ? "+" + arbBalancePct + "% FRONT"
                 : "+" + (-arbBalancePct) + "% REAR";
-        drawSetupRow(canvas, 794f, "ARB BALANCE",
+        drawSetupRow(canvas, 718f, "ARB BALANCE",
                 "Front = stable understeer · Rear = sharper rotation",
                 arbLabel,
                 arbBalancePct > VehicleSetup.MIN_ARB_BALANCE_PCT,
                 arbBalancePct < VehicleSetup.MAX_ARB_BALANCE_PCT);
+        drawSetupRow(canvas, 804f, "STEERING ANGLE",
+                "Lower = calm high-speed control · Higher = tighter drift lock",
+                maxSteerAngleDeg + "° LOCK",
+                maxSteerAngleDeg > VehicleSetup.MIN_STEER_ANGLE_DEG,
+                maxSteerAngleDeg < VehicleSetup.MAX_STEER_ANGLE_DEG);
         label(canvas, "Setup persists through reset, repair, vehicle switches, and presets.",
                 132f, 912f, 19f, CYAN, face, UiCanvas.ALIGN_LEFT);
 
@@ -1699,15 +1719,15 @@ public final class HudOverlay {
     private void drawSetupRow(UiCanvas canvas, float top, String title,
                               String subtitle, String value,
                               boolean canDecrease, boolean canIncrease) {
-        round(canvas, 126f, top, 1140f, top + 92f, 18f, PANEL);
-        label(canvas, title, 156f, top + 36f, 24f, WHITE,
+        round(canvas, 126f, top, 1140f, top + 80f, 16f, PANEL);
+        label(canvas, title, 156f, top + 32f, 23f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, subtitle, 156f, top + 69f, 17f, MUTED,
+        label(canvas, subtitle, 156f, top + 62f, 16f, MUTED,
                 face, UiCanvas.ALIGN_LEFT);
-        label(canvas, value, 776f, top + 56f, 26f, CYAN,
+        label(canvas, value, 776f, top + 49f, 25f, CYAN,
                 faceBold, UiCanvas.ALIGN_RIGHT);
-        pill(canvas, 804f, top + 14f, 934f, top + 78f, "−", canDecrease);
-        pill(canvas, 962f, top + 14f, 1092f, top + 78f, "+", canIncrease);
+        pill(canvas, 804f, top + 10f, 934f, top + 70f, "−", canDecrease);
+        pill(canvas, 962f, top + 10f, 1092f, top + 70f, "+", canIncrease);
     }
 
     private void drawUpgrades(UiCanvas canvas) {
@@ -5677,18 +5697,20 @@ public final class HudOverlay {
             float btnR = w - 158f;
             float midX = (btnL + btnR) * 0.5f;
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) { menuClick(); closeSetup(); }
-            else if (in(x, y, 804f, 308f, 934f, 372f)) changeTireCompound(-1);
-            else if (in(x, y, 962f, 308f, 1092f, 372f)) changeTireCompound(1);
-            else if (in(x, y, 804f, 408f, 934f, 472f)) changePressure(0, -1);
-            else if (in(x, y, 962f, 408f, 1092f, 472f)) changePressure(0, 1);
-            else if (in(x, y, 804f, 508f, 934f, 572f)) changePressure(1, -1);
-            else if (in(x, y, 962f, 508f, 1092f, 572f)) changePressure(1, 1);
-            else if (in(x, y, 804f, 608f, 934f, 672f)) changeBrakeBias(-1);
-            else if (in(x, y, 962f, 608f, 1092f, 672f)) changeBrakeBias(1);
-            else if (in(x, y, 804f, 708f, 934f, 772f)) changeLsdLock(-1);
-            else if (in(x, y, 962f, 708f, 1092f, 772f)) changeLsdLock(1);
-            else if (in(x, y, 804f, 808f, 934f, 872f)) changeArbBalance(-1);
-            else if (in(x, y, 962f, 808f, 1092f, 872f)) changeArbBalance(1);
+            else if (in(x, y, 804f, 298f, 934f, 358f)) changeTireCompound(-1);
+            else if (in(x, y, 962f, 298f, 1092f, 358f)) changeTireCompound(1);
+            else if (in(x, y, 804f, 384f, 934f, 444f)) changePressure(0, -1);
+            else if (in(x, y, 962f, 384f, 1092f, 444f)) changePressure(0, 1);
+            else if (in(x, y, 804f, 470f, 934f, 530f)) changePressure(1, -1);
+            else if (in(x, y, 962f, 470f, 1092f, 530f)) changePressure(1, 1);
+            else if (in(x, y, 804f, 556f, 934f, 616f)) changeBrakeBias(-1);
+            else if (in(x, y, 962f, 556f, 1092f, 616f)) changeBrakeBias(1);
+            else if (in(x, y, 804f, 642f, 934f, 702f)) changeLsdLock(-1);
+            else if (in(x, y, 962f, 642f, 1092f, 702f)) changeLsdLock(1);
+            else if (in(x, y, 804f, 728f, 934f, 788f)) changeArbBalance(-1);
+            else if (in(x, y, 962f, 728f, 1092f, 788f)) changeArbBalance(1);
+            else if (in(x, y, 804f, 814f, 934f, 874f)) changeMaxSteerAngle(-1);
+            else if (in(x, y, 962f, 814f, 1092f, 874f)) changeMaxSteerAngle(1);
             else if (in(x, y, btnL, 358f, midX - 10f, 408f)) {
                 menuClick();
                 if (manualGearbox) {
@@ -6394,12 +6416,12 @@ public final class HudOverlay {
             float btnL = 1232f;
             float btnR = w - 158f;
             float midX = (btnL + btnR) * 0.5f;
-            int[] leftIds = { 0, 2, 4, 6, 8, 16 };
-            int[] rightIds = { 1, 3, 5, 7, 9, 17 };
-            for (int row = 0; row < 6; row++) {
-                float top = 294f + row * 100f;
-                addMenuTarget(leftIds[row], 804f, top + 14f, 934f, top + 78f, 18f, false, false);
-                addMenuTarget(rightIds[row], 962f, top + 14f, 1092f, top + 78f, 18f, false, false);
+            int[] leftIds = { 0, 2, 4, 6, 8, 16, 18 };
+            int[] rightIds = { 1, 3, 5, 7, 9, 17, 19 };
+            for (int row = 0; row < 7; row++) {
+                float top = 288f + row * 86f;
+                addMenuTarget(leftIds[row], 804f, top + 10f, 934f, top + 70f, 16f, false, false);
+                addMenuTarget(rightIds[row], 962f, top + 10f, 1092f, top + 70f, 16f, false, false);
             }
             addMenuTarget(14, btnL, 358f, midX - 10f, 408f, 21f, false, false);
             addMenuTarget(15, midX + 10f, 358f, btnR, 408f, 21f, false, false);
@@ -6881,6 +6903,8 @@ public final class HudOverlay {
             else if (id == 9) changeLsdLock(1);
             else if (id == 16) changeArbBalance(-1);
             else if (id == 17) changeArbBalance(1);
+            else if (id == 18) changeMaxSteerAngle(-1);
+            else if (id == 19) changeMaxSteerAngle(1);
             else if (id == 14 || id == 15) {
                 boolean next = id == 15;
                 menuClick();

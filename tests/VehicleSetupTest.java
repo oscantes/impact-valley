@@ -148,18 +148,21 @@ public final class VehicleSetupTest {
                         + Math.toDegrees(peakSTurnSlip) + " deg");
 
         // 2) Tunable VehicleSetup handling parameters clamp, apply, and reset cleanly.
-        VehicleSetup setup = new VehicleSetup(230, 230, 50, 120, -45, true, true, true);
+        VehicleSetup setup = new VehicleSetup(230, 230, 50, 120, -45, 12, true, true, true);
         check(setup.brakeBiasFrontPct == VehicleSetup.MIN_BRAKE_BIAS_PCT,
                 "brake bias should clamp to min 55%");
         check(setup.lsdLockPct == VehicleSetup.MAX_LSD_LOCK_PCT,
                 "LSD lock should clamp to max 100%");
         check(setup.arbBalancePct == VehicleSetup.MIN_ARB_BALANCE_PCT,
                 "ARB balance should clamp to min -30%");
+        check(setup.maxSteerAngleDeg == VehicleSetup.MIN_STEER_ANGLE_DEG,
+                "max steering angle should clamp to min 16 deg");
         Simulation sim = new Simulation();
         setup.apply(sim.car);
         check(close(sim.car.brakeBiasFront, 0.55f)
                         && close(sim.car.lsdLock, 1.0f)
-                        && close(sim.car.arbBalance, -0.30f),
+                        && close(sim.car.arbBalance, -0.30f)
+                        && close(sim.car.maxSteerAngleDeg, 16f),
                 "tuned handling setup must reach Simulation.Car");
 
         // Changing handling setup must distinguish presets in GaragePresetCatalog.
@@ -168,6 +171,10 @@ public final class VehicleSetupTest {
         presets.save(0, 0, stages, setup, 0);
         check(presets.get(0, 0).matches(stages, setup, 0),
                 "saved preset should match identical handling setup");
+        setup.setMaxSteerAngleDeg(36);
+        check(!presets.get(0, 0).matches(stages, setup, 0),
+                "changing steering angle must invalidate prior preset match");
+        setup.setMaxSteerAngleDeg(16);
         setup.setLsdLockPct(20);
         check(!presets.get(0, 0).matches(stages, setup, 0),
                 "changing LSD lock must invalidate prior preset match");
@@ -177,10 +184,12 @@ public final class VehicleSetupTest {
         check(setup.brakeBiasFrontPct == VehicleSetup.STOCK_BRAKE_BIAS_PCT
                         && setup.lsdLockPct == VehicleSetup.STOCK_LSD_LOCK_PCT
                         && setup.arbBalancePct == VehicleSetup.STOCK_ARB_BALANCE_PCT
+                        && setup.maxSteerAngleDeg == VehicleSetup.STOCK_STEER_ANGLE_DEG
                         && close(sim.car.brakeBiasFront, 0.75f)
                         && close(sim.car.lsdLock, 0.40f)
-                        && close(sim.car.arbBalance, 0.10f),
-                "resetHandlingToStock should restore stock brake bias, LSD lock, and ARB balance");
+                        && close(sim.car.arbBalance, 0.10f)
+                        && close(sim.car.maxSteerAngleDeg, 28f),
+                "resetHandlingToStock should restore stock brake bias, LSD lock, ARB balance, and steering angle");
     }
 
     private static void hardBrakingStaysStableAndCounterSteerCatchesDrift() {

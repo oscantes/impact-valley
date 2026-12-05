@@ -22,11 +22,17 @@ final class VehicleSetup {
     static final int ARB_BALANCE_STEP_PCT = 10;
     static final int STOCK_ARB_BALANCE_PCT = 10;
 
+    static final int MIN_STEER_ANGLE_DEG = 16;
+    static final int MAX_STEER_ANGLE_DEG = 40;
+    static final int STEER_ANGLE_STEP_DEG = 2;
+    static final int STOCK_STEER_ANGLE_DEG = 28;
+
     int frontColdPressureKpa;
     int rearColdPressureKpa;
     int brakeBiasFrontPct;
     int lsdLockPct;
     int arbBalancePct;
+    int maxSteerAngleDeg;
     boolean absEnabled;
     boolean tractionControlEnabled;
     boolean stabilityControlEnabled;
@@ -36,6 +42,7 @@ final class VehicleSetup {
                  boolean stabilityControlEnabled) {
         this(frontPressureKpa, rearPressureKpa,
                 STOCK_BRAKE_BIAS_PCT, STOCK_LSD_LOCK_PCT, STOCK_ARB_BALANCE_PCT,
+                STOCK_STEER_ANGLE_DEG,
                 absEnabled, tractionControlEnabled, stabilityControlEnabled);
     }
 
@@ -43,11 +50,23 @@ final class VehicleSetup {
                  int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
                  boolean absEnabled, boolean tractionControlEnabled,
                  boolean stabilityControlEnabled) {
+        this(frontPressureKpa, rearPressureKpa,
+                brakeBiasFrontPct, lsdLockPct, arbBalancePct,
+                STOCK_STEER_ANGLE_DEG,
+                absEnabled, tractionControlEnabled, stabilityControlEnabled);
+    }
+
+    VehicleSetup(int frontPressureKpa, int rearPressureKpa,
+                 int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+                 int maxSteerAngleDeg,
+                 boolean absEnabled, boolean tractionControlEnabled,
+                 boolean stabilityControlEnabled) {
         frontColdPressureKpa = normalizePressure(frontPressureKpa);
         rearColdPressureKpa = normalizePressure(rearPressureKpa);
         this.brakeBiasFrontPct = normalizeBrakeBias(brakeBiasFrontPct);
         this.lsdLockPct = normalizeLsdLock(lsdLockPct);
         this.arbBalancePct = normalizeArbBalance(arbBalancePct);
+        this.maxSteerAngleDeg = normalizeSteerAngle(maxSteerAngleDeg);
         this.absEnabled = absEnabled;
         this.tractionControlEnabled = tractionControlEnabled;
         this.stabilityControlEnabled = stabilityControlEnabled;
@@ -76,12 +95,18 @@ final class VehicleSetup {
         return arbBalancePct;
     }
 
+    int setMaxSteerAngleDeg(int requestedDeg) {
+        maxSteerAngleDeg = normalizeSteerAngle(requestedDeg);
+        return maxSteerAngleDeg;
+    }
+
     void resetHandlingToStock() {
         frontColdPressureKpa = STOCK_PRESSURE_KPA;
         rearColdPressureKpa = STOCK_PRESSURE_KPA;
         brakeBiasFrontPct = STOCK_BRAKE_BIAS_PCT;
         lsdLockPct = STOCK_LSD_LOCK_PCT;
         arbBalancePct = STOCK_ARB_BALANCE_PCT;
+        maxSteerAngleDeg = STOCK_STEER_ANGLE_DEG;
     }
 
     void apply(Simulation.Car car) {
@@ -95,6 +120,7 @@ final class VehicleSetup {
         car.brakeBiasFront = brakeBiasFrontPct / 100f;
         car.lsdLock = lsdLockPct / 100f;
         car.arbBalance = arbBalancePct / 100f;
+        car.maxSteerAngleDeg = maxSteerAngleDeg;
     }
 
     void applyPressure(Simulation.Car car, int axle) {
@@ -156,5 +182,13 @@ final class VehicleSetup {
         return MIN_ARB_BALANCE_PCT + Math.round(
                 (bounded - MIN_ARB_BALANCE_PCT) / (float) ARB_BALANCE_STEP_PCT)
                 * ARB_BALANCE_STEP_PCT;
+    }
+
+    static int normalizeSteerAngle(int requestedDeg) {
+        int bounded = Math.max(MIN_STEER_ANGLE_DEG,
+                Math.min(MAX_STEER_ANGLE_DEG, requestedDeg));
+        return MIN_STEER_ANGLE_DEG + Math.round(
+                (bounded - MIN_STEER_ANGLE_DEG) / (float) STEER_ANGLE_STEP_DEG)
+                * STEER_ANGLE_STEP_DEG;
     }
 }
