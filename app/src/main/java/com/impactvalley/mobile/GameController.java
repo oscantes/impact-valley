@@ -206,6 +206,7 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("auto_wipers", true),
                 preferences.getBoolean("menu_clicks", true));
         overlay.setRearViewMirrorEnabled(preferences.getBoolean("rear_view_mirror", true));
+        float legacyMinimapSize = preferences.getFloat("hud_minimap_size", 1.0f);
         overlay.setHudPanelVisibility(
                 preferences.getBoolean("hud_show_telemetry", true),
                 preferences.getBoolean("hud_show_electronics", true),
@@ -214,7 +215,8 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("hud_show_minimap", true),
                 preferences.getBoolean("hud_show_speedometer", true),
                 preferences.getBoolean("hud_show_controls", true),
-                preferences.getFloat("hud_minimap_size", 1.0f));
+                preferences.getFloat("hud_minimap_width", legacyMinimapSize),
+                preferences.getFloat("hud_minimap_height", legacyMinimapSize));
         overlay.setSfxVolume(preferences.getFloat("sfx_volume", 0.6f));
         overlay.setMenuMusicVolume(preferences.getFloat("menu_music_volume", 0.75f));
         float speedSensitiveSteering = clamp(
@@ -1334,7 +1336,7 @@ public final class GameController implements HudOverlay.Actions {
                                            boolean performance, boolean weather,
                                            boolean minimap, boolean mirror,
                                            boolean speedometer, boolean controls,
-                                           float minimapSize) {
+                                           float minimapWidth, float minimapHeight) {
         renderer.rearViewMirrorEnabled = mirror;
         preferences.putBoolean("hud_show_telemetry", telemetry);
         preferences.putBoolean("hud_show_electronics", electronics);
@@ -1344,7 +1346,8 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putBoolean("rear_view_mirror", mirror);
         preferences.putBoolean("hud_show_speedometer", speedometer);
         preferences.putBoolean("hud_show_controls", controls);
-        preferences.putFloat("hud_minimap_size", minimapSize);
+        preferences.putFloat("hud_minimap_width", minimapWidth);
+        preferences.putFloat("hud_minimap_height", minimapHeight);
         preferences.flush();
         onResumeRequested();
     }
