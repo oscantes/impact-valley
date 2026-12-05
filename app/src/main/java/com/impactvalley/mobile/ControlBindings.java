@@ -21,7 +21,8 @@ public final class ControlBindings {
     public static final int ACT_FOV_DOWN = 12;
     public static final int ACT_FOV_UP = 13;
     public static final int ACT_HORN = 14;
-    public static final int ACTION_COUNT = 15;
+    public static final int ACT_LOOK_BACK = 15;
+    public static final int ACTION_COUNT = 16;
 
     public static final int GP_UNBOUND = -1;
     public static final int GP_A = 0;
@@ -54,7 +55,8 @@ public final class ControlBindings {
             "RESET / REWIND",
             "FOV DECREASE",
             "FOV INCREASE",
-            "HORN"
+            "HORN",
+            "LOOK BACK"
     };
 
     private static final String[] DEFAULT_KEYS = {
@@ -72,7 +74,8 @@ public final class ControlBindings {
             "KeyR",
             "BracketLeft",
             "BracketRight",
-            "KeyH"
+            "KeyH",
+            "KeyB"
     };
 
     private static final int[] DEFAULT_GAMEPAD = {
@@ -90,7 +93,8 @@ public final class ControlBindings {
             GP_DPAD_LEFT,                // D-Pad Left resets the car (hold to rewind)
             GP_LB,
             GP_RB,
-            GP_DPAD_RIGHT                // D-Pad Right sounds the horn
+            GP_DPAD_RIGHT,               // D-Pad Right sounds the horn
+            GP_DPAD_UP                   // D-Pad Up looks back while held
     };
 
     private final String[] keyCodes = new String[ACTION_COUNT];

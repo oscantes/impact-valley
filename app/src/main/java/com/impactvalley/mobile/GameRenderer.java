@@ -30,6 +30,7 @@ public final class GameRenderer {
     public volatile float fovOffset = 0f;
     private volatile boolean freeCamActive;
     private volatile boolean afkCinematicActive;
+    private volatile boolean lookBackActive;
     private volatile long afkOrbitEpochMillis;
     private volatile int freeCamMutationSerial;
     private final Object freeCamLock = new Object();
@@ -377,6 +378,16 @@ public final class GameRenderer {
 
     public boolean isAfkCinematicActive() {
         return afkCinematicActive;
+    }
+
+    public void setLookBackActive(boolean active) {
+        if (lookBackActive == active) return;
+        lookBackActive = active;
+        cameraResetGeneration++;
+    }
+
+    public boolean isLookBackActive() {
+        return lookBackActive;
     }
 
     /** Detaches into a BeamNG-style free camera starting at the active camera's pose. */
@@ -1467,26 +1478,42 @@ public final class GameRenderer {
             return;
         }
         int mode = afkCinematicActive ? 4 : (cameraMode % 4);
+        boolean lookBack = lookBackActive && !afkCinematicActive;
         float sy = (float) Math.sin(carYaw), cy = (float) Math.cos(carYaw);
         float ox = 0, oy = 0, oz = 0;
         float tx = 0, ty = .95f, tz = 0;
         if (mode == 0) {
-            CameraPoseModel.chaseOrbitOffset(carYaw, orbitYaw, orbitPitch,
-                    chaseOrbitOffset);
-            ox = chaseOrbitOffset[0];
-            oy = chaseOrbitOffset[1];
-            oz = chaseOrbitOffset[2];
+            if (lookBack) {
+                float angle = -carYaw + (float) Math.PI;
+                ox = (float) Math.sin(angle) * 6.2f;
+                oy = 2.65f + .24f * 2.2f;
+                oz = (float) Math.cos(angle) * 6.2f;
+            } else {
+                CameraPoseModel.chaseOrbitOffset(carYaw, orbitYaw, orbitPitch,
+                        chaseOrbitOffset);
+                ox = chaseOrbitOffset[0];
+                oy = chaseOrbitOffset[1];
+                oz = chaseOrbitOffset[2];
+            }
             // Both the camera and sightline orbit the middle of the vehicle.
             // A forward-shifted target made the body sweep across the screen.
             ty = 1.02f;
         } else if (mode == 1) {
-            ox = sy * 1.15f; oz = -cy * 1.15f; oy = 1.31f;
-            float lookYaw = carYaw + clamp(orbitYaw, -1.25f, 1.25f);
-            float lookPitch = clamp(orbitPitch - .24f, -.50f, .55f);
-            float horizontal = 15f * (float) Math.cos(lookPitch);
-            tx = ox + (float) Math.sin(lookYaw) * horizontal;
-            tz = oz - (float) Math.cos(lookYaw) * horizontal;
-            ty = oy + 15f * (float) Math.sin(lookPitch);
+            if (lookBack) {
+                ox = -sy * 0.55f; oz = cy * 0.55f; oy = 1.68f;
+                float lookYaw = carYaw + (float) Math.PI;
+                tx = ox + (float) Math.sin(lookYaw) * 15f;
+                tz = oz - (float) Math.cos(lookYaw) * 15f;
+                ty = oy - 0.6f;
+            } else {
+                ox = sy * 1.15f; oz = -cy * 1.15f; oy = 1.31f;
+                float lookYaw = carYaw + clamp(orbitYaw, -1.25f, 1.25f);
+                float lookPitch = clamp(orbitPitch - .24f, -.50f, .55f);
+                float horizontal = 15f * (float) Math.cos(lookPitch);
+                tx = ox + (float) Math.sin(lookYaw) * horizontal;
+                tz = oz - (float) Math.cos(lookYaw) * horizontal;
+                ty = oy + 15f * (float) Math.sin(lookPitch);
+            }
         } else if (mode == 2) {
             // The eye stays at the driver's seat while swipes/stick turn the head 360 degrees.
             // Chassis yaw, pitch, and roll still carry both points and up.
@@ -1494,12 +1521,13 @@ public final class GameRenderer {
             float eyeZ = CockpitSightline.eyeZ();
             transformCarPoint(-.35f, eyeY, eyeZ, desiredCamera);
             CameraPoseModel.cockpitLocalTarget(-.35f, eyeY, eyeZ,
-                    orbitYaw, orbitPitch, 12f, cockpitLocalLook);
+                    lookBack ? (float) Math.PI : orbitYaw,
+                    lookBack ? .24f : orbitPitch, 12f, cockpitLocalLook);
             transformCarPoint(cockpitLocalLook[0], cockpitLocalLook[1],
                     cockpitLocalLook[2], desiredTarget);
             desiredUp[0] = carModel[4]; desiredUp[1] = carModel[5]; desiredUp[2] = carModel[6];
         } else if (mode == 3) {
-            float a = -carYaw + orbitYaw;
+            float a = -carYaw + orbitYaw + (lookBack ? (float) Math.PI : 0f);
             float p = clamp(orbitPitch, -.2f, 1.18f);
             float d = 7.3f * (float) Math.cos(p);
             ox = (float) Math.sin(a) * d;

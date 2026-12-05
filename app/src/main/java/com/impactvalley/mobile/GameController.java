@@ -97,6 +97,8 @@ public final class GameController implements HudOverlay.Actions {
     private boolean keyHorn;
     private boolean gpHorn;
     private boolean touchHorn;
+    private boolean keyLookBack;
+    private boolean gpLookBack;
     private boolean keyFreeCamUp;
     private boolean keyFreeCamDown;
     private boolean keyFreeCamFast;
@@ -417,6 +419,8 @@ public final class GameController implements HudOverlay.Actions {
     public void releaseTransientControls() {
         keyLeft = keyRight = keyAccelerate = keyBrake = keyHandbrake = false;
         keyHorn = gpHorn = touchHorn = false;
+        keyLookBack = gpLookBack = false;
+        renderer.setLookBackActive(false);
         overlay.setHornActive(false);
         if (audio != null) audio.setHorn(false);
         keyFreeCamUp = keyFreeCamDown = keyFreeCamFast = keyFreeCamSlow = false;
@@ -445,6 +449,8 @@ public final class GameController implements HudOverlay.Actions {
             gpHandbrakeHeld = false;
             gpHorn = false;
             updateHornAudioState();
+            gpLookBack = false;
+            updateLookBackState();
             gpFovDownHeld = gpFovUpHeld = false;
             gpFovHoldSeconds = 0f;
             clearMenuDpadHold();
@@ -647,6 +653,10 @@ public final class GameController implements HudOverlay.Actions {
                 gpHorn = true;
                 updateHornAudioState();
                 return true;
+            case ControlBindings.ACT_LOOK_BACK:
+                gpLookBack = true;
+                updateLookBackState();
+                return true;
             default: return false;
         }
     }
@@ -685,6 +695,11 @@ public final class GameController implements HudOverlay.Actions {
         if (action == ControlBindings.ACT_HORN) {
             gpHorn = false;
             updateHornAudioState();
+            return true;
+        }
+        if (action == ControlBindings.ACT_LOOK_BACK) {
+            gpLookBack = false;
+            updateLookBackState();
             return true;
         }
         return false;
@@ -1191,6 +1206,10 @@ public final class GameController implements HudOverlay.Actions {
                 keyHorn = true;
                 updateHornAudioState();
                 return true;
+            case ControlBindings.ACT_LOOK_BACK:
+                keyLookBack = true;
+                updateLookBackState();
+                return true;
             default:
                 if ("KeyP".equals(code)) {
                     if (!isRepeat) handleBackNavigation();
@@ -1231,6 +1250,10 @@ public final class GameController implements HudOverlay.Actions {
             case ControlBindings.ACT_HORN:
                 keyHorn = false;
                 updateHornAudioState();
+                return true;
+            case ControlBindings.ACT_LOOK_BACK:
+                keyLookBack = false;
+                updateLookBackState();
                 return true;
             default: return handled;
         }
@@ -2444,6 +2467,10 @@ public final class GameController implements HudOverlay.Actions {
 
     public boolean isHornActive() {
         return overlay.isDriving() && (keyHorn || gpHorn || touchHorn);
+    }
+
+    private void updateLookBackState() {
+        renderer.setLookBackActive(overlay.isDriving() && (keyLookBack || gpLookBack));
     }
 
     public float currentThrottle() {
