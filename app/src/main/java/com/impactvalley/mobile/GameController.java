@@ -240,6 +240,9 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("hud_show_minimap", true),
                 preferences.getBoolean("hud_show_speedometer", true),
                 preferences.getBoolean("hud_show_controls", true),
+                preferences.getBoolean("hud_show_pedals", true),
+                preferences.getBoolean("hud_show_handbrake", true),
+                preferences.getBoolean("hud_show_shifter", true),
                 preferences.getFloat("hud_minimap_width", legacyMinimapSize),
                 preferences.getFloat("hud_minimap_height", legacyMinimapSize));
         float[] savedHudOx = new float[HudOverlay.HUD_ELEMENT_COUNT];
@@ -1458,6 +1461,7 @@ public final class GameController implements HudOverlay.Actions {
                                            boolean performance, boolean weather,
                                            boolean minimap, boolean mirror,
                                            boolean speedometer, boolean controls,
+                                           boolean pedals, boolean handbrake, boolean shifter,
                                            float minimapWidth, float minimapHeight,
                                            float[] offsetX, float[] offsetY) {
         renderer.rearViewMirrorEnabled = mirror;
@@ -1469,6 +1473,9 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putBoolean("rear_view_mirror", mirror);
         preferences.putBoolean("hud_show_speedometer", speedometer);
         preferences.putBoolean("hud_show_controls", controls);
+        preferences.putBoolean("hud_show_pedals", pedals);
+        preferences.putBoolean("hud_show_handbrake", handbrake);
+        preferences.putBoolean("hud_show_shifter", shifter);
         preferences.putFloat("hud_minimap_width", minimapWidth);
         preferences.putFloat("hud_minimap_height", minimapHeight);
         if (offsetX != null && offsetY != null) {

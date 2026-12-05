@@ -79,6 +79,7 @@ public final class HudOverlay {
                                       boolean performance, boolean weather,
                                       boolean minimap, boolean mirror,
                                       boolean speedometer, boolean controls,
+                                      boolean pedals, boolean handbrake, boolean shifter,
                                       float minimapWidth, float minimapHeight,
                                       float[] offsetX, float[] offsetY) { }
         default void onHudLayoutCancelled() { }
@@ -251,7 +252,10 @@ public final class HudOverlay {
     public static final int HUD_MIRROR = 5;
     public static final int HUD_SPEEDOMETER = 6;
     public static final int HUD_CONTROLS = 7;
-    public static final int HUD_ELEMENT_COUNT = 8;
+    public static final int HUD_PEDALS = 8;
+    public static final int HUD_HANDBRAKE = 9;
+    public static final int HUD_SHIFTER = 10;
+    public static final int HUD_ELEMENT_COUNT = 11;
     private static final float HUD_SNAP_THRESHOLD = 14f;
     private static final float HUD_SNAP_GAP = 12f;
 
@@ -327,6 +331,9 @@ public final class HudOverlay {
     private boolean hudShowMinimap = true;
     private boolean hudShowSpeedometer = true;
     private boolean hudShowControls = true;
+    private boolean hudShowPedals = true;
+    private boolean hudShowHandbrake = true;
+    private boolean hudShowShifter = true;
     private float hudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
     private float hudMinimapHeightScale = MINIMAP_SIZE_DEFAULT;
     private boolean draftHudShowTelemetry = true;
@@ -337,6 +344,9 @@ public final class HudOverlay {
     private boolean draftHudShowMirror = true;
     private boolean draftHudShowSpeedometer = true;
     private boolean draftHudShowControls = true;
+    private boolean draftHudShowPedals = true;
+    private boolean draftHudShowHandbrake = true;
+    private boolean draftHudShowShifter = true;
     private float draftHudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
     private float draftHudMinimapHeightScale = MINIMAP_SIZE_DEFAULT;
     private final float[] hudOffsetX = new float[HUD_ELEMENT_COUNT];
@@ -806,6 +816,9 @@ public final class HudOverlay {
         draftHudShowMirror = rearViewMirrorEnabled;
         draftHudShowSpeedometer = hudShowSpeedometer;
         draftHudShowControls = hudShowControls;
+        draftHudShowPedals = hudShowPedals;
+        draftHudShowHandbrake = hudShowHandbrake;
+        draftHudShowShifter = hudShowShifter;
         draftHudMinimapWidthScale = hudMinimapWidthScale;
         draftHudMinimapHeightScale = hudMinimapHeightScale;
         System.arraycopy(hudOffsetX, 0, draftHudOffsetX, 0, HUD_ELEMENT_COUNT);
@@ -818,7 +831,8 @@ public final class HudOverlay {
     public void setHudPanelVisibility(boolean telemetry, boolean electronics,
                                       boolean performance, boolean weather,
                                       boolean minimap, boolean speedometer,
-                                      boolean controls,
+                                      boolean controls, boolean pedals,
+                                      boolean handbrake, boolean shifter,
                                       float minimapWidth, float minimapHeight) {
         this.hudShowTelemetry = telemetry;
         this.hudShowElectronics = electronics;
@@ -827,6 +841,9 @@ public final class HudOverlay {
         this.hudShowMinimap = minimap;
         this.hudShowSpeedometer = speedometer;
         this.hudShowControls = controls;
+        this.hudShowPedals = pedals;
+        this.hudShowHandbrake = handbrake;
+        this.hudShowShifter = shifter;
         this.hudMinimapWidthScale = clamp(minimapWidth, MINIMAP_WIDTH_MIN, MINIMAP_WIDTH_MAX);
         this.hudMinimapHeightScale = clamp(minimapHeight, MINIMAP_HEIGHT_MIN, MINIMAP_HEIGHT_MAX);
         invalidate();
@@ -861,6 +878,9 @@ public final class HudOverlay {
         rearViewMirrorEnabled = draftHudShowMirror;
         hudShowSpeedometer = draftHudShowSpeedometer;
         hudShowControls = draftHudShowControls;
+        hudShowPedals = draftHudShowPedals;
+        hudShowHandbrake = draftHudShowHandbrake;
+        hudShowShifter = draftHudShowShifter;
         hudMinimapWidthScale = clamp(draftHudMinimapWidthScale, MINIMAP_WIDTH_MIN, MINIMAP_WIDTH_MAX);
         hudMinimapHeightScale = clamp(draftHudMinimapHeightScale, MINIMAP_HEIGHT_MIN, MINIMAP_HEIGHT_MAX);
         System.arraycopy(draftHudOffsetX, 0, hudOffsetX, 0, HUD_ELEMENT_COUNT);
@@ -873,6 +893,7 @@ public final class HudOverlay {
                 hudShowPerformance, hudShowWeather,
                 hudShowMinimap, rearViewMirrorEnabled,
                 hudShowSpeedometer, hudShowControls,
+                hudShowPedals, hudShowHandbrake, hudShowShifter,
                 hudMinimapWidthScale, hudMinimapHeightScale,
                 hudOffsetX, hudOffsetY);
     }
@@ -3115,6 +3136,9 @@ public final class HudOverlay {
         boolean showMirror = editing ? draftHudShowMirror : rearViewMirrorEnabled;
         boolean showSpeedometer = editing ? draftHudShowSpeedometer : hudShowSpeedometer;
         boolean showControls = editing ? draftHudShowControls : hudShowControls;
+        boolean showPedals = editing ? draftHudShowPedals : hudShowPedals;
+        boolean showHandbrake = editing ? draftHudShowHandbrake : hudShowHandbrake;
+        boolean showShifter = editing ? draftHudShowShifter : hudShowShifter;
         if (showTelemetry) {
             canvas.save();
             canvas.translate(activeHudOffsetX(HUD_TELEMETRY), activeHudOffsetY(HUD_TELEMETRY));
@@ -3203,18 +3227,34 @@ public final class HudOverlay {
             drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
                     22f, "SPEEDOMETER", showSpeedometer, true, dragHudElement == HUD_SPEEDOMETER);
         }
-        if (showControls && controlMode != CONTROLS_KEYBOARD) {
-            canvas.save();
-            canvas.translate(activeHudOffsetX(HUD_CONTROLS), activeHudOffsetY(HUD_CONTROLS));
-            drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
-            canvas.restore();
+        if (controlMode != CONTROLS_KEYBOARD) {
+            drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched,
+                    showControls, showPedals, showHandbrake, showShifter);
         }
         if (editing) {
-            if (controlMode != CONTROLS_KEYBOARD) {
+            if (isHudElementApplicable(HUD_CONTROLS)) {
                 hudActiveRect(HUD_CONTROLS, tmpHudRect);
+                String steerTitle = controlMode == CONTROLS_GAMEPAD ? "GAMEPAD INPUT"
+                        : controlMode == CONTROLS_SLIDER ? "STEERING SLIDER"
+                        : controlMode == CONTROLS_WHEEL ? "STEERING WHEEL"
+                        : controlMode == CONTROLS_TILT ? "TILT STEER" : "STEERING";
                 drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
-                        22f, controlMode == CONTROLS_GAMEPAD ? "GAMEPAD INPUT" : "DRIVING CONTROLS",
-                        showControls, false, dragHudElement == HUD_CONTROLS);
+                        22f, steerTitle, showControls, false, dragHudElement == HUD_CONTROLS);
+            }
+            if (isHudElementApplicable(HUD_PEDALS)) {
+                hudActiveRect(HUD_PEDALS, tmpHudRect);
+                drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                        22f, "PEDALS", showPedals, true, dragHudElement == HUD_PEDALS);
+            }
+            if (isHudElementApplicable(HUD_HANDBRAKE)) {
+                hudActiveRect(HUD_HANDBRAKE, tmpHudRect);
+                drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                        20f, "HANDBRAKE", showHandbrake, true, dragHudElement == HUD_HANDBRAKE);
+            }
+            if (isHudElementApplicable(HUD_SHIFTER)) {
+                hudActiveRect(HUD_SHIFTER, tmpHudRect);
+                drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                        20f, "SHIFT UP / DOWN", showShifter, true, dragHudElement == HUD_SHIFTER);
             }
             if (dragHudElement >= 0) {
                 if (!Float.isNaN(snapGuideX)) {
@@ -3264,14 +3304,47 @@ public final class HudOverlay {
                 out[2] = cx + 154f; out[3] = cy + 152f;
                 return;
             }
-            default: {
+            case HUD_CONTROLS: {
                 if (controlMode == CONTROLS_GAMEPAD) {
                     out[0] = 45f; out[1] = h - 224f; out[2] = 495f; out[3] = h - 76f;
+                } else if (controlMode == CONTROLS_BUTTONS) {
+                    out[0] = steerLeftX() - 104f; out[1] = h - 284f;
+                    out[2] = steerRightX() + 104f; out[3] = h - 76f;
+                } else if (controlMode == CONTROLS_WHEEL) {
+                    out[0] = 118f; out[1] = h - 367f; out[2] = 432f; out[3] = h - 14f;
+                } else if (controlMode == CONTROLS_SLIDER) {
+                    out[0] = 45f; out[1] = h - 284f; out[2] = 525f; out[3] = h - 112f;
                 } else {
-                    out[0] = 28f; out[1] = h - 320f; out[2] = 530f; out[3] = h - 50f;
+                    float tiltL = manualGearbox ? 232f : 28f;
+                    float tiltR = manualGearbox ? 520f : 386f;
+                    out[0] = tiltL; out[1] = h - 196f; out[2] = tiltR; out[3] = h - 86f;
                 }
+                return;
+            }
+            case HUD_PEDALS:
+                out[0] = brakeX() - 108f; out[1] = h - 303f;
+                out[2] = gasX() + 123f; out[3] = h - 57f;
+                return;
+            case HUD_HANDBRAKE:
+                out[0] = w - 268f; out[1] = h - 503f;
+                out[2] = w - 112f; out[3] = h - 325f;
+                return;
+            default: {
+                float sx = shiftX();
+                float sr = shiftButtonRadius();
+                out[0] = sx - sr - 8f; out[1] = shiftUpY() - sr - 30f;
+                out[2] = sx + sr + 8f; out[3] = shiftDownY() + sr + 8f;
             }
         }
+    }
+
+    private boolean isHudElementApplicable(int element) {
+        if (element < HUD_CONTROLS) return true;
+        if (controlMode == CONTROLS_KEYBOARD) return false;
+        if (element == HUD_CONTROLS) return true;
+        if (controlMode == CONTROLS_GAMEPAD) return false;
+        if (element == HUD_SHIFTER) return manualGearbox;
+        return true;
     }
 
     private void hudActiveRect(int element, float[] out) {
@@ -3285,7 +3358,8 @@ public final class HudOverlay {
     }
 
     private static boolean hudCheckboxOnLeft(int element) {
-        return element == HUD_MINIMAP || element == HUD_SPEEDOMETER;
+        return element == HUD_MINIMAP || element == HUD_SPEEDOMETER
+                || element == HUD_PEDALS || element == HUD_HANDBRAKE || element == HUD_SHIFTER;
     }
 
     private void hudCheckboxRect(float l, float t, float r, float b,
@@ -3323,6 +3397,9 @@ public final class HudOverlay {
             case HUD_MIRROR: draftHudShowMirror = !draftHudShowMirror; break;
             case HUD_SPEEDOMETER: draftHudShowSpeedometer = !draftHudShowSpeedometer; break;
             case HUD_CONTROLS: draftHudShowControls = !draftHudShowControls; break;
+            case HUD_PEDALS: draftHudShowPedals = !draftHudShowPedals; break;
+            case HUD_HANDBRAKE: draftHudShowHandbrake = !draftHudShowHandbrake; break;
+            case HUD_SHIFTER: draftHudShowShifter = !draftHudShowShifter; break;
             default: break;
         }
     }
@@ -3378,7 +3455,7 @@ public final class HudOverlay {
         }
 
         for (int other = 0; other < HUD_ELEMENT_COUNT; other++) {
-            if (other == element) continue;
+            if (other == element || !isHudElementApplicable(other)) continue;
             hudActiveRect(other, tmpOtherRect);
             float ol = tmpOtherRect[0], ot = tmpOtherRect[1];
             float or = tmpOtherRect[2], ob = tmpOtherRect[3];
@@ -4532,7 +4609,9 @@ public final class HudOverlay {
     }
 
     private void drawDrivingControls(UiCanvas canvas, String shiftWarning,
-                                     float shiftWarningSeconds, boolean parkingBrakeLatched) {
+                                     float shiftWarningSeconds, boolean parkingBrakeLatched,
+                                     boolean showSteer, boolean showPedals,
+                                     boolean showHandbrake, boolean showShifter) {
         float h = canvasHeight;
         float w = canvasWidth;
         if (renderer.isFreeCameraActive()) {
@@ -4549,72 +4628,94 @@ public final class HudOverlay {
             return;
         }
         if (controlMode == CONTROLS_GAMEPAD) {
-            drawGamepadDrivingHud(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
+            if (showSteer) {
+                canvas.save();
+                canvas.translate(activeHudOffsetX(HUD_CONTROLS), activeHudOffsetY(HUD_CONTROLS));
+                drawGamepadDrivingHud(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
+                canvas.restore();
+            }
             return;
         }
-        float leftX = steerLeftX();
-        float rightX = steerRightX();
-        float steerY = h - 180f;
-        if (controlMode == CONTROLS_BUTTONS) {
-            control(canvas, leftX, steerY, 100f, "<", leftPressed, CYAN);
-            control(canvas, rightX, steerY, 100f, ">", rightPressed, CYAN);
-        } else if (controlMode == CONTROLS_WHEEL) {
-            float x = 275f;
-            float y = h - 210f;
-            circle(canvas, x, y, 153f, UiCanvas.argb(145, 6, 24, 34));
-            circleStroke(canvas, x, y, 137f, CYAN, 8f);
-            circleStroke(canvas, x, y, 44f, CYAN, 6.5f);
-            line(canvas, x, y - 44f, x, y - 135f, CYAN, 7.5f);
-            line(canvas, x - 39f, y + 20f, x - 121f, y + 64f, CYAN, 7.5f);
-            line(canvas, x + 39f, y + 20f, x + 121f, y + 64f, CYAN, 7.5f);
-            label(canvas, "STEER", x, y + 190f, 19f, MUTED, faceBold,
-                    UiCanvas.ALIGN_CENTER);
-        } else if (controlMode == CONTROLS_SLIDER) {
-            float left = steeringSliderLeft();
-            float right = steeringSliderRight();
-            float y = steeringSliderY();
-            float center = (left + right) * 0.5f;
-            float thumb = center + sliderSteer * (right - left) * 0.5f;
-            drawHudCard(canvas, 45f, h - 284f, 525f, h - 112f, 22f, CYAN);
-            label(canvas, "STEERING SLIDER", center, h - 242f, 20f, WHITE,
-                    faceBold, UiCanvas.ALIGN_CENTER);
-            round(canvas, left, y - 8f, right, y + 8f, 8f,
-                    UiCanvas.argb(220, 72, 107, 113));
-            line(canvas, center, y - 24f, center, y + 24f, WHITE, 2.5f);
-            if (sliderSteer != 0f) {
-                round(canvas, Math.min(center, thumb), y - 8f,
-                        Math.max(center, thumb), y + 8f, 8f, CYAN);
+        if (showSteer) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_CONTROLS), activeHudOffsetY(HUD_CONTROLS));
+            float leftX = steerLeftX();
+            float rightX = steerRightX();
+            float steerY = h - 180f;
+            if (controlMode == CONTROLS_BUTTONS) {
+                control(canvas, leftX, steerY, 100f, "<", leftPressed, CYAN);
+                control(canvas, rightX, steerY, 100f, ">", rightPressed, CYAN);
+            } else if (controlMode == CONTROLS_WHEEL) {
+                float x = 275f;
+                float y = h - 210f;
+                circle(canvas, x, y, 153f, UiCanvas.argb(145, 6, 24, 34));
+                circleStroke(canvas, x, y, 137f, CYAN, 8f);
+                circleStroke(canvas, x, y, 44f, CYAN, 6.5f);
+                line(canvas, x, y - 44f, x, y - 135f, CYAN, 7.5f);
+                line(canvas, x - 39f, y + 20f, x - 121f, y + 64f, CYAN, 7.5f);
+                line(canvas, x + 39f, y + 20f, x + 121f, y + 64f, CYAN, 7.5f);
+                label(canvas, "STEER", x, y + 190f, 19f, MUTED, faceBold,
+                        UiCanvas.ALIGN_CENTER);
+            } else if (controlMode == CONTROLS_SLIDER) {
+                float left = steeringSliderLeft();
+                float right = steeringSliderRight();
+                float y = steeringSliderY();
+                float center = (left + right) * 0.5f;
+                float thumb = center + sliderSteer * (right - left) * 0.5f;
+                drawHudCard(canvas, 45f, h - 284f, 525f, h - 112f, 22f, CYAN);
+                label(canvas, "STEERING SLIDER", center, h - 242f, 20f, WHITE,
+                        faceBold, UiCanvas.ALIGN_CENTER);
+                round(canvas, left, y - 8f, right, y + 8f, 8f,
+                        UiCanvas.argb(220, 72, 107, 113));
+                line(canvas, center, y - 24f, center, y + 24f, WHITE, 2.5f);
+                if (sliderSteer != 0f) {
+                    round(canvas, Math.min(center, thumb), y - 8f,
+                            Math.max(center, thumb), y + 8f, 8f, CYAN);
+                }
+                circle(canvas, thumb, y, 28f, CYAN);
+                circleStroke(canvas, thumb, y, 29f, WHITE, 2f);
+                label(canvas, "L", left - 24f, y + 8f, 18f, MUTED,
+                        faceBold, UiCanvas.ALIGN_CENTER);
+                label(canvas, "R", right + 24f, y + 8f, 18f, MUTED,
+                        faceBold, UiCanvas.ALIGN_CENTER);
+            } else {
+                // Tilt steering indicator: tucked neatly beside left shift buttons when sequential
+                float tiltL = manualGearbox ? 232f : 28f;
+                float tiltR = manualGearbox ? 520f : 386f;
+                float tiltT = h - 196f;
+                float tiltB = h - 86f;
+                float tiltCx = (tiltL + tiltR) * 0.5f;
+                drawHudCard(canvas, tiltL, tiltT, tiltR, tiltB, 18f, CYAN);
+                label(canvas, "TILT STEER", tiltCx, tiltT + 38f, 20f, WHITE,
+                        faceBold, UiCanvas.ALIGN_CENTER);
+                slimMeter(canvas, tiltL + 26f, tiltT + 64f, tiltR - 26f,
+                        (tiltSteer + 1f) * 0.5f, CYAN);
+                line(canvas, tiltCx, tiltT + 58f, tiltCx, tiltT + 82f, WHITE, 2f);
             }
-            circle(canvas, thumb, y, 28f, CYAN);
-            circleStroke(canvas, thumb, y, 29f, WHITE, 2f);
-            label(canvas, "L", left - 24f, y + 8f, 18f, MUTED,
-                    faceBold, UiCanvas.ALIGN_CENTER);
-            label(canvas, "R", right + 24f, y + 8f, 18f, MUTED,
-                    faceBold, UiCanvas.ALIGN_CENTER);
-        } else {
-            // Tilt steering indicator: tucked neatly beside left shift buttons when sequential
-            float tiltL = manualGearbox ? 232f : 28f;
-            float tiltR = manualGearbox ? 520f : 386f;
-            float tiltT = h - 196f;
-            float tiltB = h - 86f;
-            float tiltCx = (tiltL + tiltR) * 0.5f;
-            drawHudCard(canvas, tiltL, tiltT, tiltR, tiltB, 18f, CYAN);
-            label(canvas, "TILT STEER", tiltCx, tiltT + 38f, 20f, WHITE,
-                    faceBold, UiCanvas.ALIGN_CENTER);
-            slimMeter(canvas, tiltL + 26f, tiltT + 64f, tiltR - 26f,
-                    (tiltSteer + 1f) * 0.5f, CYAN);
-            line(canvas, tiltCx, tiltT + 58f, tiltCx, tiltT + 82f, WHITE, 2f);
+            canvas.restore();
         }
-        control(canvas, brakeX(), h - 180f, 104f, "BRAKE", brakePressed, RED);
-        label(canvas, manualGearbox ? "STOP" : "REVERSE", brakeX(), h - 126f, 16f, WHITE,
-                faceBold, UiCanvas.ALIGN_CENTER);
-        control(canvas, gasX(), h - 180f, 119f, "GO", gasPressed, CYAN);
-        control(canvas, w - 190f, h - 425f, 74f, parkingBrakeLatched ? "PARK" : "HB",
-                handbrakePressed || parkingBrakeLatched, parkingBrakeLatched ? RED : ORANGE);
-        label(canvas, parkingBrakeLatched ? "PARKING BRAKE" : "HANDBRAKE",
-                w - 190f, h - 333f, 15.5f, parkingBrakeLatched ? RED : MUTED,
-                faceBold, UiCanvas.ALIGN_CENTER);
-        if (manualGearbox) {
+        if (showPedals) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_PEDALS), activeHudOffsetY(HUD_PEDALS));
+            control(canvas, brakeX(), h - 180f, 104f, "BRAKE", brakePressed, RED);
+            label(canvas, manualGearbox ? "STOP" : "REVERSE", brakeX(), h - 126f, 16f, WHITE,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            control(canvas, gasX(), h - 180f, 119f, "GO", gasPressed, CYAN);
+            canvas.restore();
+        }
+        if (showHandbrake) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_HANDBRAKE), activeHudOffsetY(HUD_HANDBRAKE));
+            control(canvas, w - 190f, h - 425f, 74f, parkingBrakeLatched ? "PARK" : "HB",
+                    handbrakePressed || parkingBrakeLatched, parkingBrakeLatched ? RED : ORANGE);
+            label(canvas, parkingBrakeLatched ? "PARKING BRAKE" : "HANDBRAKE",
+                    w - 190f, h - 333f, 15.5f, parkingBrakeLatched ? RED : MUTED,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            canvas.restore();
+        }
+        if (manualGearbox && showShifter) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_SHIFTER), activeHudOffsetY(HUD_SHIFTER));
             float sx = shiftX();
             float sr = shiftButtonRadius();
             control(canvas, sx, shiftUpY(), sr, "UP", false, CYAN);
@@ -4627,6 +4728,7 @@ public final class HudOverlay {
                 label(canvas, shiftWarning, warnX, warnY,
                         18f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
             }
+            canvas.restore();
         }
     }
 
@@ -5163,37 +5265,44 @@ public final class HudOverlay {
             updatePressedStates();
             return;
         }
-        if (manualGearbox) {
+        if (manualGearbox && hudShowShifter) {
+            float sx = x - hudOffsetX[HUD_SHIFTER];
+            float sy = y - hudOffsetY[HUD_SHIFTER];
             float hitR = shiftButtonRadius() + 12f;
-            if (distance(x, y, shiftX(), shiftUpY()) <= hitR) {
+            if (distance(sx, sy, shiftX(), shiftUpY()) <= hitR) {
                 actions.onShiftRequested(1);
                 return;
             }
-            if (distance(x, y, shiftX(), shiftDownY()) <= hitR) {
+            if (distance(sx, sy, shiftX(), shiftDownY()) <= hitR) {
                 actions.onShiftRequested(-1);
                 return;
             }
         }
-        int pedalRole = pedalRoleAt(x, y);
+        int pedalRole = hudShowPedals
+                ? pedalRoleAt(x - hudOffsetX[HUD_PEDALS], y - hudOffsetY[HUD_PEDALS]) : 0;
+        float hbx = x - hudOffsetX[HUD_HANDBRAKE];
+        float hby = y - hudOffsetY[HUD_HANDBRAKE];
+        float stx = x - hudOffsetX[HUD_CONTROLS];
+        float sty = y - hudOffsetY[HUD_CONTROLS];
         if (pedalRole != 0) {
             pointers.put(id, pedalRole);
-        } else if (distance(x, y, w - 190f, h - 425f) <= 90f) {
+        } else if (hudShowHandbrake && distance(hbx, hby, w - 190f, h - 425f) <= 90f) {
             pointers.put(id, ROLE_HANDBRAKE);
-        } else if (controlMode == CONTROLS_BUTTONS &&
-                (distance(x, y, steerLeftX(), h - 180f) <= 116f
-                        || distance(x, y, steerRightX(), h - 180f) <= 116f)) {
-            float leftDistance = distance(x, y, steerLeftX(), h - 180f);
-            float rightDistance = distance(x, y, steerRightX(), h - 180f);
+        } else if (hudShowControls && controlMode == CONTROLS_BUTTONS &&
+                (distance(stx, sty, steerLeftX(), h - 180f) <= 116f
+                        || distance(stx, sty, steerRightX(), h - 180f) <= 116f)) {
+            float leftDistance = distance(stx, sty, steerLeftX(), h - 180f);
+            float rightDistance = distance(stx, sty, steerRightX(), h - 180f);
             pointers.put(id, rightDistance < leftDistance ? ROLE_RIGHT : ROLE_LEFT);
-        } else if (controlMode == CONTROLS_WHEEL &&
-                distance(x, y, 275f, h - 210f) <= 160f && !hasRole(ROLE_WHEEL)) {
+        } else if (hudShowControls && controlMode == CONTROLS_WHEEL &&
+                distance(stx, sty, 275f, h - 210f) <= 160f && !hasRole(ROLE_WHEEL)) {
             pointers.put(id, ROLE_WHEEL);
-            wheelSteer = clamp((x - 275f) / 122f, -1f, 1f);
-        } else if (controlMode == CONTROLS_SLIDER &&
-                in(x, y, 65f, h - 305f, 525f, h - 108f)
+            wheelSteer = clamp((stx - 275f) / 122f, -1f, 1f);
+        } else if (hudShowControls && controlMode == CONTROLS_SLIDER &&
+                in(stx, sty, 65f, h - 305f, 525f, h - 108f)
                 && !hasRole(ROLE_STEERING_SLIDER)) {
             pointers.put(id, ROLE_STEERING_SLIDER);
-            sliderSteer = steeringSliderValue(x);
+            sliderSteer = steeringSliderValue(stx);
         } else if (x > 505f && x < w - 520f && y > 115f && y < h - 90f &&
                 !hasRole(ROLE_ORBIT)) {
             pointers.put(id, ROLE_ORBIT);
@@ -5227,6 +5336,9 @@ public final class HudOverlay {
                 draftHudShowMirror = true;
                 draftHudShowSpeedometer = true;
                 draftHudShowControls = true;
+                draftHudShowPedals = true;
+                draftHudShowHandbrake = true;
+                draftHudShowShifter = true;
                 return;
             }
             if (between(x, w - 388f, w - 218f)) {
@@ -5279,7 +5391,7 @@ public final class HudOverlay {
             return;
         }
         for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
-            if (i == HUD_CONTROLS && controlMode == CONTROLS_KEYBOARD) continue;
+            if (!isHudElementApplicable(i)) continue;
             if (inHudCheckbox(i, x, y)) {
                 menuClick();
                 toggleDraftHudElement(i);
@@ -5287,7 +5399,7 @@ public final class HudOverlay {
             }
         }
         for (int i = HUD_ELEMENT_COUNT - 1; i >= 0; i--) {
-            if (i == HUD_CONTROLS && controlMode == CONTROLS_KEYBOARD) continue;
+            if (!isHudElementApplicable(i)) continue;
             hudActiveRect(i, tmpHudRect);
             if (in(x, y, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3])) {
                 dragHudElement = i;
@@ -6151,7 +6263,7 @@ public final class HudOverlay {
             addMenuTarget(3, w - 206f, 37f, w - 50f, 96f, 18f, false, false);
         } else if (screen == Screen.HUD_EDIT) {
             for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
-                if (i == HUD_CONTROLS && controlMode == CONTROLS_KEYBOARD) continue;
+                if (!isHudElementApplicable(i)) continue;
                 hudActiveRect(i, tmpHudRect);
                 hudCheckboxRect(tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
                         hudCheckboxOnLeft(i), tmpOtherRect);
@@ -6159,7 +6271,8 @@ public final class HudOverlay {
                 float t = Math.min(tmpHudRect[1], tmpOtherRect[1]);
                 float r = Math.max(tmpHudRect[2], tmpOtherRect[2]);
                 float b = Math.max(tmpHudRect[3], tmpOtherRect[3]);
-                addMenuTarget(i, l, t, r, b, i == HUD_WEATHER ? 14f : 16f, false, false);
+                int targetId = (i == HUD_SHIFTER) ? 14 : i;
+                addMenuTarget(targetId, l, t, r, b, i == HUD_WEATHER ? 14f : 16f, false, false);
             }
             hudActiveRect(HUD_MINIMAP, tmpHudRect);
             float mapL = tmpHudRect[0], mapR = tmpHudRect[2], mapB = tmpHudRect[3];
@@ -6623,6 +6736,9 @@ public final class HudOverlay {
             else if (id == 5) draftHudShowMirror = !draftHudShowMirror;
             else if (id == 6) draftHudShowSpeedometer = !draftHudShowSpeedometer;
             else if (id == 7) draftHudShowControls = !draftHudShowControls;
+            else if (id == 8) draftHudShowPedals = !draftHudShowPedals;
+            else if (id == 9) draftHudShowHandbrake = !draftHudShowHandbrake;
+            else if (id == 14) draftHudShowShifter = !draftHudShowShifter;
             else if (id == 20) {
                 draftHudMinimapWidthScale = clamp(
                         Math.round((draftHudMinimapWidthScale - MINIMAP_SIZE_STEP) * 20f) / 20f,
@@ -6656,6 +6772,9 @@ public final class HudOverlay {
                 draftHudShowMirror = true;
                 draftHudShowSpeedometer = true;
                 draftHudShowControls = true;
+                draftHudShowPedals = true;
+                draftHudShowHandbrake = true;
+                draftHudShowShifter = true;
             } else if (id == 11) {
                 cancelHudEditor();
             } else if (id == 12) {
