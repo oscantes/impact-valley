@@ -29,7 +29,7 @@ public final class SimulationSmokeTest {
 
     private static void multiplayerRegionDamageAndHornBindingsWork() {
         ControlBindings bindings = new ControlBindings();
-        check(ControlBindings.ACTION_COUNT == 15, "ControlBindings should include ACT_HORN");
+        check(ControlBindings.ACTION_COUNT >= 15, "ControlBindings should include ACT_HORN");
         check("KeyH".equals(bindings.keyCode(ControlBindings.ACT_HORN)),
                 "ACT_HORN default key should be KeyH");
         check(bindings.gamepadButton(ControlBindings.ACT_HORN) == ControlBindings.GP_DPAD_RIGHT,

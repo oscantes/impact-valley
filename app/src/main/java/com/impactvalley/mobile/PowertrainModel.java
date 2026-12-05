@@ -215,11 +215,11 @@ final class PowertrainModel {
         float requiredLong = (freeRadians * WHEEL_RADIUS - groundSpeed)
                 * WHEEL_INERTIA / (WHEEL_RADIUS * WHEEL_RADIUS * dt);
 
-        // Share the friction ellipse using the driver's requested brake/drive
-        // demand (pre-ABS) so ABS modulation cannot spiral down its own grip budget.
+        // Share the friction ellipse using the applied (post-ABS) brake/drive
+        // demand so ABS release actually returns lateral steering grip.
         float demandLong = Math.abs(requiredLong);
-        if (brakeTorque > 1f && groundAbs > 0.35f) {
-            float requestedBrakeForce = brakeTorque / WHEEL_RADIUS;
+        if (appliedBrake > 1f && groundAbs > 0.35f) {
+            float requestedBrakeForce = appliedBrake / WHEEL_RADIUS;
             demandLong = Math.max(demandLong, requestedBrakeForce);
         }
         if (Math.abs(axleTorque) > 1f) {
@@ -300,10 +300,10 @@ final class PowertrainModel {
             float brakingSlip = (groundAbs - rollingRadians * WHEEL_RADIUS)
                     / Math.max(3f, groundAbs);
             // Proportional slip-target ABS: holds optimal ~10-14% threshold slip
-            // without collapsing brake pressure during combined turning + braking.
-            float excess = clamp((brakingSlip - 0.095f) / 0.18f, 0f, 1f);
-            float target = 1f - 0.90f * excess;
-            float rate = target < state.absPressure[wheel] ? 26f : 14f;
+            // with crisp recovery so braking stays stronger than locked skids.
+            float excess = clamp((brakingSlip - 0.10f) / 0.24f, 0f, 1f);
+            float target = 1f - 0.72f * excess;
+            float rate = target < state.absPressure[wheel] ? 30f : 24f;
             state.absPressure[wheel] += (target - state.absPressure[wheel])
                     * Math.min(1f, dt * rate);
         } else {
