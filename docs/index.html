@@ -95,6 +95,49 @@
       -webkit-backdrop-filter: blur(8px);
     }
     #ios-fs-tip strong { color: #2dd8de; }
+    #portrait-rotate-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 28;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 24px;
+      background: rgba(6, 20, 29, 0.94);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      text-align: center;
+      color: #ecf7f9;
+    }
+    #portrait-rotate-overlay.visible {
+      display: flex;
+    }
+    .rotate-phone-icon {
+      width: 72px;
+      height: 72px;
+      color: #2dd8de;
+      animation: rotateToLandscape 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      transform-origin: center center;
+    }
+    @keyframes rotateToLandscape {
+      0%, 15% { transform: rotate(0deg); }
+      45%, 70% { transform: rotate(-90deg); }
+      90%, 100% { transform: rotate(0deg); }
+    }
+    #portrait-rotate-overlay h2 {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: #ecf7f9;
+    }
+    #portrait-rotate-overlay p {
+      max-width: 280px;
+      font-size: 13px;
+      line-height: 1.45;
+      color: #90abb5;
+    }
     canvas {
       position: absolute;
       inset: 0;
@@ -538,6 +581,16 @@
 
   <button id="ios-tilt-btn" type="button">TAP TO ENABLE TILT STEERING</button>
   <div id="ios-fs-tip" role="status">iOS Safari hides Fullscreen API &mdash; tap <strong>Share &#9107; &rarr; Add to Home Screen</strong> for true edge-to-edge fullscreen. <span style="opacity:0.7;">(Tap to dismiss)</span></div>
+  <div id="portrait-rotate-overlay" role="dialog" aria-live="polite" aria-label="Rotate device to landscape">
+    <svg class="rotate-phone-icon" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <rect x="18" y="8" width="28" height="48" rx="5" stroke="currentColor" stroke-width="3" fill="rgba(45, 216, 222, 0.1)"/>
+      <line x1="28" y1="49" x2="36" y2="49" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M52 24C54.5 28 54.5 36 52 40" stroke="#ffac44" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M12 24C9.5 28 9.5 36 12 40" stroke="#ffac44" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>
+    <h2>ROTATE TO LANDSCAPE</h2>
+    <p>Turn your phone sideways to play in landscape mode.</p>
+  </div>
 
   <div id="mp-chat-feed" aria-live="polite"></div>
   <div id="mp-chat-dock">
@@ -635,6 +688,23 @@
 
       // Sync #stage directly to visualViewport so iPhone 15 Pro Max Safari bars & Dynamic Island never clip HUD
       var stageEl = document.getElementById('stage');
+      var portraitOverlayEl = document.getElementById('portrait-rotate-overlay');
+      function updatePortraitOverlay() {
+        if (!portraitOverlayEl) return;
+        if (!isMobileBrowser) {
+          portraitOverlayEl.classList.remove('visible');
+          return;
+        }
+        var vv = window.visualViewport;
+        var w = (vv && vv.width > 0) ? vv.width : window.innerWidth;
+        var h = (vv && vv.height > 0) ? vv.height : window.innerHeight;
+        var isPortrait = h > w;
+        if (isPortrait) {
+          portraitOverlayEl.classList.add('visible');
+        } else {
+          portraitOverlayEl.classList.remove('visible');
+        }
+      }
       function syncVisualViewport() {
         if (!stageEl) return;
         var vv = window.visualViewport;
@@ -649,6 +719,7 @@
           stageEl.style.left = '0px';
           stageEl.style.top = '0px';
         }
+        updatePortraitOverlay();
       }
       if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', syncVisualViewport);
@@ -656,10 +727,14 @@
       }
       window.addEventListener('resize', syncVisualViewport);
       window.addEventListener('orientationchange', function () {
+        updatePortraitOverlay();
         setTimeout(syncVisualViewport, 120);
         setTimeout(syncVisualViewport, 320);
         if (isIos && !isStandalone) setTimeout(collapseIosBar, 220);
       });
+      if (screen.orientation && screen.orientation.addEventListener) {
+        screen.orientation.addEventListener('change', syncVisualViewport);
+      }
       syncVisualViewport();
 
       if (isIos && !isStandalone && !supportsFsApi) {
@@ -1006,10 +1081,10 @@
     })();
   </script>
   <script src="peerjs.min.js"></script>
-  <script>window.__ivmBuildRev = 'v0.14.0  •  REV d5b374b*  •  2026-12-05 15:11';</script>
-  <script src="multiplayer.js?v=20261205151139"></script>
-  <script src="engine-sampler.js?v=20261205151139"></script>
-  <script src="menu-music.js?v=20261205151139"></script>
-  <script src="app.js?v=20261205151139" onload="main()"></script>
+  <script>window.__ivmBuildRev = 'v0.14.0  •  REV 268c651*  •  2026-12-05 15:14';</script>
+  <script src="multiplayer.js?v=20261205151457"></script>
+  <script src="engine-sampler.js?v=20261205151457"></script>
+  <script src="menu-music.js?v=20261205151457"></script>
+  <script src="app.js?v=20261205151457" onload="main()"></script>
 </body>
 </html>

@@ -64,6 +64,9 @@ public final class WebApp implements GameController.Host {
         this.uiCanvas = new WebUiCanvas(hudCtx);
         this.audio = new WebAudioEngine();
         WebPreferences prefs = new WebPreferences();
+        if (jsIsIosOrAndroid() && prefs.getString("control_mode", null) == null) {
+            prefs.putInt("control_mode", HudOverlay.CONTROLS_TILT);
+        }
         this.controller = new GameController(
                 glApi, audio, prefs, this,
                 "WEBGL 2  \u2022  MULTIPLAYER",
@@ -689,4 +692,9 @@ public final class WebApp implements GameController.Host {
                                                   VoidCallback onCtxLost,
                                                   VoidCallback onCtxRestored,
                                                   FrameCallback onFrame);
+
+    @JSBody(script = "var ua = navigator.userAgent || '';"
+            + "return /Android|iPhone|iPad|iPod/i.test(ua)"
+            + " || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);")
+    private static native boolean jsIsIosOrAndroid();
 }
