@@ -64,8 +64,12 @@ public final class WebApp implements GameController.Host {
         this.uiCanvas = new WebUiCanvas(hudCtx);
         this.audio = new WebAudioEngine();
         WebPreferences prefs = new WebPreferences();
-        if (jsIsIosOrAndroid() && prefs.getString("control_mode", null) == null) {
-            prefs.putInt("control_mode", HudOverlay.CONTROLS_TILT);
+        if (prefs.getString("control_mode", null) == null) {
+            if (jsIsIosOrAndroid()) {
+                prefs.putInt("control_mode", HudOverlay.CONTROLS_TILT);
+            } else if (!jsHasTouchScreen()) {
+                prefs.putInt("control_mode", HudOverlay.CONTROLS_KEYBOARD);
+            }
         }
         this.controller = new GameController(
                 glApi, audio, prefs, this,
@@ -702,4 +706,9 @@ public final class WebApp implements GameController.Host {
             + "return /Android|iPhone|iPad|iPod/i.test(ua)"
             + " || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);")
     private static native boolean jsIsIosOrAndroid();
+
+    @JSBody(script = "return (navigator.maxTouchPoints || 0) > 0"
+            + " || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)"
+            + " || ('ontouchstart' in window);")
+    private static native boolean jsHasTouchScreen();
 }

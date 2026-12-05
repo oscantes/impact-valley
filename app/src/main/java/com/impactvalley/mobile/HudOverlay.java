@@ -89,6 +89,7 @@ public final class HudOverlay {
     public static final int CONTROLS_TILT = 2;
     public static final int CONTROLS_SLIDER = 3;
     public static final int CONTROLS_GAMEPAD = 4;
+    public static final int CONTROLS_KEYBOARD = 5;
 
     private static final int WHITE = UiCanvas.rgb(236, 247, 249);
     private static final int MUTED = UiCanvas.rgb(144, 171, 181);
@@ -476,7 +477,7 @@ public final class HudOverlay {
         this.quality = Math.max(0, Math.min(2, quality));
         this.graphicsSettings.applyPreset(this.quality);
         this.paintIndex = Math.max(0, Math.min(4, paintIndex));
-        this.controlMode = Math.max(0, Math.min(CONTROLS_GAMEPAD, controlMode));
+        this.controlMode = Math.max(0, Math.min(CONTROLS_KEYBOARD, controlMode));
         this.controlLayout = Math.max(0, Math.min(2, controlLayout));
         this.sensitivity = clamp(sensitivity, 0f, 1f);
         this.volume = clamp(volume, 0f, 1f);
@@ -1021,7 +1022,7 @@ public final class HudOverlay {
 
     public void fillControls(Simulation.Controls out) {
         float rawSteer;
-        if (controlMode == CONTROLS_GAMEPAD) rawSteer = 0f;
+        if (controlMode == CONTROLS_GAMEPAD || controlMode == CONTROLS_KEYBOARD) rawSteer = 0f;
         else if (controlMode == CONTROLS_WHEEL) rawSteer = wheelSteer;
         else if (controlMode == CONTROLS_TILT) rawSteer = tiltSteer;
         else if (controlMode == CONTROLS_SLIDER) rawSteer = sliderSteer;
@@ -2294,9 +2295,9 @@ public final class HudOverlay {
             compactOptionTwo(canvas, SETTINGS_CTRL_X, y7 + 8f, "OFF", "ON", autoWipersEnabled);
         } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
             drawSettingCard(canvas, cardL, 406f, cardR, 508f,
-                    "STEERING MODE", "Touch buttons, wheel, tilt or gamepad");
+                    "STEERING MODE", "Touch, gamepad or keyboard (no on-screen controls)");
             optionRow(canvas, SETTINGS_CTRL_X, 431f,
-                    new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER", "GAMEPAD"},
+                    new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER", "GAMEPAD", "KEYBOARD"},
                     controlMode);
 
             drawSettingCard(canvas, cardL, 526f, cardR, 628f,
@@ -2817,6 +2818,7 @@ public final class HudOverlay {
             case CONTROLS_TILT: return "TILT";
             case CONTROLS_SLIDER: return "SLIDER";
             case CONTROLS_GAMEPAD: return "GAMEPAD";
+            case CONTROLS_KEYBOARD: return "KEYBOARD";
             default: return "BUTTONS";
         }
     }
@@ -3201,17 +3203,19 @@ public final class HudOverlay {
             drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
                     22f, "SPEEDOMETER", showSpeedometer, true, dragHudElement == HUD_SPEEDOMETER);
         }
-        if (showControls) {
+        if (showControls && controlMode != CONTROLS_KEYBOARD) {
             canvas.save();
             canvas.translate(activeHudOffsetX(HUD_CONTROLS), activeHudOffsetY(HUD_CONTROLS));
             drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
             canvas.restore();
         }
         if (editing) {
-            hudActiveRect(HUD_CONTROLS, tmpHudRect);
-            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
-                    22f, controlMode == CONTROLS_GAMEPAD ? "GAMEPAD INPUT" : "DRIVING CONTROLS",
-                    showControls, false, dragHudElement == HUD_CONTROLS);
+            if (controlMode != CONTROLS_KEYBOARD) {
+                hudActiveRect(HUD_CONTROLS, tmpHudRect);
+                drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                        22f, controlMode == CONTROLS_GAMEPAD ? "GAMEPAD INPUT" : "DRIVING CONTROLS",
+                        showControls, false, dragHudElement == HUD_CONTROLS);
+            }
             if (dragHudElement >= 0) {
                 if (!Float.isNaN(snapGuideX)) {
                     line(canvas, snapGuideX, 100f, snapGuideX, h,
@@ -3421,7 +3425,8 @@ public final class HudOverlay {
     }
 
     private float hudGaugeCenterX(float w) {
-        return controlMode == CONTROLS_GAMEPAD ? w - 220f : brakeX() - 315f;
+        return (controlMode == CONTROLS_GAMEPAD || controlMode == CONTROLS_KEYBOARD)
+                ? w - 220f : brakeX() - 315f;
     }
 
     private void drawMinimapResizeControls(UiCanvas canvas, float mapL, float mapR, float mapB) {
@@ -4540,6 +4545,9 @@ public final class HudOverlay {
                     w * 0.5f, h - 35f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
             return;
         }
+        if (controlMode == CONTROLS_KEYBOARD) {
+            return;
+        }
         if (controlMode == CONTROLS_GAMEPAD) {
             drawGamepadDrivingHud(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
             return;
@@ -4845,9 +4853,11 @@ public final class HudOverlay {
     }
 
     private void optionRow(UiCanvas canvas, float x, float y, String[] labels, int selected) {
-        float step = labels.length == 5 ? 208f : labels.length == 4 ? 260f : 340f;
-        float width = labels.length == 5 ? 196f : labels.length == 4 ? 245f : 310f;
-        float fontSize = labels.length == 5 ? 19.5f : 21.5f;
+        float step = labels.length == 6 ? 173f : labels.length == 5 ? 208f
+                : labels.length == 4 ? 260f : 340f;
+        float width = labels.length == 6 ? 163f : labels.length == 5 ? 196f
+                : labels.length == 4 ? 245f : 310f;
+        float fontSize = labels.length == 6 ? 17.5f : labels.length == 5 ? 19.5f : 21.5f;
         for (int i = 0; i < labels.length; i++) {
             float left = x + i * step;
             float right = left + width;
@@ -5144,7 +5154,7 @@ public final class HudOverlay {
             updatePressedStates();
             return;
         }
-        if (controlMode == CONTROLS_GAMEPAD) {
+        if (controlMode == CONTROLS_GAMEPAD || controlMode == CONTROLS_KEYBOARD) {
             if (y > 96f && !hasRole(ROLE_ORBIT)) {
                 pointers.put(id, ROLE_ORBIT);
                 lastOrbitX = x;
@@ -5269,6 +5279,7 @@ public final class HudOverlay {
             return;
         }
         for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+            if (i == HUD_CONTROLS && controlMode == CONTROLS_KEYBOARD) continue;
             if (inHudCheckbox(i, x, y)) {
                 menuClick();
                 toggleDraftHudElement(i);
@@ -5276,6 +5287,7 @@ public final class HudOverlay {
             }
         }
         for (int i = HUD_ELEMENT_COUNT - 1; i >= 0; i--) {
+            if (i == HUD_CONTROLS && controlMode == CONTROLS_KEYBOARD) continue;
             hudActiveRect(i, tmpHudRect);
             if (in(x, y, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3])) {
                 dragHudElement = i;
@@ -5814,9 +5826,9 @@ public final class HudOverlay {
                 }
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
                 if (between(y, 431f, 483f) && x >= cx && x <= cx + 1028f) {
-                    int column = (int) ((x - cx) / 208f);
-                    if (column >= 0 && column <= CONTROLS_GAMEPAD
-                            && x <= cx + column * 208f + 196f) {
+                    int column = (int) ((x - cx) / 173f);
+                    if (column >= 0 && column <= CONTROLS_KEYBOARD
+                            && x <= cx + column * 173f + 163f) {
                         menuClick();
                         controlMode = column;
                         wheelSteer = 0f;
@@ -6139,6 +6151,7 @@ public final class HudOverlay {
             addMenuTarget(3, w - 206f, 37f, w - 50f, 96f, 18f, false, false);
         } else if (screen == Screen.HUD_EDIT) {
             for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                if (i == HUD_CONTROLS && controlMode == CONTROLS_KEYBOARD) continue;
                 hudActiveRect(i, tmpHudRect);
                 hudCheckboxRect(tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
                         hudCheckboxOnLeft(i), tmpOtherRect);
@@ -6383,8 +6396,8 @@ public final class HudOverlay {
                 addMenuTarget(220, cx, b7, cx + 475f, b7 + 42f, 12f, false, false);
                 addMenuTarget(221, cx + 510f, b7, cx + 985f, b7 + 42f, 12f, false, false);
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-                for (int i = 0; i < 5; i++) {
-                    addMenuTarget(200 + i, cx + i * 208f, 431f, cx + i * 208f + 196f, 483f, 15f, false, false);
+                for (int i = 0; i < 6; i++) {
+                    addMenuTarget(200 + i, cx + i * 173f, 431f, cx + i * 173f + 163f, 483f, 15f, false, false);
                 }
                 for (int i = 0; i < 3; i++) {
                     addMenuTarget(210 + i, cx + i * 340f, 551f, cx + i * 340f + 310f, 603f, 15f, false, false);
@@ -6920,7 +6933,7 @@ public final class HudOverlay {
                     }
                 }
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-                if (id >= 200 && id <= 204) {
+                if (id >= 200 && id <= 205) {
                     menuClick();
                     controlMode = id - 200;
                     wheelSteer = 0f;
