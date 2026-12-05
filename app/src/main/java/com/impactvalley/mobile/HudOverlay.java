@@ -303,8 +303,8 @@ public final class HudOverlay {
     private static final int SETTINGS_TAB_GRAPHICS = 0;
     private static final int SETTINGS_TAB_CONTROLS = 1;
     private static final int SETTINGS_TAB_KEYBINDS = 2;
-    private static final int SETTINGS_TAB_GAMEPAD = 3;
-    private static final int SETTINGS_TAB_AUDIO = 4;
+    private static final int SETTINGS_TAB_AUDIO = 3;
+    private static final int SETTINGS_TAB_COUNT = 4;
     private static final float SETTINGS_CTRL_X = 1140f;
     private static final float GFX_ROW_TOP = 392f;
     private static final float GFX_ROW_STEP = 64f;
@@ -2230,12 +2230,11 @@ public final class HudOverlay {
                 UiCanvas.argb(85, 45, 216, 222), 1.5f);
         label(canvas, "CATEGORIES", 124f, 338f, 19f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
 
-        String[] tabTitles = { "GRAPHICS", "CONTROLS", "KEYBINDS", "GAMEPAD", "AUDIO" };
+        String[] tabTitles = { "GRAPHICS", "CONTROLS", "KEYBINDS", "AUDIO" };
         String[] tabSubs = {
                 "QUALITY, MIRROR & WIPERS",
-                "STEERING, LAYOUT & SENSITIVITY",
+                "STEERING MODES, GAMEPAD & INPUT",
                 "KEYBOARD & GAMEPAD KEYS",
-                "DEADZONES & CALIBRATION",
                 "VOLUME, MUSIC & EFFECTS"
         };
         for (int i = 0; i < tabTitles.length; i++) {
@@ -2253,11 +2252,6 @@ public final class HudOverlay {
                     faceBold, UiCanvas.ALIGN_LEFT);
             label(canvas, tabSubs[i], 144f, t + 75f, 15.5f,
                     active ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-            if (i == SETTINGS_TAB_GAMEPAD) {
-                boolean warn = controlMode == CONTROLS_GAMEPAD && !gamepadConnected;
-                circle(canvas, 492f, t + 28f, 6.5f,
-                        gamepadConnected ? LIME : warn ? ORANGE : MUTED);
-            }
         }
 
         // Right detail panel
@@ -2273,11 +2267,8 @@ public final class HudOverlay {
                 ? (capturingAction >= 0
                 ? (capturingGamepad ? "PRESS ANY GAMEPAD BUTTON..." : "PRESS ANY KEYBOARD KEY...")
                 : "CLICK A BINDING TO REMAP")
-                : settingsCategory == SETTINGS_TAB_GAMEPAD
-                ? (gamepadConnected ? "CONTROLLER CONNECTED" : "CONTROLLER SETUP")
                 : "SOUND MIX";
-        int badgeColor = settingsCategory == SETTINGS_TAB_KEYBINDS && capturingAction >= 0 ? ORANGE
-                : settingsCategory == SETTINGS_TAB_GAMEPAD && gamepadConnected ? LIME : CYAN;
+        int badgeColor = settingsCategory == SETTINGS_TAB_KEYBINDS && capturingAction >= 0 ? ORANGE : CYAN;
         label(canvas, badge, panelR - 46f, 350f, 19f, badgeColor,
                 faceBold, UiCanvas.ALIGN_RIGHT);
         fill(canvas, panelL + 46f, 374f, panelR - 46f, 376f,
@@ -2335,95 +2326,9 @@ public final class HudOverlay {
                     "AUTO WIPERS", "Clears rain off the cockpit windshield");
             compactOptionTwo(canvas, SETTINGS_CTRL_X, y7 + 8f, "OFF", "ON", autoWipersEnabled);
         } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-            drawSettingCard(canvas, cardL, 406f, cardR, 508f,
-                    "STEERING MODE", "Touch, gamepad or keyboard (no on-screen controls)");
-            optionRow(canvas, SETTINGS_CTRL_X, 431f,
-                    new String[]{"BUTTONS", "WHEEL", "TILT", "SLIDER", "GAMEPAD", "KEYBOARD"},
-                    controlMode);
-
-            drawSettingCard(canvas, cardL, 526f, cardR, 628f,
-                    "CONTROL PLACEMENT", "Spacing for touch steering & pedals");
-            optionRow(canvas, SETTINGS_CTRL_X, 551f,
-                    new String[]{"COMPACT", "STANDARD", "SPREAD"}, controlLayout);
-
-            drawSettingCard(canvas, cardL, 646f, cardR, 748f,
-                    "STEERING SENSITIVITY", "Steering responsiveness & turn-in");
-            drawSlider(canvas, SETTINGS_CTRL_X, 671f, SETTINGS_SLIDER_RIGHT, sensitivity, CYAN);
-            label(canvas, Math.round(sensitivity * 100f) + "%",
-                    SETTINGS_SLIDER_RIGHT + 45f, 706f, 25f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-
-            drawSettingCard(canvas, cardL, 766f, cardR, 868f,
-                    "SPEED-SENSITIVE STEERING", "Reduces steer angle at high speed (0% = OFF)");
-            drawSlider(canvas, SETTINGS_CTRL_X, 791f, SETTINGS_SLIDER_RIGHT,
-                    speedSensitiveSteering, CYAN);
-            String speedSteerLabel = speedSensitiveSteering <= 0.005f ? "OFF"
-                    : Math.round(speedSensitiveSteering * 100f) + "%";
-            label(canvas, speedSteerLabel,
-                    SETTINGS_SLIDER_RIGHT + 45f, 826f, 25f,
-                    speedSensitiveSteering <= 0.005f ? ORANGE : CYAN,
-                    faceBold, UiCanvas.ALIGN_LEFT);
+            drawControlsTab(canvas, cardL, cardR);
         } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
             drawKeybindsTab(canvas, cardL, cardR);
-        } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
-            boolean highlightWarn = controlMode == CONTROLS_GAMEPAD && !gamepadConnected;
-            int statusAccent = gamepadConnected ? LIME
-                    : highlightWarn ? ORANGE : UiCanvas.argb(95, 98, 143, 153);
-            round(canvas, cardL, 398f, cardR, 468f, 18f, PANEL);
-            strokeRound(canvas, cardL, 398f, cardR, 468f, 18f, statusAccent,
-                    gamepadConnected || highlightWarn ? 2.2f : 1.5f);
-            circle(canvas, cardL + 28f, 433f, 7f,
-                    gamepadConnected ? LIME : highlightWarn ? ORANGE : MUTED);
-            String statusText = gamepadConnected
-                    ? "CONNECTED  \u2022  " + shortGamepadName(gamepadName)
-                    : "NO GAMEPAD DETECTED  \u2022  CONNECT CONTROLLER & PRESS ANY BUTTON";
-            label(canvas, statusText, cardL + 48f, 440f, 20f,
-                    gamepadConnected ? LIME : highlightWarn ? ORANGE : MUTED,
-                    faceBold, UiCanvas.ALIGN_LEFT);
-            if (gamepadConnected) {
-                int rawLsPct = Math.round(Math.abs(gamepadRawLeftX) * 100f);
-                int rawRsPct = Math.round(Math.min(1f,
-                        (float) Math.hypot(gamepadRawRightX, gamepadRawRightY)) * 100f);
-                boolean lsActive = Math.abs(gamepadSteerPreview) > 0.005f;
-                boolean rsActive = Math.hypot(gamepadOrbitPreviewX, gamepadOrbitPreviewY) > 0.005f;
-                String live = "LIVE  LS " + rawLsPct + "% (" + (lsActive ? "ACTIVE" : "DEAD")
-                        + ")   RS " + rawRsPct + "% (" + (rsActive ? "ACTIVE" : "DEAD") + ")";
-                label(canvas, live, cardR - 24f, 440f, 18f,
-                        (lsActive || rsActive) ? ORANGE : CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
-            }
-
-            drawSettingCard(canvas, cardL, 486f, cardR, 590f,
-                    "LEFT STICK DEADZONE", "Ignores small left-stick center drift");
-            drawSlider(canvas, SETTINGS_CTRL_X, 512f, SETTINGS_SLIDER_RIGHT,
-                    leftStickDeadzone / MAX_STICK_DEADZONE, CYAN);
-            label(canvas, Math.round(leftStickDeadzone * 100f) + "%",
-                    SETTINGS_SLIDER_RIGHT + 45f, 547f, 25f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-
-            drawSettingCard(canvas, cardL, 608f, cardR, 712f,
-                    "RIGHT STICK DEADZONE", "Ignores small right-stick center drift");
-            drawSlider(canvas, SETTINGS_CTRL_X, 634f, SETTINGS_SLIDER_RIGHT,
-                    rightStickDeadzone / MAX_STICK_DEADZONE, LIME);
-            label(canvas, Math.round(rightStickDeadzone * 100f) + "%",
-                    SETTINGS_SLIDER_RIGHT + 45f, 669f, 25f, LIME, faceBold, UiCanvas.ALIGN_LEFT);
-
-            round(canvas, cardL, 730f, cardR, 892f, 20f, PANEL);
-            strokeRound(canvas, cardL, 730f, cardR, 892f, 20f,
-                    UiCanvas.argb(75, 91, 139, 148), 1.5f);
-            label(canvas, "CENTER CALIBRATION", cardL + 28f, 773f, 24f, WHITE,
-                    faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, "Saves current stick rest position as neutral zero",
-                    cardL + 28f, 804f, 17.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
-            round(canvas, cardR - 360f, 748f, cardR - 26f, 806f, 16f,
-                    gamepadConnected ? UiCanvas.rgb(20, 103, 111) : PANEL_SOFT);
-            strokeRound(canvas, cardR - 360f, 748f, cardR - 26f, 806f, 16f,
-                    gamepadConnected ? CYAN : UiCanvas.argb(85, 98, 143, 153), 2f);
-            label(canvas, "RECENTER STICKS", cardR - 193f, 785f, 20f,
-                    gamepadConnected ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
-            fill(canvas, cardL + 28f, 826f, cardR - 28f, 828f,
-                    UiCanvas.argb(75, 144, 171, 181));
-            label(canvas,
-                    gamepadHintSummary(true),
-                    (cardL + cardR) * 0.5f, 865f, 15f, gamepadConnected ? WHITE : MUTED,
-                    faceBold, UiCanvas.ALIGN_CENTER);
         } else {
             drawSettingCard(canvas, cardL, 406f, cardR, 508f,
                     "MASTER VOLUME", "Engine, tires, traffic & crash volume");
@@ -2459,6 +2364,267 @@ public final class HudOverlay {
                     faceBold, UiCanvas.ALIGN_CENTER);
             pill(canvas, canvasWidth - 455f, canvasHeight - 130f,
                     canvasWidth - 90f, canvasHeight - 49f, "RESET DEFAULTS", false);
+        }
+    }
+
+    private static final String[] CONTROL_MODE_NAMES = {
+            "BUTTONS", "WHEEL", "TILT", "SLIDER", "GAMEPAD", "KEYBOARD"
+    };
+    private static final String[] CONTROL_MODE_DESCRIPTIONS = {
+            "On-screen steer arrows beside the pedals.",
+            "Drag the on-screen steering wheel.",
+            "Tilt your device to steer (iOS asks for motion access).",
+            "Drag a horizontal slider to steer.",
+            "",
+            "Steer with A/D or arrow keys. No on-screen controls."
+    };
+    private static final float CTL_TAB_TOP = 392f;
+    private static final float CTL_TAB_HEIGHT = 50f;
+    private static final float CTL_ROW_TOP = 456f;
+    private static final float CTL_ROW_STEP = 66f;
+    private static final float CTL_CARD_HEIGHT = 58f;
+    private static final float CTL_COMMON_SENS_TOP = 788f;
+    private static final float CTL_COMMON_SPEED_TOP = 854f;
+
+    private float controlsTabLeft(int index, float cardL, float cardR) {
+        float gap = 10f;
+        float tabW = (cardR - cardL - gap * (CONTROL_MODE_NAMES.length - 1)) / CONTROL_MODE_NAMES.length;
+        return cardL + index * (tabW + gap);
+    }
+
+    private float controlsTabRight(int index, float cardL, float cardR) {
+        float gap = 10f;
+        float tabW = (cardR - cardL - gap * (CONTROL_MODE_NAMES.length - 1)) / CONTROL_MODE_NAMES.length;
+        return controlsTabLeft(index, cardL, cardR) + tabW;
+    }
+
+    private static float controlsRowTop(int row) {
+        return CTL_ROW_TOP + row * CTL_ROW_STEP;
+    }
+
+    private static boolean controlModeUsesTouchLayout(int mode) {
+        return mode == CONTROLS_BUTTONS || mode == CONTROLS_WHEEL
+                || mode == CONTROLS_TILT || mode == CONTROLS_SLIDER;
+    }
+
+    private void applyControlModeTab(int mode) {
+        controlMode = mode;
+        wheelSteer = 0f;
+        sliderSteer = 0f;
+        actions.onControlModeChanged(controlMode);
+    }
+
+    private void drawControlsTab(UiCanvas canvas, float cardL, float cardR) {
+        // Steering mode tabs (selecting a tab activates that steering mode)
+        for (int i = 0; i < CONTROL_MODE_NAMES.length; i++) {
+            float l = controlsTabLeft(i, cardL, cardR);
+            float r = controlsTabRight(i, cardL, cardR);
+            boolean active = controlMode == i;
+            round(canvas, l, CTL_TAB_TOP, r, CTL_TAB_TOP + CTL_TAB_HEIGHT, 15f,
+                    active ? UiCanvas.rgb(20, 103, 111) : PANEL);
+            strokeRound(canvas, l, CTL_TAB_TOP, r, CTL_TAB_TOP + CTL_TAB_HEIGHT, 15f,
+                    active ? CYAN : UiCanvas.argb(90, 98, 143, 153), active ? 2.5f : 1.5f);
+            float textX = (l + r) * 0.5f;
+            if (i == CONTROLS_GAMEPAD) {
+                int dot = gamepadConnected ? LIME : active ? ORANGE : MUTED;
+                circle(canvas, l + 22f, CTL_TAB_TOP + CTL_TAB_HEIGHT * 0.5f, 7f, dot);
+                textX += 10f;
+            }
+            label(canvas, CONTROL_MODE_NAMES[i], textX, CTL_TAB_TOP + 33f, 19f,
+                    active ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+
+        // Mode-specific section
+        float row0 = controlsRowTop(0);
+        if (controlMode == CONTROLS_GAMEPAD) {
+            drawGamepadControlsSection(canvas, cardL, cardR);
+        } else {
+            drawCompactSettingCard(canvas, cardL, row0, cardR, row0 + CTL_CARD_HEIGHT,
+                    CONTROL_MODE_NAMES[controlMode] + " STEERING",
+                    CONTROL_MODE_DESCRIPTIONS[controlMode]);
+            if (controlModeUsesTouchLayout(controlMode)) {
+                float row1 = controlsRowTop(1);
+                drawCompactSettingCard(canvas, cardL, row1, cardR, row1 + CTL_CARD_HEIGHT,
+                        "CONTROL PLACEMENT", "Spacing for touch steering & pedals");
+                compactOptionRow(canvas, SETTINGS_CTRL_X, row1 + 8f,
+                        new String[]{"COMPACT", "STANDARD", "SPREAD"}, controlLayout);
+            }
+        }
+
+        // Common settings: always visible, independent of the selected tab
+        fill(canvas, cardL, 752f, cardR, 754f, UiCanvas.argb(95, 144, 171, 181));
+        label(canvas, "COMMON  \u2022  APPLIES TO EVERY STEERING MODE", cardL + 4f, 777f, 17f,
+                CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        drawCompactSettingCard(canvas, cardL, CTL_COMMON_SENS_TOP, cardR,
+                CTL_COMMON_SENS_TOP + CTL_CARD_HEIGHT,
+                "STEERING SENSITIVITY", "Gamepad stick curve, tilt & touch gain");
+        drawSlider(canvas, SETTINGS_CTRL_X, CTL_COMMON_SENS_TOP + 3f, SETTINGS_SLIDER_RIGHT,
+                sensitivity, CYAN);
+        label(canvas, Math.round(sensitivity * 100f) + "%",
+                SETTINGS_SLIDER_RIGHT + 45f, CTL_COMMON_SENS_TOP + 38f, 25f, CYAN,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        drawCompactSettingCard(canvas, cardL, CTL_COMMON_SPEED_TOP, cardR,
+                CTL_COMMON_SPEED_TOP + CTL_CARD_HEIGHT,
+                "SPEED-SENSITIVE STEERING", "Reduces steer angle at high speed (0% = OFF)");
+        drawSlider(canvas, SETTINGS_CTRL_X, CTL_COMMON_SPEED_TOP + 3f, SETTINGS_SLIDER_RIGHT,
+                speedSensitiveSteering, CYAN);
+        boolean speedOff = speedSensitiveSteering <= 0.005f;
+        label(canvas, speedOff ? "OFF" : Math.round(speedSensitiveSteering * 100f) + "%",
+                SETTINGS_SLIDER_RIGHT + 45f, CTL_COMMON_SPEED_TOP + 38f, 25f,
+                speedOff ? ORANGE : CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+    }
+
+    private void drawGamepadControlsSection(UiCanvas canvas, float cardL, float cardR) {
+        float row0 = controlsRowTop(0);
+        int accent = gamepadConnected ? LIME : ORANGE;
+        round(canvas, cardL, row0, cardR, row0 + CTL_CARD_HEIGHT, 15f, PANEL);
+        strokeRound(canvas, cardL, row0, cardR, row0 + CTL_CARD_HEIGHT, 15f, accent, 2.2f);
+        circle(canvas, cardL + 28f, row0 + CTL_CARD_HEIGHT * 0.5f, 7f, accent);
+        String statusText = gamepadConnected
+                ? "CONNECTED  \u2022  " + shortGamepadName(gamepadName)
+                : "NO GAMEPAD DETECTED  \u2022  CONNECT CONTROLLER & PRESS ANY BUTTON";
+        label(canvas, statusText, cardL + 48f, row0 + 36f, 20f, accent,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        if (gamepadConnected) {
+            int rawLsPct = Math.round(Math.abs(gamepadRawLeftX) * 100f);
+            int rawRsPct = Math.round(Math.min(1f,
+                    (float) Math.hypot(gamepadRawRightX, gamepadRawRightY)) * 100f);
+            boolean lsActive = Math.abs(gamepadSteerPreview) > 0.005f;
+            boolean rsActive = Math.hypot(gamepadOrbitPreviewX, gamepadOrbitPreviewY) > 0.005f;
+            String live = "LIVE  LS " + rawLsPct + "% (" + (lsActive ? "ACTIVE" : "DEAD")
+                    + ")   RS " + rawRsPct + "% (" + (rsActive ? "ACTIVE" : "DEAD") + ")";
+            label(canvas, live, cardR - 24f, row0 + 36f, 18f,
+                    (lsActive || rsActive) ? ORANGE : CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+        }
+
+        float row1 = controlsRowTop(1);
+        drawCompactSettingCard(canvas, cardL, row1, cardR, row1 + CTL_CARD_HEIGHT,
+                "LEFT STICK DEADZONE", "Ignores small left-stick center drift");
+        drawSlider(canvas, SETTINGS_CTRL_X, row1 + 3f, SETTINGS_SLIDER_RIGHT,
+                leftStickDeadzone / MAX_STICK_DEADZONE, CYAN);
+        label(canvas, Math.round(leftStickDeadzone * 100f) + "%",
+                SETTINGS_SLIDER_RIGHT + 45f, row1 + 38f, 25f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+
+        float row2 = controlsRowTop(2);
+        drawCompactSettingCard(canvas, cardL, row2, cardR, row2 + CTL_CARD_HEIGHT,
+                "RIGHT STICK DEADZONE", "Ignores small right-stick center drift");
+        drawSlider(canvas, SETTINGS_CTRL_X, row2 + 3f, SETTINGS_SLIDER_RIGHT,
+                rightStickDeadzone / MAX_STICK_DEADZONE, LIME);
+        label(canvas, Math.round(rightStickDeadzone * 100f) + "%",
+                SETTINGS_SLIDER_RIGHT + 45f, row2 + 38f, 25f, LIME, faceBold, UiCanvas.ALIGN_LEFT);
+
+        float row3 = controlsRowTop(3);
+        drawCompactSettingCard(canvas, cardL, row3, cardR, row3 + CTL_CARD_HEIGHT,
+                "CENTER CALIBRATION", "Saves current stick rest position as neutral zero");
+        round(canvas, cardR - 360f, row3 + 6f, cardR - 26f, row3 + 52f, 14f,
+                gamepadConnected ? UiCanvas.rgb(20, 103, 111) : PANEL_SOFT);
+        strokeRound(canvas, cardR - 360f, row3 + 6f, cardR - 26f, row3 + 52f, 14f,
+                gamepadConnected ? CYAN : UiCanvas.argb(85, 98, 143, 153), 2f);
+        label(canvas, "RECENTER STICKS", cardR - 193f, row3 + 36f, 19f,
+                gamepadConnected ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+
+        label(canvas, gamepadHintSummary(true), (cardL + cardR) * 0.5f,
+                controlsRowTop(4) + 22f, 15f, gamepadConnected ? WHITE : MUTED,
+                faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void touchControlsTabDown(int id, float x, float y, float cardL, float cardR) {
+        float cx = SETTINGS_CTRL_X;
+        if (between(y, CTL_TAB_TOP, CTL_TAB_TOP + CTL_TAB_HEIGHT)) {
+            for (int i = 0; i < CONTROL_MODE_NAMES.length; i++) {
+                if (between(x, controlsTabLeft(i, cardL, cardR), controlsTabRight(i, cardL, cardR))) {
+                    menuClick();
+                    applyControlModeTab(i);
+                    return;
+                }
+            }
+            return;
+        }
+        if (controlMode == CONTROLS_GAMEPAD) {
+            float row1 = controlsRowTop(1);
+            float row2 = controlsRowTop(2);
+            float row3 = controlsRowTop(3);
+            if (in(x, y, cx - 35f, row1, SETTINGS_SLIDER_RIGHT + 35f, row1 + CTL_CARD_HEIGHT)) {
+                pointers.put(id, ROLE_LEFT_DEADZONE);
+                setLeftStickDeadzone(((x - cx) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
+                return;
+            }
+            if (in(x, y, cx - 35f, row2, SETTINGS_SLIDER_RIGHT + 35f, row2 + CTL_CARD_HEIGHT)) {
+                pointers.put(id, ROLE_RIGHT_DEADZONE);
+                setRightStickDeadzone(((x - cx) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
+                return;
+            }
+            if (gamepadConnected && in(x, y, cardR - 360f, row3 + 6f, cardR - 26f, row3 + 52f)) {
+                menuClick();
+                actions.onGamepadRecenterRequested();
+                return;
+            }
+        } else if (controlModeUsesTouchLayout(controlMode)) {
+            float row1 = controlsRowTop(1);
+            if (between(y, row1 + 8f, row1 + 50f) && x >= cx && x <= cx + 990f) {
+                int column = (int) ((x - cx) / 340f);
+                if (column >= 0 && column < 3 && x <= cx + column * 340f + 310f) {
+                    menuClick();
+                    controlLayout = column;
+                    actions.onControlLayoutChanged(controlLayout);
+                }
+                return;
+            }
+        }
+        if (in(x, y, cx - 35f, CTL_COMMON_SENS_TOP, SETTINGS_SLIDER_RIGHT + 35f,
+                CTL_COMMON_SENS_TOP + CTL_CARD_HEIGHT)) {
+            pointers.put(id, ROLE_SENSITIVITY);
+            setSensitivity((x - cx) / SETTINGS_SLIDER_WIDTH);
+        } else if (in(x, y, cx - 35f, CTL_COMMON_SPEED_TOP, SETTINGS_SLIDER_RIGHT + 35f,
+                CTL_COMMON_SPEED_TOP + CTL_CARD_HEIGHT)) {
+            pointers.put(id, ROLE_SPEED_STEERING);
+            setSpeedSteering((x - cx) / SETTINGS_SLIDER_WIDTH);
+        }
+    }
+
+    private void addControlsMenuTargets(float cardL, float cardR) {
+        float cx = SETTINGS_CTRL_X;
+        for (int i = 0; i < CONTROL_MODE_NAMES.length; i++) {
+            addMenuTarget(200 + i, controlsTabLeft(i, cardL, cardR), CTL_TAB_TOP,
+                    controlsTabRight(i, cardL, cardR), CTL_TAB_TOP + CTL_TAB_HEIGHT,
+                    15f, false, false);
+        }
+        if (controlMode == CONTROLS_GAMEPAD) {
+            float row1 = controlsRowTop(1);
+            float row2 = controlsRowTop(2);
+            float row3 = controlsRowTop(3);
+            addMenuTarget(232, cx - 22f, row1 + 2f, SETTINGS_SLIDER_RIGHT + 22f, row1 + 56f,
+                    14f, false, true);
+            addMenuTarget(233, cx - 22f, row2 + 2f, SETTINGS_SLIDER_RIGHT + 22f, row2 + 56f,
+                    14f, false, true);
+            if (gamepadConnected) {
+                addMenuTarget(240, cardR - 360f, row3 + 6f, cardR - 26f, row3 + 52f,
+                        14f, false, false);
+            }
+        } else if (controlModeUsesTouchLayout(controlMode)) {
+            float row1 = controlsRowTop(1);
+            for (int i = 0; i < 3; i++) {
+                addMenuTarget(210 + i, cx + i * 340f, row1 + 8f, cx + i * 340f + 310f,
+                        row1 + 50f, 12f, false, false);
+            }
+        }
+        addMenuTarget(230, cx - 22f, CTL_COMMON_SENS_TOP + 2f, SETTINGS_SLIDER_RIGHT + 22f,
+                CTL_COMMON_SENS_TOP + 56f, 14f, false, true);
+        addMenuTarget(231, cx - 22f, CTL_COMMON_SPEED_TOP + 2f, SETTINGS_SLIDER_RIGHT + 22f,
+                CTL_COMMON_SPEED_TOP + 56f, 14f, false, true);
+    }
+
+    private void selectControlsTabTarget(int id) {
+        if (id >= 200 && id < 200 + CONTROL_MODE_NAMES.length) {
+            menuClick();
+            applyControlModeTab(id - 200);
+        } else if (id >= 210 && id <= 212 && controlModeUsesTouchLayout(controlMode)) {
+            menuClick();
+            controlLayout = id - 210;
+            actions.onControlLayoutChanged(controlLayout);
+        } else if (id == 240 && gamepadConnected && controlMode == CONTROLS_GAMEPAD) {
+            menuClick();
+            actions.onGamepadRecenterRequested();
         }
     }
 
@@ -5880,7 +6046,7 @@ public final class HudOverlay {
             }
             // Left sidebar category tabs
             if (between(x, 114f, 516f)) {
-                for (int i = 0; i < 5; i++) {
+                for (int i = 0; i < SETTINGS_TAB_COUNT; i++) {
                     float t = 356f + i * 108f;
                     if (between(y, t, t + 96f)) {
                         if (settingsCategory != i) {
@@ -5964,30 +6130,7 @@ public final class HudOverlay {
                     break;
                 }
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-                if (between(y, 431f, 483f) && x >= cx && x <= cx + 1028f) {
-                    int column = (int) ((x - cx) / 173f);
-                    if (column >= 0 && column <= CONTROLS_KEYBOARD
-                            && x <= cx + column * 173f + 163f) {
-                        menuClick();
-                        controlMode = column;
-                        wheelSteer = 0f;
-                        sliderSteer = 0f;
-                        actions.onControlModeChanged(controlMode);
-                    }
-                } else if (between(y, 551f, 603f) && x >= cx && x <= cx + 990f) {
-                    int column = (int) ((x - cx) / 340f);
-                    if (column >= 0 && column < 3 && x <= cx + column * 340f + 310f) {
-                        menuClick();
-                        controlLayout = column;
-                        actions.onControlLayoutChanged(controlLayout);
-                    }
-                } else if (in(x, y, cx - 35f, 667f, SETTINGS_SLIDER_RIGHT + 35f, 729f)) {
-                    pointers.put(id, ROLE_SENSITIVITY);
-                    setSensitivity((x - cx) / SETTINGS_SLIDER_WIDTH);
-                } else if (in(x, y, cx - 35f, 787f, SETTINGS_SLIDER_RIGHT + 35f, 849f)) {
-                    pointers.put(id, ROLE_SPEED_STEERING);
-                    setSpeedSteering((x - cx) / SETTINGS_SLIDER_WIDTH);
-                }
+                touchControlsTabDown(id, x, y, cardL, cardR);
             } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
                 float colGap = 28f;
                 float colW = (cardR - cardL - colGap) * 0.5f;
@@ -6030,17 +6173,6 @@ public final class HudOverlay {
                 }
                 if (!hitCell && capturingAction >= 0) {
                     cancelBindingCapture();
-                }
-            } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
-                if (in(x, y, cx - 35f, 508f, SETTINGS_SLIDER_RIGHT + 35f, 570f)) {
-                    pointers.put(id, ROLE_LEFT_DEADZONE);
-                    setLeftStickDeadzone(((x - cx) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
-                } else if (in(x, y, cx - 35f, 630f, SETTINGS_SLIDER_RIGHT + 35f, 692f)) {
-                    pointers.put(id, ROLE_RIGHT_DEADZONE);
-                    setRightStickDeadzone(((x - cx) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
-                } else if (in(x, y, cardR - 360f, 748f, cardR - 26f, 806f) && gamepadConnected) {
-                    menuClick();
-                    actions.onGamepadRecenterRequested();
                 }
             } else {
                 if (in(x, y, cx - 35f, 427f, SETTINGS_SLIDER_RIGHT + 35f, 489f)) {
@@ -6497,7 +6629,7 @@ public final class HudOverlay {
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
             addMenuTarget(50, w - 505f, h - 130f, w - 90f, h - 49f, 21f, false, false);
         } else if (screen == Screen.SETTINGS) {
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < SETTINGS_TAB_COUNT; i++) {
                 float t = 356f + i * 108f;
                 addMenuTarget(100 + i, 114f, t, 516f, t + 96f, 18f, false, false);
             }
@@ -6535,14 +6667,7 @@ public final class HudOverlay {
                 addMenuTarget(220, cx, b7, cx + 475f, b7 + 42f, 12f, false, false);
                 addMenuTarget(221, cx + 510f, b7, cx + 985f, b7 + 42f, 12f, false, false);
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-                for (int i = 0; i < 6; i++) {
-                    addMenuTarget(200 + i, cx + i * 173f, 431f, cx + i * 173f + 163f, 483f, 15f, false, false);
-                }
-                for (int i = 0; i < 3; i++) {
-                    addMenuTarget(210 + i, cx + i * 340f, 551f, cx + i * 340f + 310f, 603f, 15f, false, false);
-                }
-                addMenuTarget(230, cx - 22f, 670f, SETTINGS_SLIDER_RIGHT + 22f, 724f, 14f, false, true);
-                addMenuTarget(231, cx - 22f, 790f, SETTINGS_SLIDER_RIGHT + 22f, 844f, 14f, false, true);
+                addControlsMenuTargets(cardL, cardR);
             } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
                 float colGap = 28f;
                 float colW = (cardR - cardL - colGap) * 0.5f;
@@ -6564,12 +6689,6 @@ public final class HudOverlay {
                     }
                 }
                 addMenuTarget(98, w - 455f, h - 130f, w - 90f, h - 49f, 21f, false, false);
-            } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
-                addMenuTarget(232, cx - 22f, 511f, SETTINGS_SLIDER_RIGHT + 22f, 565f, 14f, false, true);
-                addMenuTarget(233, cx - 22f, 633f, SETTINGS_SLIDER_RIGHT + 22f, 687f, 14f, false, true);
-                if (gamepadConnected) {
-                    addMenuTarget(240, cardR - 360f, 748f, cardR - 26f, 806f, 16f, false, false);
-                }
             } else {
                 addMenuTarget(234, cx - 22f, 430f, SETTINGS_SLIDER_RIGHT + 22f, 484f, 14f, false, true);
                 addMenuTarget(235, cx - 22f, 550f, SETTINGS_SLIDER_RIGHT + 22f, 604f, 14f, false, true);
@@ -6607,7 +6726,7 @@ public final class HudOverlay {
             selectedHandlingMode = focusId;
         } else if (screen == Screen.CHALLENGES && focusId >= 0 && focusId < CrashChallenges.count()) {
             selectedChallenge = focusId;
-        } else if (screen == Screen.SETTINGS && focusId >= 100 && focusId <= 104) {
+        } else if (screen == Screen.SETTINGS && focusId >= 100 && focusId < 100 + SETTINGS_TAB_COUNT) {
             int nextTab = focusId - 100;
             if (settingsCategory != nextTab) {
                 cancelBindingCapture();
@@ -6670,7 +6789,7 @@ public final class HudOverlay {
             return adjustFocusedSlider(cur.id, dx);
         }
         // Pressing Right from a Settings sidebar tab enters that tab's first control directly.
-        if (screen == Screen.SETTINGS && cur.id >= 100 && cur.id <= 104 && dx > 0) {
+        if (screen == Screen.SETTINGS && cur.id >= 100 && cur.id < 100 + SETTINGS_TAB_COUNT && dx > 0) {
             for (int i = 0; i < menuTargetCount; i++) {
                 if (menuTargets[i].id >= 200) {
                     menuFocusId = menuTargets[i].id;
@@ -6715,7 +6834,7 @@ public final class HudOverlay {
     public boolean onMenuGamepadShoulder(int dir) {
         if (screen == Screen.SETTINGS) {
             menuFocusVisible = true;
-            int next = (settingsCategory + (dir > 0 ? 1 : 4)) % 5;
+            int next = (settingsCategory + (dir > 0 ? 1 : SETTINGS_TAB_COUNT - 1)) % SETTINGS_TAB_COUNT;
             if (next != settingsCategory) {
                 cancelBindingCapture();
                 settingsCategory = next;
@@ -7017,7 +7136,7 @@ public final class HudOverlay {
                 invalidate();
                 return true;
             }
-            if (id >= 100 && id <= 104) {
+            if (id >= 100 && id < 100 + SETTINGS_TAB_COUNT) {
                 int tab = id - 100;
                 if (settingsCategory != tab) {
                     cancelBindingCapture();
@@ -7080,17 +7199,7 @@ public final class HudOverlay {
                     }
                 }
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
-                if (id >= 200 && id <= 205) {
-                    menuClick();
-                    controlMode = id - 200;
-                    wheelSteer = 0f;
-                    sliderSteer = 0f;
-                    actions.onControlModeChanged(controlMode);
-                } else if (id >= 210 && id <= 212) {
-                    menuClick();
-                    controlLayout = id - 210;
-                    actions.onControlLayoutChanged(controlLayout);
-                }
+                selectControlsTabTarget(id);
             } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
                 if (id >= 300 && id < 300 + ControlBindings.ACTION_COUNT * 2) {
                     int action = (id - 300) / 2;
@@ -7102,11 +7211,6 @@ public final class HudOverlay {
                         capturingAction = action;
                         capturingGamepad = forGamepad;
                     }
-                }
-            } else if (settingsCategory == SETTINGS_TAB_GAMEPAD) {
-                if (id == 240 && gamepadConnected) {
-                    menuClick();
-                    actions.onGamepadRecenterRequested();
                 }
             } else {
                 if (id == 222 || id == 223) {
