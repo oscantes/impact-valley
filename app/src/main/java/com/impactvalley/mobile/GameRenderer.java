@@ -48,6 +48,8 @@ public final class GameRenderer {
     public volatile boolean rearViewMirrorEnabled = true;
     /** Set by HudOverlay while on the driving HUD so the virtual mirror matches its bezel. */
     public volatile boolean virtualMirrorVisible = false;
+    public volatile float virtualMirrorOffsetX = 0f;
+    public volatile float virtualMirrorOffsetY = 0f;
     private volatile int safeLeftPixels, safeTopPixels, safeRightPixels, safeBottomPixels;
     /** Set to a nonzero ARGB value to override paintIndex. */
     public volatile int paintColor = 0;
@@ -3362,7 +3364,8 @@ public final class GameRenderer {
     private void drawVirtualRearViewMirror() {
         if (virtualMirrorVao == 0) return;
         if (!HudOverlay.computeVirtualMirrorNdc(width, height,
-                safeLeftPixels, safeTopPixels, safeRightPixels, safeBottomPixels, mirrorNdc)) {
+                safeLeftPixels, safeTopPixels, safeRightPixels, safeBottomPixels,
+                virtualMirrorOffsetX, virtualMirrorOffsetY, mirrorNdc)) {
             return;
         }
         float cx = (mirrorNdc[0] + mirrorNdc[2]) * 0.5f;

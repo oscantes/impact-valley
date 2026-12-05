@@ -233,6 +233,13 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("hud_show_controls", true),
                 preferences.getFloat("hud_minimap_width", legacyMinimapSize),
                 preferences.getFloat("hud_minimap_height", legacyMinimapSize));
+        float[] savedHudOx = new float[HudOverlay.HUD_ELEMENT_COUNT];
+        float[] savedHudOy = new float[HudOverlay.HUD_ELEMENT_COUNT];
+        for (int i = 0; i < HudOverlay.HUD_ELEMENT_COUNT; i++) {
+            savedHudOx[i] = preferences.getFloat("hud_ox_" + i, 0f);
+            savedHudOy[i] = preferences.getFloat("hud_oy_" + i, 0f);
+        }
+        overlay.setHudElementOffsets(savedHudOx, savedHudOy);
         overlay.setSfxVolume(preferences.getFloat("sfx_volume", 0.6f));
         overlay.setMenuMusicVolume(preferences.getFloat("menu_music_volume", 0.75f));
         float speedSensitiveSteering = clamp(
@@ -1434,7 +1441,8 @@ public final class GameController implements HudOverlay.Actions {
                                            boolean performance, boolean weather,
                                            boolean minimap, boolean mirror,
                                            boolean speedometer, boolean controls,
-                                           float minimapWidth, float minimapHeight) {
+                                           float minimapWidth, float minimapHeight,
+                                           float[] offsetX, float[] offsetY) {
         renderer.rearViewMirrorEnabled = mirror;
         preferences.putBoolean("hud_show_telemetry", telemetry);
         preferences.putBoolean("hud_show_electronics", electronics);
@@ -1446,6 +1454,14 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putBoolean("hud_show_controls", controls);
         preferences.putFloat("hud_minimap_width", minimapWidth);
         preferences.putFloat("hud_minimap_height", minimapHeight);
+        if (offsetX != null && offsetY != null) {
+            int n = Math.min(HudOverlay.HUD_ELEMENT_COUNT,
+                    Math.min(offsetX.length, offsetY.length));
+            for (int i = 0; i < n; i++) {
+                preferences.putFloat("hud_ox_" + i, offsetX[i]);
+                preferences.putFloat("hud_oy_" + i, offsetY[i]);
+            }
+        }
         preferences.flush();
         onResumeRequested();
     }

@@ -77,7 +77,8 @@ public final class HudOverlay {
                                       boolean performance, boolean weather,
                                       boolean minimap, boolean mirror,
                                       boolean speedometer, boolean controls,
-                                      float minimapWidth, float minimapHeight) { }
+                                      float minimapWidth, float minimapHeight,
+                                      float[] offsetX, float[] offsetY) { }
         default void onHudLayoutCancelled() { }
     }
 
@@ -238,9 +239,22 @@ public final class HudOverlay {
     private static final int ROLE_IGNITION = 16;
     private static final int ROLE_SPEED_STEERING = 17;
     private static final int ROLE_RESET = 18;
+    public static final int HUD_TELEMETRY = 0;
+    public static final int HUD_ELECTRONICS = 1;
+    public static final int HUD_PERFORMANCE = 2;
+    public static final int HUD_WEATHER = 3;
+    public static final int HUD_MINIMAP = 4;
+    public static final int HUD_MIRROR = 5;
+    public static final int HUD_SPEEDOMETER = 6;
+    public static final int HUD_CONTROLS = 7;
+    public static final int HUD_ELEMENT_COUNT = 8;
+    private static final float HUD_SNAP_THRESHOLD = 14f;
+    private static final float HUD_SNAP_GAP = 12f;
+
     private static final int ROLE_HORN = 19;
     private static final int ROLE_MENU_MUSIC_VOLUME = 20;
     private static final int ROLE_MINIMAP_RESIZE = 21;
+    private static final int ROLE_HUD_DRAG = 22;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
@@ -317,6 +331,19 @@ public final class HudOverlay {
     private boolean draftHudShowControls = true;
     private float draftHudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
     private float draftHudMinimapHeightScale = MINIMAP_SIZE_DEFAULT;
+    private final float[] hudOffsetX = new float[HUD_ELEMENT_COUNT];
+    private final float[] hudOffsetY = new float[HUD_ELEMENT_COUNT];
+    private final float[] draftHudOffsetX = new float[HUD_ELEMENT_COUNT];
+    private final float[] draftHudOffsetY = new float[HUD_ELEMENT_COUNT];
+    private int dragHudElement = -1;
+    private float dragHudStartX;
+    private float dragHudStartY;
+    private float dragHudOriginOx;
+    private float dragHudOriginOy;
+    private float snapGuideX = Float.NaN;
+    private float snapGuideY = Float.NaN;
+    private final float[] tmpHudRect = new float[4];
+    private final float[] tmpOtherRect = new float[4];
     private int paintIndex;
     private int selectedHandlingMode;
     private int activePresetSlot = -1;
@@ -523,6 +550,9 @@ public final class HudOverlay {
         pointers.clear();
         wheelSteer = 0f;
         sliderSteer = 0f;
+        dragHudElement = -1;
+        snapGuideX = Float.NaN;
+        snapGuideY = Float.NaN;
         updatePressedStates();
         invalidate();
     }
@@ -754,6 +784,11 @@ public final class HudOverlay {
         draftHudShowControls = hudShowControls;
         draftHudMinimapWidthScale = hudMinimapWidthScale;
         draftHudMinimapHeightScale = hudMinimapHeightScale;
+        System.arraycopy(hudOffsetX, 0, draftHudOffsetX, 0, HUD_ELEMENT_COUNT);
+        System.arraycopy(hudOffsetY, 0, draftHudOffsetY, 0, HUD_ELEMENT_COUNT);
+        dragHudElement = -1;
+        snapGuideX = Float.NaN;
+        snapGuideY = Float.NaN;
         changeScreen(Screen.HUD_EDIT);
     }
     public void setHudPanelVisibility(boolean telemetry, boolean electronics,
@@ -772,6 +807,27 @@ public final class HudOverlay {
         this.hudMinimapHeightScale = clamp(minimapHeight, MINIMAP_HEIGHT_MIN, MINIMAP_HEIGHT_MAX);
         invalidate();
     }
+    public void setHudElementOffsets(float[] offsetX, float[] offsetY) {
+        if (offsetX != null && offsetY != null) {
+            int n = Math.min(HUD_ELEMENT_COUNT, Math.min(offsetX.length, offsetY.length));
+            for (int i = 0; i < n; i++) {
+                hudOffsetX[i] = Float.isFinite(offsetX[i]) ? offsetX[i] : 0f;
+                hudOffsetY[i] = Float.isFinite(offsetY[i]) ? offsetY[i] : 0f;
+            }
+        }
+        syncVirtualMirrorOffset();
+        invalidate();
+    }
+    private float activeHudOffsetX(int element) {
+        return screen == Screen.HUD_EDIT ? draftHudOffsetX[element] : hudOffsetX[element];
+    }
+    private float activeHudOffsetY(int element) {
+        return screen == Screen.HUD_EDIT ? draftHudOffsetY[element] : hudOffsetY[element];
+    }
+    private void syncVirtualMirrorOffset() {
+        renderer.virtualMirrorOffsetX = activeHudOffsetX(HUD_MIRROR);
+        renderer.virtualMirrorOffsetY = activeHudOffsetY(HUD_MIRROR);
+    }
     private void commitHudEditor() {
         hudShowTelemetry = draftHudShowTelemetry;
         hudShowElectronics = draftHudShowElectronics;
@@ -783,13 +839,23 @@ public final class HudOverlay {
         hudShowControls = draftHudShowControls;
         hudMinimapWidthScale = clamp(draftHudMinimapWidthScale, MINIMAP_WIDTH_MIN, MINIMAP_WIDTH_MAX);
         hudMinimapHeightScale = clamp(draftHudMinimapHeightScale, MINIMAP_HEIGHT_MIN, MINIMAP_HEIGHT_MAX);
+        System.arraycopy(draftHudOffsetX, 0, hudOffsetX, 0, HUD_ELEMENT_COUNT);
+        System.arraycopy(draftHudOffsetY, 0, hudOffsetY, 0, HUD_ELEMENT_COUNT);
+        dragHudElement = -1;
+        snapGuideX = Float.NaN;
+        snapGuideY = Float.NaN;
+        syncVirtualMirrorOffset();
         actions.onHudLayoutSaved(hudShowTelemetry, hudShowElectronics,
                 hudShowPerformance, hudShowWeather,
                 hudShowMinimap, rearViewMirrorEnabled,
                 hudShowSpeedometer, hudShowControls,
-                hudMinimapWidthScale, hudMinimapHeightScale);
+                hudMinimapWidthScale, hudMinimapHeightScale,
+                hudOffsetX, hudOffsetY);
     }
     private void cancelHudEditor() {
+        dragHudElement = -1;
+        snapGuideX = Float.NaN;
+        snapGuideY = Float.NaN;
         actions.onHudLayoutCancelled();
     }
     public void showMainMenu() { changeScreen(Screen.MAIN); }
@@ -941,6 +1007,9 @@ public final class HudOverlay {
         pointers.clear();
         wheelSteer = 0f;
         sliderSteer = 0f;
+        dragHudElement = -1;
+        snapGuideX = Float.NaN;
+        snapGuideY = Float.NaN;
         tiltSteer = 0f;
         if (hadIgnition) actions.onIgnitionButtonCancel();
         if (hadReset) actions.onResetButtonCancel();
@@ -958,9 +1027,13 @@ public final class HudOverlay {
         screen = next;
         menuFocusId = defaultMenuFocusId(next);
         renderer.virtualMirrorVisible = (next == Screen.GAME || next == Screen.HUD_EDIT);
+        syncVirtualMirrorOffset();
         pointers.clear();
         wheelSteer = 0f;
         sliderSteer = 0f;
+        dragHudElement = -1;
+        snapGuideX = Float.NaN;
+        snapGuideY = Float.NaN;
         if (hadIgnition) actions.onIgnitionButtonCancel();
         if (hadReset) actions.onResetButtonCancel();
         updatePressedStates();
@@ -1055,6 +1128,7 @@ public final class HudOverlay {
     /** Shared virtual mirror NDC rect [left, bottom, right, top] matching the HUD bezel. */
     static boolean computeVirtualMirrorNdc(int viewW, int viewH,
                                            int safeL, int safeT, int safeR, int safeB,
+                                           float offsetX, float offsetY,
                                            float[] outNdc) {
         float usableW = viewW - safeL - safeR;
         float usableH = viewH - safeT - safeB;
@@ -1062,10 +1136,10 @@ public final class HudOverlay {
         float scale = Math.min(usableW / 2400f, usableH / 1080f);
         if (scale <= 0f) return false;
         float cWidth = usableW / scale;
-        float left = cWidth * 0.5f - VIRTUAL_MIRROR_W * 0.5f + VIRTUAL_MIRROR_INSET;
-        float right = cWidth * 0.5f + VIRTUAL_MIRROR_W * 0.5f - VIRTUAL_MIRROR_INSET;
-        float top = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_INSET;
-        float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H - VIRTUAL_MIRROR_INSET;
+        float left = cWidth * 0.5f - VIRTUAL_MIRROR_W * 0.5f + offsetX + VIRTUAL_MIRROR_INSET;
+        float right = cWidth * 0.5f + VIRTUAL_MIRROR_W * 0.5f + offsetX - VIRTUAL_MIRROR_INSET;
+        float top = VIRTUAL_MIRROR_TOP + offsetY + VIRTUAL_MIRROR_INSET;
+        float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H + offsetY - VIRTUAL_MIRROR_INSET;
         float pxL = safeL + left * scale;
         float pxR = safeL + right * scale;
         float pyT = safeT + top * scale;
@@ -2806,8 +2880,10 @@ public final class HudOverlay {
         if (editing) {
             label(canvas, "HUD LAYOUT", 34f, 51f, 30f, WHITE, faceNarrow,
                     UiCanvas.ALIGN_LEFT);
-            label(canvas, "TOGGLE ANY HUD ELEMENT CHECKBOX, THEN SAVE OR CANCEL",
+            label(canvas, "DRAG PANELS TO MOVE (AUTO-SNAPS)  \u2022  CLICK CHECKBOXES TO SHOW / HIDE",
                     35f, 76f, 14.5f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+            drawHudEditTopButton(canvas, w - 760f, w - 590f, "RESET POS",
+                    UiCanvas.argb(175, 16, 40, 50), UiCanvas.argb(110, 144, 171, 181), WHITE);
             drawHudEditTopButton(canvas, w - 574f, w - 404f, "SHOW ALL",
                     UiCanvas.argb(175, 16, 40, 50), UiCanvas.argb(110, 144, 171, 181), WHITE);
             drawHudEditTopButton(canvas, w - 388f, w - 218f, "CANCEL",
@@ -2937,87 +3013,295 @@ public final class HudOverlay {
         boolean showSpeedometer = editing ? draftHudShowSpeedometer : hudShowSpeedometer;
         boolean showControls = editing ? draftHudShowControls : hudShowControls;
         if (showTelemetry) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_TELEMETRY), activeHudOffsetY(HUD_TELEMETRY));
             drawVehicleTelemetryCard(canvas, structure, engine,
                     turboStage, turboSpool, coolingStage, engineTemperature);
+            canvas.restore();
         }
         if (editing) {
-            drawHudEditBoxOverlay(canvas, 14f, 112f, 434f, 324f, 16f,
-                    "VEHICLE TELEMETRY", showTelemetry, false);
+            hudActiveRect(HUD_TELEMETRY, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    16f, "VEHICLE TELEMETRY", showTelemetry, false, dragHudElement == HUD_TELEMETRY);
         }
         if (showElectronics) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_ELECTRONICS), activeHudOffsetY(HUD_ELECTRONICS));
             drawElectronicsCard(canvas, absOn, absIntervening,
                     tcsOn, tcsIntervening, stabilityEnabled, stabilityIntervening,
                     ignitionOn, engineRunning, starterSeconds, engine, parkingBrakeLatched);
+            canvas.restore();
         }
         if (editing) {
-            drawHudEditBoxOverlay(canvas, 14f, 336f, 434f, 452f, 16f,
-                    "ELECTRONICS & ASSISTS", showElectronics, false);
+            hudActiveRect(HUD_ELECTRONICS, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    16f, "ELECTRONICS & ASSISTS", showElectronics, false, dragHudElement == HUD_ELECTRONICS);
         }
         if (showPerformance) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_PERFORMANCE), activeHudOffsetY(HUD_PERFORMANCE));
             drawDriveStats(canvas);
+            canvas.restore();
         }
         if (editing) {
-            drawHudEditBoxOverlay(canvas, 14f, 464f, 434f, 606f, 16f,
-                    handlingSession != null ? "HANDLING TEST" : "PERFORMANCE",
-                    showPerformance, false);
+            hudActiveRect(HUD_PERFORMANCE, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    16f, handlingSession != null ? "HANDLING TEST" : "PERFORMANCE",
+                    showPerformance, false, dragHudElement == HUD_PERFORMANCE);
         }
         if (showWeather) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_WEATHER), activeHudOffsetY(HUD_WEATHER));
             drawWeatherHud(canvas, weatherCondition, rainIntensity, asphaltWetness);
+            canvas.restore();
         }
         if (editing) {
-            drawHudEditBoxOverlay(canvas, 14f, 618f, 434f, 672f, 14f,
-                    "WEATHER", showWeather, false);
+            hudActiveRect(HUD_WEATHER, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    14f, "WEATHER", showWeather, false, dragHudElement == HUD_WEATHER);
         }
         if (showMinimap) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_MINIMAP), activeHudOffsetY(HUD_MINIMAP));
             drawLocalMap(canvas, w, renderCarX, renderCarZ, renderCarYaw, Math.abs(speed));
+            canvas.restore();
         }
         if (editing) {
-            float mapR = w - LOCAL_MAP_RIGHT_MARGIN;
-            float mapL = mapR - localMapPanelW();
-            float mapB = localMapBottom();
-            drawHudEditBoxOverlay(canvas, mapL, LOCAL_MAP_TOP, mapR, mapB, 16f,
-                    "MINIMAP", showMinimap, true);
-            drawMinimapResizeControls(canvas, mapL, mapR, mapB);
+            hudActiveRect(HUD_MINIMAP, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    16f, "MINIMAP", showMinimap, true, dragHudElement == HUD_MINIMAP);
+            drawMinimapResizeControls(canvas, tmpHudRect[0], tmpHudRect[2], tmpHudRect[3]);
         }
         if (showMirror && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_MIRROR), activeHudOffsetY(HUD_MIRROR));
             drawVirtualMirrorBezel(canvas, w);
+            canvas.restore();
         }
         if (editing) {
-            float mirrorL = w * 0.5f - VIRTUAL_MIRROR_W * 0.5f;
-            float mirrorR = mirrorL + VIRTUAL_MIRROR_W;
-            drawHudEditBoxOverlay(canvas, mirrorL, VIRTUAL_MIRROR_TOP,
-                    mirrorR, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H, 16f,
-                    "REAR-VIEW MIRROR", showMirror, false);
+            hudActiveRect(HUD_MIRROR, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    16f, "REAR-VIEW MIRROR", showMirror, false, dragHudElement == HUD_MIRROR);
         }
         drawNavigationHud(canvas, w);
         drawChallengeHud(canvas, w);
         if (RoadNetwork.isCircuitMap() && !editing) {
             drawCircuitLapHud(canvas, w);
         }
-        float gaugeCx = hudGaugeCenterX(w);
-        float gaugeCy = h - 206f;
+        float gaugeCx = hudGaugeCenterX(w) + activeHudOffsetX(HUD_SPEEDOMETER);
+        float gaugeCy = h - 206f + activeHudOffsetY(HUD_SPEEDOMETER);
         if (showSpeedometer && renderer.cameraMode != 2) {
             drawGauge(canvas, gaugeCx, gaugeCy, Math.abs(speed), rpm, gear,
                     selectedVehicle, ecuStage, manualGearbox,
                     ignitionOn, engineRunning, starterSeconds, engine);
         }
         if (editing) {
-            drawHudEditBoxOverlay(canvas, gaugeCx - 166f, gaugeCy - 154f,
-                    gaugeCx + 154f, gaugeCy + 152f, 22f,
-                    "SPEEDOMETER", showSpeedometer, true);
+            hudActiveRect(HUD_SPEEDOMETER, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    22f, "SPEEDOMETER", showSpeedometer, true, dragHudElement == HUD_SPEEDOMETER);
         }
         if (showControls) {
+            canvas.save();
+            canvas.translate(activeHudOffsetX(HUD_CONTROLS), activeHudOffsetY(HUD_CONTROLS));
             drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
+            canvas.restore();
         }
         if (editing) {
-            if (controlMode == CONTROLS_GAMEPAD) {
-                drawHudEditBoxOverlay(canvas, 45f, h - 224f, 495f, h - 76f, 22f,
-                        "GAMEPAD INPUT", showControls, false);
-            } else {
-                drawHudEditBoxOverlay(canvas, 28f, h - 320f, 530f, h - 50f, 22f,
-                        "DRIVING CONTROLS", showControls, false);
+            hudActiveRect(HUD_CONTROLS, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    22f, controlMode == CONTROLS_GAMEPAD ? "GAMEPAD INPUT" : "DRIVING CONTROLS",
+                    showControls, false, dragHudElement == HUD_CONTROLS);
+            if (dragHudElement >= 0) {
+                if (!Float.isNaN(snapGuideX)) {
+                    line(canvas, snapGuideX, 100f, snapGuideX, h,
+                            UiCanvas.argb(215, 255, 172, 68), 2f);
+                }
+                if (!Float.isNaN(snapGuideY)) {
+                    line(canvas, 0f, snapGuideY, w, snapGuideY,
+                            UiCanvas.argb(215, 255, 172, 68), 2f);
+                }
             }
         }
+    }
+
+    private void hudBaseRect(int element, float[] out) {
+        float w = canvasWidth;
+        float h = canvasHeight;
+        switch (element) {
+            case HUD_TELEMETRY:
+                out[0] = 14f; out[1] = 112f; out[2] = 434f; out[3] = 324f; return;
+            case HUD_ELECTRONICS:
+                out[0] = 14f; out[1] = 336f; out[2] = 434f; out[3] = 452f; return;
+            case HUD_PERFORMANCE:
+                out[0] = 14f; out[1] = 464f; out[2] = 434f; out[3] = 606f; return;
+            case HUD_WEATHER:
+                out[0] = 14f; out[1] = 618f; out[2] = 434f; out[3] = 672f; return;
+            case HUD_MINIMAP: {
+                float mapR = w - LOCAL_MAP_RIGHT_MARGIN;
+                out[0] = mapR - localMapPanelW();
+                out[1] = LOCAL_MAP_TOP;
+                out[2] = mapR;
+                out[3] = localMapBottom();
+                return;
+            }
+            case HUD_MIRROR: {
+                float mirrorL = w * 0.5f - VIRTUAL_MIRROR_W * 0.5f;
+                out[0] = mirrorL;
+                out[1] = VIRTUAL_MIRROR_TOP;
+                out[2] = mirrorL + VIRTUAL_MIRROR_W;
+                out[3] = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
+                return;
+            }
+            case HUD_SPEEDOMETER: {
+                float cx = hudGaugeCenterX(w);
+                float cy = h - 206f;
+                out[0] = cx - 166f; out[1] = cy - 154f;
+                out[2] = cx + 154f; out[3] = cy + 152f;
+                return;
+            }
+            default: {
+                if (controlMode == CONTROLS_GAMEPAD) {
+                    out[0] = 45f; out[1] = h - 224f; out[2] = 495f; out[3] = h - 76f;
+                } else {
+                    out[0] = 28f; out[1] = h - 320f; out[2] = 530f; out[3] = h - 50f;
+                }
+            }
+        }
+    }
+
+    private void hudActiveRect(int element, float[] out) {
+        hudBaseRect(element, out);
+        float ox = activeHudOffsetX(element);
+        float oy = activeHudOffsetY(element);
+        out[0] += ox;
+        out[1] += oy;
+        out[2] += ox;
+        out[3] += oy;
+    }
+
+    private static boolean hudCheckboxOnLeft(int element) {
+        return element == HUD_MINIMAP || element == HUD_SPEEDOMETER;
+    }
+
+    private boolean inHudCheckbox(int element, float x, float y) {
+        hudActiveRect(element, tmpHudRect);
+        float l = tmpHudRect[0], t = tmpHudRect[1], r = tmpHudRect[2], b = tmpHudRect[3];
+        float cbL = hudCheckboxOnLeft(element) ? l - 54f : r + 10f;
+        float cbR = cbL + 44f;
+        float cbT = (b - t) <= 60f ? (t + b) * 0.5f - 22f : t + 6f;
+        float cbB = cbT + 44f;
+        return in(x, y, cbL - 6f, cbT - 6f, cbR + 6f, cbB + 6f);
+    }
+
+    private void toggleDraftHudElement(int element) {
+        switch (element) {
+            case HUD_TELEMETRY: draftHudShowTelemetry = !draftHudShowTelemetry; break;
+            case HUD_ELECTRONICS: draftHudShowElectronics = !draftHudShowElectronics; break;
+            case HUD_PERFORMANCE: draftHudShowPerformance = !draftHudShowPerformance; break;
+            case HUD_WEATHER: draftHudShowWeather = !draftHudShowWeather; break;
+            case HUD_MINIMAP: draftHudShowMinimap = !draftHudShowMinimap; break;
+            case HUD_MIRROR: draftHudShowMirror = !draftHudShowMirror; break;
+            case HUD_SPEEDOMETER: draftHudShowSpeedometer = !draftHudShowSpeedometer; break;
+            case HUD_CONTROLS: draftHudShowControls = !draftHudShowControls; break;
+            default: break;
+        }
+    }
+
+    private void applyHudDragWithSnap(int element, float rawOx, float rawOy) {
+        hudBaseRect(element, tmpHudRect);
+        float baseL = tmpHudRect[0], baseT = tmpHudRect[1];
+        float baseR = tmpHudRect[2], baseB = tmpHudRect[3];
+        float boxW = baseR - baseL;
+        float boxH = baseB - baseT;
+
+        float minL = 8f;
+        float maxL = Math.max(minL, canvasWidth - 8f - boxW);
+        float minT = 102f;
+        float maxT = Math.max(minT, canvasHeight - 8f - boxH);
+        float l = clamp(baseL + rawOx, minL, maxL);
+        float t = clamp(baseT + rawOy, minT, maxT);
+        float r = l + boxW;
+        float b = t + boxH;
+        float cx = (l + r) * 0.5f;
+        float cy = (t + b) * 0.5f;
+
+        float bestDx = Float.POSITIVE_INFINITY;
+        float bestSnapX = Float.NaN;
+        float bestDy = Float.POSITIVE_INFINITY;
+        float bestSnapY = Float.NaN;
+
+        float[] screenX = { 14f, canvasWidth * 0.5f, canvasWidth - 14f };
+        for (float sx : screenX) {
+            float dL = sx - l;
+            if (Math.abs(dL) < HUD_SNAP_THRESHOLD && Math.abs(dL) < Math.abs(bestDx)) {
+                bestDx = dL; bestSnapX = sx;
+            }
+            float dC = sx - cx;
+            if (Math.abs(dC) < HUD_SNAP_THRESHOLD && Math.abs(dC) < Math.abs(bestDx)) {
+                bestDx = dC; bestSnapX = sx;
+            }
+            float dR = sx - r;
+            if (Math.abs(dR) < HUD_SNAP_THRESHOLD && Math.abs(dR) < Math.abs(bestDx)) {
+                bestDx = dR; bestSnapX = sx;
+            }
+        }
+        float[] screenY = { 112f, canvasHeight - 14f };
+        for (float sy : screenY) {
+            float dT = sy - t;
+            if (Math.abs(dT) < HUD_SNAP_THRESHOLD && Math.abs(dT) < Math.abs(bestDy)) {
+                bestDy = dT; bestSnapY = sy;
+            }
+            float dB = sy - b;
+            if (Math.abs(dB) < HUD_SNAP_THRESHOLD && Math.abs(dB) < Math.abs(bestDy)) {
+                bestDy = dB; bestSnapY = sy;
+            }
+        }
+
+        for (int other = 0; other < HUD_ELEMENT_COUNT; other++) {
+            if (other == element) continue;
+            hudActiveRect(other, tmpOtherRect);
+            float ol = tmpOtherRect[0], ot = tmpOtherRect[1];
+            float or = tmpOtherRect[2], ob = tmpOtherRect[3];
+            float ocx = (ol + or) * 0.5f;
+            float ocy = (ot + ob) * 0.5f;
+
+            float[][] xPairs = {
+                    { ol - l, ol },
+                    { or - r, or },
+                    { ocx - cx, ocx },
+                    { (or + HUD_SNAP_GAP) - l, or + HUD_SNAP_GAP },
+                    { (ol - HUD_SNAP_GAP) - r, ol - HUD_SNAP_GAP }
+            };
+            for (float[] p : xPairs) {
+                if (Math.abs(p[0]) < HUD_SNAP_THRESHOLD && Math.abs(p[0]) < Math.abs(bestDx)) {
+                    bestDx = p[0]; bestSnapX = p[1];
+                }
+            }
+            float[][] yPairs = {
+                    { ot - t, ot },
+                    { ob - b, ob },
+                    { ocy - cy, ocy },
+                    { (ob + HUD_SNAP_GAP) - t, ob + HUD_SNAP_GAP },
+                    { (ot - HUD_SNAP_GAP) - b, ot - HUD_SNAP_GAP }
+            };
+            for (float[] p : yPairs) {
+                if (Math.abs(p[0]) < HUD_SNAP_THRESHOLD && Math.abs(p[0]) < Math.abs(bestDy)) {
+                    bestDy = p[0]; bestSnapY = p[1];
+                }
+            }
+        }
+
+        if (!Float.isNaN(bestSnapX)) {
+            l = clamp(l + bestDx, minL, maxL);
+        }
+        if (!Float.isNaN(bestSnapY)) {
+            t = clamp(t + bestDy, minT, maxT);
+        }
+        draftHudOffsetX[element] = l - baseL;
+        draftHudOffsetY[element] = t - baseT;
+        snapGuideX = bestSnapX;
+        snapGuideY = bestSnapY;
+        if (element == HUD_MIRROR) syncVirtualMirrorOffset();
     }
 
     private float hudGaugeCenterX(float w) {
@@ -3077,11 +3361,12 @@ public final class HudOverlay {
 
     private void drawHudEditBoxOverlay(UiCanvas canvas, float l, float t, float r, float b,
                                        float radius, String title, boolean checked,
-                                       boolean checkboxOnLeft) {
+                                       boolean checkboxOnLeft, boolean dragging) {
         if (!checked) {
             round(canvas, l, t, r, b, radius, UiCanvas.argb(185, 7, 19, 27));
             strokeRound(canvas, l, t, r, b, radius,
-                    UiCanvas.argb(110, 144, 171, 181), 1.8f);
+                    dragging ? ORANGE : UiCanvas.argb(110, 144, 171, 181),
+                    dragging ? 3f : 1.8f);
             float midY = (t + b) * 0.5f + 7f;
             label(canvas, title, l + 20f, midY, 18f, MUTED,
                     faceBold, UiCanvas.ALIGN_LEFT);
@@ -3089,7 +3374,8 @@ public final class HudOverlay {
                     faceBold, UiCanvas.ALIGN_RIGHT);
         } else {
             strokeRound(canvas, l, t, r, b, radius,
-                    UiCanvas.argb(190, 45, 216, 222), 2.4f);
+                    dragging ? ORANGE : UiCanvas.argb(190, 45, 216, 222),
+                    dragging ? 3.2f : 2.4f);
         }
         float cbL = checkboxOnLeft ? l - 54f : r + 10f;
         float cbR = cbL + 44f;
@@ -4551,14 +4837,19 @@ public final class HudOverlay {
         } else if (role == ROLE_RIGHT_DEADZONE) {
             setRightStickDeadzone(((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
         } else if (role == ROLE_MINIMAP_RESIZE) {
-            float mapR = canvasWidth - LOCAL_MAP_RIGHT_MARGIN;
+            float mapR = canvasWidth - LOCAL_MAP_RIGHT_MARGIN + draftHudOffsetX[HUD_MINIMAP];
+            float mapT = LOCAL_MAP_TOP + draftHudOffsetY[HUD_MINIMAP];
             float targetMapL = x + 28f;
             float targetMapB = y - 28f;
             float widthScale = (mapR - targetMapL - LOCAL_MAP_PAD * 2f) / LOCAL_MAP_VIEW_W;
-            float heightScale = (targetMapB - LOCAL_MAP_TOP - LOCAL_MAP_HEADER_H - LOCAL_MAP_FOOTER_H)
+            float heightScale = (targetMapB - mapT - LOCAL_MAP_HEADER_H - LOCAL_MAP_FOOTER_H)
                     / LOCAL_MAP_VIEW_H;
             draftHudMinimapWidthScale = clamp(widthScale, MINIMAP_WIDTH_MIN, MINIMAP_WIDTH_MAX);
             draftHudMinimapHeightScale = clamp(heightScale, MINIMAP_HEIGHT_MIN, MINIMAP_HEIGHT_MAX);
+        } else if (role == ROLE_HUD_DRAG && dragHudElement >= 0) {
+            applyHudDragWithSnap(dragHudElement,
+                    dragHudOriginOx + (x - dragHudStartX),
+                    dragHudOriginOy + (y - dragHudStartY));
         } else if (role == ROLE_REPLAY_SCRUB) {
             actions.onReplaySeekRequested((x - replayTimelineLeft(canvasWidth)) /
                     Math.max(1f, replayTimelineRight(canvasWidth)
@@ -4572,6 +4863,11 @@ public final class HudOverlay {
         int releasedRole = pointers.get(id, 0);
         if (releasedRole == ROLE_WHEEL) wheelSteer = 0f;
         if (releasedRole == ROLE_STEERING_SLIDER) sliderSteer = 0f;
+        if (releasedRole == ROLE_HUD_DRAG) {
+            dragHudElement = -1;
+            snapGuideX = Float.NaN;
+            snapGuideY = Float.NaN;
+        }
         pointers.delete(id);
         if (releasedRole == ROLE_IGNITION && !hasRole(ROLE_IGNITION)) {
             actions.onIgnitionButtonUp();
@@ -4593,6 +4889,9 @@ public final class HudOverlay {
         pointers.clear();
         wheelSteer = 0f;
         sliderSteer = 0f;
+        dragHudElement = -1;
+        snapGuideX = Float.NaN;
+        snapGuideY = Float.NaN;
         if (hadIgnition) actions.onIgnitionButtonCancel();
         if (hadReset) actions.onResetButtonCancel();
         if (hadHorn) actions.onHornButtonChanged(false);
@@ -4627,9 +4926,11 @@ public final class HudOverlay {
             if (between(x, w - 786f, w - 644f)) { menuClick(); actions.onRepair(); return; }
             if (between(x, w - 940f, w - 798f)) { menuClick(); actions.onReplayRequested(); return; }
         }
-        float mapPanelR = w - LOCAL_MAP_RIGHT_MARGIN;
+        float mapPanelR = w - LOCAL_MAP_RIGHT_MARGIN + hudOffsetX[HUD_MINIMAP];
         float mapPanelL = mapPanelR - localMapPanelW();
-        if (hudShowMinimap && in(x, y, mapPanelL, LOCAL_MAP_TOP, mapPanelR, localMapBottom())) {
+        float mapPanelT = LOCAL_MAP_TOP + hudOffsetY[HUD_MINIMAP];
+        float mapPanelB = localMapBottom() + hudOffsetY[HUD_MINIMAP];
+        if (hudShowMinimap && in(x, y, mapPanelL, mapPanelT, mapPanelR, mapPanelB)) {
             menuClick();
             actions.onMapRequested();
             return;
@@ -4644,31 +4945,33 @@ public final class HudOverlay {
             }
         }
         if (hudShowElectronics) {
-            if (in(x, y, 24f, 346f, 148f, 388f)) {
+            float ex = x - hudOffsetX[HUD_ELECTRONICS];
+            float ey = y - hudOffsetY[HUD_ELECTRONICS];
+            if (in(ex, ey, 24f, 346f, 148f, 388f)) {
                 menuClick();
                 absEnabled = !absEnabled;
                 actions.onAbsChanged(absEnabled);
                 return;
             }
-            if (in(x, y, 162f, 346f, 286f, 388f)) {
+            if (in(ex, ey, 162f, 346f, 286f, 388f)) {
                 menuClick();
                 tractionControlEnabled = !tractionControlEnabled;
                 actions.onTractionControlChanged(tractionControlEnabled);
                 return;
             }
-            if (in(x, y, 300f, 346f, 424f, 388f)) {
+            if (in(ex, ey, 300f, 346f, 424f, 388f)) {
                 menuClick();
                 stabilityControlEnabled = !stabilityControlEnabled;
                 actions.onStabilityControlChanged(stabilityControlEnabled);
                 return;
             }
-            if (in(x, y, 24f, 398f, 286f, 442f)) {
+            if (in(ex, ey, 24f, 398f, 286f, 442f)) {
                 boolean firstPress = !hasRole(ROLE_IGNITION);
                 pointers.put(id, ROLE_IGNITION);
                 if (firstPress) actions.onIgnitionButtonDown();
                 return;
             }
-            if (in(x, y, 300f, 398f, 424f, 442f)) {
+            if (in(ex, ey, 300f, 398f, 424f, 442f)) {
                 menuClick();
                 actions.onParkingBrakeToggle();
                 return;
@@ -4734,8 +5037,18 @@ public final class HudOverlay {
 
     private void touchHudEditDown(int id, float x, float y) {
         float w = canvasWidth;
-        float h = canvasHeight;
         if (y >= 16f && y <= 92f) {
+            if (between(x, w - 760f, w - 590f)) {
+                menuClick();
+                for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                    draftHudOffsetX[i] = 0f;
+                    draftHudOffsetY[i] = 0f;
+                }
+                draftHudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
+                draftHudMinimapHeightScale = MINIMAP_SIZE_DEFAULT;
+                syncVirtualMirrorOffset();
+                return;
+            }
             if (between(x, w - 574f, w - 404f)) {
                 menuClick();
                 draftHudShowTelemetry = true;
@@ -4759,9 +5072,8 @@ public final class HudOverlay {
                 return;
             }
         }
-        float mapR = w - LOCAL_MAP_RIGHT_MARGIN;
-        float mapL = mapR - localMapPanelW();
-        float mapB = localMapBottom();
+        hudActiveRect(HUD_MINIMAP, tmpHudRect);
+        float mapL = tmpHudRect[0], mapR = tmpHudRect[2], mapB = tmpHudRect[3];
         float wBarT = mapB + 8f;
         float wBarB = wBarT + 34f;
         float hBarT = mapB + 48f;
@@ -4798,38 +5110,26 @@ public final class HudOverlay {
                     MINIMAP_HEIGHT_MIN, MINIMAP_HEIGHT_MAX);
             return;
         }
-        float mirrorL = w * 0.5f - VIRTUAL_MIRROR_W * 0.5f;
-        float mirrorR = mirrorL + VIRTUAL_MIRROR_W;
-        float gaugeCx = hudGaugeCenterX(w);
-        float gaugeCy = h - 206f;
-        if (in(x, y, 14f, 112f, 494f, 324f)) {
-            menuClick();
-            draftHudShowTelemetry = !draftHudShowTelemetry;
-        } else if (in(x, y, 14f, 336f, 494f, 452f)) {
-            menuClick();
-            draftHudShowElectronics = !draftHudShowElectronics;
-        } else if (in(x, y, 14f, 464f, 494f, 606f)) {
-            menuClick();
-            draftHudShowPerformance = !draftHudShowPerformance;
-        } else if (in(x, y, 14f, 618f, 494f, 672f)) {
-            menuClick();
-            draftHudShowWeather = !draftHudShowWeather;
-        } else if (in(x, y, mapL - 60f, LOCAL_MAP_TOP, mapR, mapB)) {
-            menuClick();
-            draftHudShowMinimap = !draftHudShowMinimap;
-        } else if (in(x, y, mirrorL, VIRTUAL_MIRROR_TOP,
-                mirrorR + 60f, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H)) {
-            menuClick();
-            draftHudShowMirror = !draftHudShowMirror;
-        } else if (in(x, y, gaugeCx - 226f, gaugeCy - 154f,
-                gaugeCx + 154f, gaugeCy + 152f)) {
-            menuClick();
-            draftHudShowSpeedometer = !draftHudShowSpeedometer;
-        } else if (controlMode == CONTROLS_GAMEPAD
-                ? in(x, y, 45f, h - 224f, 555f, h - 76f)
-                : in(x, y, 28f, h - 320f, 590f, h - 50f)) {
-            menuClick();
-            draftHudShowControls = !draftHudShowControls;
+        for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+            if (inHudCheckbox(i, x, y)) {
+                menuClick();
+                toggleDraftHudElement(i);
+                return;
+            }
+        }
+        for (int i = HUD_ELEMENT_COUNT - 1; i >= 0; i--) {
+            hudActiveRect(i, tmpHudRect);
+            if (in(x, y, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3])) {
+                dragHudElement = i;
+                dragHudStartX = x;
+                dragHudStartY = y;
+                dragHudOriginOx = draftHudOffsetX[i];
+                dragHudOriginOy = draftHudOffsetY[i];
+                snapGuideX = Float.NaN;
+                snapGuideY = Float.NaN;
+                pointers.put(id, ROLE_HUD_DRAG);
+                return;
+            }
         }
     }
 
@@ -5635,35 +5935,24 @@ public final class HudOverlay {
             addMenuTarget(2, w - 375f, 37f, w - 219f, 96f, 18f, false, false);
             addMenuTarget(3, w - 206f, 37f, w - 50f, 96f, 18f, false, false);
         } else if (screen == Screen.HUD_EDIT) {
-            float mapR = w - LOCAL_MAP_RIGHT_MARGIN;
-            float mapL = mapR - localMapPanelW();
-            float mapB = localMapBottom();
+            for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                hudActiveRect(i, tmpHudRect);
+                float l = tmpHudRect[0], t = tmpHudRect[1], r = tmpHudRect[2], b = tmpHudRect[3];
+                if (hudCheckboxOnLeft(i)) l -= 54f;
+                else r += 54f;
+                addMenuTarget(i, l, t, r, b, i == HUD_WEATHER ? 14f : 16f, false, false);
+            }
+            hudActiveRect(HUD_MINIMAP, tmpHudRect);
+            float mapL = tmpHudRect[0], mapR = tmpHudRect[2], mapB = tmpHudRect[3];
             float wBarT = mapB + 8f;
             float wBarB = wBarT + 34f;
             float hBarT = mapB + 48f;
             float hBarB = hBarT + 34f;
-            float mirrorL = w * 0.5f - VIRTUAL_MIRROR_W * 0.5f;
-            float mirrorR = mirrorL + VIRTUAL_MIRROR_W;
-            float gaugeCx = hudGaugeCenterX(w);
-            float gaugeCy = h - 206f;
-            addMenuTarget(0, 14f, 112f, 488f, 324f, 16f, false, false);
-            addMenuTarget(1, 14f, 336f, 488f, 452f, 16f, false, false);
-            addMenuTarget(2, 14f, 464f, 488f, 606f, 16f, false, false);
-            addMenuTarget(3, 14f, 618f, 488f, 672f, 14f, false, false);
-            if (controlMode == CONTROLS_GAMEPAD) {
-                addMenuTarget(7, 45f, h - 224f, 549f, h - 76f, 22f, false, false);
-            } else {
-                addMenuTarget(7, 28f, h - 320f, 584f, h - 50f, 22f, false, false);
-            }
-            addMenuTarget(5, mirrorL, VIRTUAL_MIRROR_TOP,
-                    mirrorR + 54f, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H, 16f, false, false);
-            addMenuTarget(4, mapL - 54f, LOCAL_MAP_TOP, mapR, mapB, 16f, false, false);
             addMenuTarget(20, mapL + 4f, wBarT + 4f, mapL + 44f, wBarB - 4f, 7f, false, false);
             addMenuTarget(21, mapR - 44f, wBarT + 4f, mapR - 4f, wBarB - 4f, 7f, false, false);
             addMenuTarget(22, mapL + 4f, hBarT + 4f, mapL + 44f, hBarB - 4f, 7f, false, false);
             addMenuTarget(23, mapR - 44f, hBarT + 4f, mapR - 4f, hBarB - 4f, 7f, false, false);
-            addMenuTarget(6, gaugeCx - 220f, gaugeCy - 154f,
-                    gaugeCx + 154f, gaugeCy + 152f, 22f, false, false);
+            addMenuTarget(13, w - 760f, 22f, w - 590f, 84f, 15f, false, false);
             addMenuTarget(10, w - 574f, 22f, w - 404f, 84f, 15f, false, false);
             addMenuTarget(11, w - 388f, 22f, w - 218f, 84f, 15f, false, false);
             addMenuTarget(12, w - 202f, 22f, w - 32f, 84f, 15f, false, false);
@@ -6107,6 +6396,14 @@ public final class HudOverlay {
                 draftHudMinimapHeightScale = clamp(
                         Math.round((draftHudMinimapHeightScale + MINIMAP_SIZE_STEP) * 20f) / 20f,
                         MINIMAP_HEIGHT_MIN, MINIMAP_HEIGHT_MAX);
+            } else if (id == 13) {
+                for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                    draftHudOffsetX[i] = 0f;
+                    draftHudOffsetY[i] = 0f;
+                }
+                draftHudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
+                draftHudMinimapHeightScale = MINIMAP_SIZE_DEFAULT;
+                syncVirtualMirrorOffset();
             } else if (id == 10) {
                 draftHudShowTelemetry = true;
                 draftHudShowElectronics = true;
@@ -6223,6 +6520,14 @@ public final class HudOverlay {
                     manualGearbox = next;
                     actions.onTransmissionModeChanged(next);
                 }
+            } else if (id == 13) {
+                for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                    draftHudOffsetX[i] = 0f;
+                    draftHudOffsetY[i] = 0f;
+                }
+                draftHudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
+                draftHudMinimapHeightScale = MINIMAP_SIZE_DEFAULT;
+                syncVirtualMirrorOffset();
             } else if (id == 10) {
                 menuClick();
                 absEnabled = !absEnabled;
