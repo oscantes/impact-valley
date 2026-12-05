@@ -106,7 +106,7 @@ public final class CarAssetTool {
     static {
         // 0: Valley 100 Sedan (Audi 100 C4 by Nieve5677, CC-BY 4.0)
         CONFIGS.put("audi100", new CarConfig(
-                "audi100", 4.78f, 180f, 0f, 12500, 0x208E99,
+                "audi100", 4.78f, 180f, 0f, 44000, 0x208E99,
                 new String[]{"badge", "logo", "emblem", "plate", "shadow", "plane"},
                 new String[]{"badge", "logo", "emblem", "plate"},
                 new String[]{"palettematerial003"},
@@ -120,7 +120,7 @@ public final class CarAssetTool {
 
         // 1: Ridgeline 4x4 (Lada Niva 4x4 SUV by Ivaskiv Grigory, CC-BY 4.0)
         CONFIGS.put("niva", new CarConfig(
-                "niva", 4.18f, 180f, 0f, 12500, 0x3A6E4E,
+                "niva", 4.18f, 180f, 0f, 25000, 0x3A6E4E,
                 new String[]{"badge", "logo", "emblem", "plate", "shadow", "plane"},
                 new String[]{"badge", "logo", "emblem", "plate"},
                 new String[]{"nivamat"},
@@ -134,21 +134,21 @@ public final class CarAssetTool {
 
         // 2: Vortex M4 Coupe (BMW M4 Competition by SRT Performance, CC-BY 4.0)
         CONFIGS.put("bmw_m4", new CarConfig(
-                "bmw_m4", 4.76f, 180f, 0f, 17500, 0xB82934,
+                "bmw_m4", 4.76f, 180f, 0f, 44000, 0xB82934,
                 new String[]{"logo", "emblem", "badge", "plate"},
-                new String[]{"logo", "badge", "plate", "emblem"},
+                new String[]{"logo", "badge", "plate", "emblem", "engine51", "raidiator1"},
                 new String[]{"white41", "zx1", "livery1", "body151", "paint", "carpaint"},
                 new String[]{"glass", "window"},
                 new String[]{"m8rim", "wheel", "tire", "tyre", "rim"},
                 new String[]{"caliper", "brake", "disc"},
                 new String[]{"headlight", "led11"},
                 new String[]{"redlight", "taillight"},
-                new String[]{"interior", "dash", "seat", "steer", "engine51"},
+                new String[]{"interior", "dash", "seat", "steer"},
                 false, false, true));
 
         // 3: Stern 300 Classic (Mercedes-Benz 300D W123 by lazercar, CC-BY 4.0)
         CONFIGS.put("w123", new CarConfig(
-                "w123", 4.74f, 180f, 0f, 12500, 0xC6963E,
+                "w123", 4.74f, 180f, 0f, 45000, 0xC6963E,
                 new String[]{"logo", "emblem", "star", "plate"},
                 new String[]{"license_plate", "logo", "emblem"},
                 new String[]{"body"},
@@ -162,7 +162,7 @@ public final class CarAssetTool {
 
         // 4: Koral 45 Hot Hatch (Yugo Koral 45 by Tomislav Tomljenovic, CC-BY 4.0)
         CONFIGS.put("yugo", new CarConfig(
-                "yugo", 3.92f, 180f, 0f, 12500, 0xC9472B,
+                "yugo", 3.92f, 180f, 0f, 25000, 0xC9472B,
                 new String[]{"logo", "emblem", "badge", "plate"},
                 new String[]{"logo", "emblem", "badge", "plate"},
                 new String[]{"karoserija", "body", "paint"},
@@ -176,16 +176,16 @@ public final class CarAssetTool {
 
         // 5: Apex GT Supercar (Khronos Car Concept by DGG & Eric Chadwick, CC-BY 4.0)
         CONFIGS.put("carconcept", new CarConfig(
-                "carconcept", 4.62f, 180f, 0f, 16500, 0x2462B8,
-                new String[]{"license", "logo", "badge", "emblem", "khronos", "caliper", "brakedisc", "rotor", "brake"},
-                new String[]{"license", "logo", "badge", "brake", "disc"},
+                "carconcept", 4.62f, 180f, 0f, 42000, 0x2462B8,
+                new String[]{"license", "logo", "badge", "emblem", "khronos", "caliper", "brakedisc", "rotor", "brake", "engine", "pedal", "floormat"},
+                new String[]{"license", "logo", "badge", "brake", "disc", "floormat", "hardware", "mechanical"},
                 new String[]{"paint 1", "paint 2", "panel sides"},
                 new String[]{"glass", "windshield"},
                 new String[]{"rim1", "rim2", "wheel", "tire", "rim", "mat_2"},
                 new String[]{"caliper", "brake", "disc", "hub"},
                 new String[]{"headlight", "frontlight", "lamp_f"},
                 new String[]{"taillight", "rearlight", "brakelight"},
-                new String[]{"interior", "dash", "seat", "floormat", "pedal", "cage", "hardware", "mechanical"},
+                new String[]{"interior", "dash", "seat", "cage"},
                 false, false, true));
 
         // Bonus candidate: Retro 965 Classic (Car Scene by toivo, CC-BY 4.0)
@@ -703,19 +703,25 @@ public final class CarAssetTool {
             String both = lMesh + " " + lMat;
 
             // Per-car de-badging & stray geometry removal
-            if ("w123".equals(cfg.id) && Math.abs(cxT) < 0.09f && cyT > 0.86f && czT < -1.88f) continue; // hood star
+            if ("w123".equals(cfg.id) && !lMat.contains("body") && Math.abs(cxT) < 0.06f && cyT > 0.80f && czT < -2.02f) continue; // standing hood star
             if ("yugo".equals(cfg.id) && Math.abs(cxT) < 0.32f && cyT < 0.44f && czT < -1.84f) continue; // front plate
             if ("niva".equals(cfg.id) && lMat.contains("tiremat") && cyT > 0.74f) continue; // tall vertical strut rods
-            if ("audi100".equals(cfg.id) && Math.abs(cxT) < 0.16f && cyT > 0.56f && cyT < 0.76f && czT < -2.30f) continue; // front rings badge
+            if ("audi100".equals(cfg.id) && lMat.contains("palettematerial003") && Math.abs(cxT) < 0.24f && cyT > 0.50f && cyT < 0.78f && czT < -2.12f) continue; // front rings badge
+            if ("audi100".equals(cfg.id) && Math.abs(cxT) < 0.30f && cyT > 0.26f && cyT < 0.48f && czT < -2.31f) continue; // front bumper plate
 
             boolean isWheel = matchesAny(both, cfg.wheelKeywords);
-            if (!isWheel && "w123".equals(cfg.id) && lMat.contains("rough_silver")
-                    && cyT < 0.68f && Math.abs(cxT) > carW * 0.34f
-                    && ((czT > -1.85f && czT < -0.95f) || (czT > 0.85f && czT < 1.85f))) {
-                isWheel = true;
+            if (!isWheel && "w123".equals(cfg.id) && cyT < 0.65f && Math.abs(cxT) > 0.46f) {
+                double dF = Math.hypot(cyT - 0.34f, czT + 1.44f);
+                double dR = Math.hypot(cyT - 0.34f, czT - 1.32f);
+                boolean inWheelOuter = (dF < 0.43f || dR < 0.43f);
+                boolean inHubcap = (dF < 0.26f || dR < 0.26f) && Math.abs(cxT) > 0.56f;
+                if ((inWheelOuter && (lMat.contains("rough_silver") || lMat.contains("blacktrim") || lMat.contains("chrome")))
+                        || (inHubcap && lMat.contains("body"))) {
+                    isWheel = true;
+                }
             }
-            if (!isWheel && "audi100".equals(cfg.id) && cyT < 0.68f && Math.abs(cxT) > carW * 0.33f
-                    && ((czT > -1.78f && czT < -0.92f) || (czT > 0.88f && czT < 1.72f))) {
+            if (!isWheel && "audi100".equals(cfg.id) && Math.abs(cxT) > 0.66f
+                    && (Math.hypot(cyT - 0.33f, czT + 1.36f) < 0.345f || Math.hypot(cyT - 0.33f, czT - 1.32f) < 0.345f)) {
                 isWheel = true;
             }
             if (isWheel) {
@@ -748,8 +754,8 @@ public final class CarAssetTool {
                     else if (czT > 1.38f && Math.abs(cxT) < 0.68f && fnz > 0.55f) isGlass = true;
                     else if (Math.abs(cxT) > 0.72f && czT > -0.60f && czT < 1.50f && fnx > 0.65f && fny < 0.40f) isGlass = true;
                 }
-                // Round headlights & taillights
-                if (!isGlass && czT < -1.98f && cyT > 0.56f && cyT < 0.79f && Math.abs(cxT) > 0.55f && Math.abs(cxT) < 0.78f) {
+                // Crisp circular round headlights & taillights (forward-facing lenses only)
+                if (!isGlass && czT < -1.97f && fnz > 0.72f && Math.hypot(Math.abs(cxT) - 0.66f, cyT - 0.61f) < 0.088f) {
                     isHeadlight = true;
                 }
                 if (!isGlass && czT > 1.94f && cyT > 0.55f && cyT < 0.84f && Math.abs(cxT) > 0.48f) {
@@ -763,19 +769,21 @@ public final class CarAssetTool {
                 else if (matchesAny(lMat, cfg.paintMatKeywords)) isPaint = true;
 
                 if (isPaint && "niva".equals(cfg.id)) {
-                    // Front grille, bumpers, high side mirrors, roof antenna -> matte dark trim (keep doors/fenders painted!)
-                    if ((czT < -1.94f && cyT < 0.84f && Math.abs(cxT) < 0.54f)
-                            || cyT < 0.42f || (Math.abs(cxT) > 0.98f && cyT > 0.96f) || cyT > 1.66f) {
+                    float fnzAbs = Math.abs(t.nz0 + t.nz1 + t.nz2) / 3f;
+                    // Front grille slats, lower bumpers, high side mirrors, roof antenna -> matte dark trim
+                    if ((czT < -1.94f && cyT < 0.77f && fnzAbs > 0.45f && Math.abs(cxT) < 0.54f)
+                            || cyT < 0.41f || (czT < -1.86f && cyT < 0.47f)
+                            || (Math.abs(cxT) > 0.98f && cyT > 0.96f) || cyT > 1.66f) {
                         isPaint = false;
                         t.r = 0.14f; t.g = 0.15f; t.b = 0.17f; t.gloss = 0.25f;
                     }
                 }
                 if (isPaint && "audi100".equals(cfg.id) && cyT < 0.24f) isPaint = false;
                 if (isPaint && "yugo".equals(cfg.id)) {
-                    // Front grille & lower bumper valence -> dark matte charcoal
-                    if (czT < -1.78f && cyT < 0.72f && Math.abs(cxT) < 0.62f) {
+                    // Full front grille & lower bumper valence -> dark matte charcoal
+                    if (czT < -1.76f && cyT < 0.78f && Math.abs(cxT) < 0.62f) {
                         isPaint = false;
-                        t.r = 0.13f; t.g = 0.14f; t.b = 0.16f; t.gloss = 0.24f;
+                        t.r = 0.12f; t.g = 0.13f; t.b = 0.15f; t.gloss = 0.22f;
                     }
                 }
                 if (isPaint && "swastyy".equals(cfg.id)) {
@@ -813,7 +821,7 @@ public final class CarAssetTool {
                 if ("audi100".equals(cfg.id) || "yugo".equals(cfg.id)) {
                     float lum = t.r * 0.299f + t.g * 0.587f + t.b * 0.114f;
                     if (lum > 0.72f) {
-                        boolean chromeZone = (cyT > 0.42f && cyT < 0.76f && (czT < -1.80f || czT > 1.80f));
+                        boolean chromeZone = !"audi100".equals(cfg.id) && (cyT > 0.42f && cyT < 0.76f && (czT < -1.80f || czT > 1.80f));
                         t.r = chromeZone ? 0.56f : 0.14f;
                         t.g = chromeZone ? 0.58f : 0.15f;
                         t.b = chromeZone ? 0.62f : 0.17f;
@@ -837,7 +845,7 @@ public final class CarAssetTool {
         // Extract single clean wheel + anchors
         float[] wheelAnchors = detectWheelAnchors(wheelCandidates, bodyW, bodyL, cfg);
         if ("audi100".equals(cfg.id)) { wheelAnchors[0] = 0.79f; wheelAnchors[1] = -1.36f; wheelAnchors[2] = 1.32f; wheelAnchors[3] = 0.36f; }
-        if ("w123".equals(cfg.id)) { wheelAnchors[0] = 0.79f; wheelAnchors[1] = -1.36f; wheelAnchors[2] = 1.34f; wheelAnchors[3] = 0.36f; }
+        if ("w123".equals(cfg.id)) { wheelAnchors[0] = 0.79f; wheelAnchors[1] = -1.40f; wheelAnchors[2] = 1.34f; wheelAnchors[3] = 0.36f; }
         if ("niva".equals(cfg.id)) { wheelAnchors[0] = 0.88f; wheelAnchors[1] = -1.32f; wheelAnchors[2] = 1.18f; wheelAnchors[3] = 0.38f; }
         if ("carconcept".equals(cfg.id)) { wheelAnchors[0] = 0.98f; wheelAnchors[1] = -1.34f; wheelAnchors[2] = 1.36f; wheelAnchors[3] = 0.37f; }
         if ("yugo".equals(cfg.id)) { wheelAnchors[0] = 0.78f; wheelAnchors[1] = -1.16f; wheelAnchors[2] = 1.14f; wheelAnchors[3] = 0.34f; }
@@ -855,16 +863,22 @@ public final class CarAssetTool {
             singleWheel = buildDetailedWheel(0.36f, 0.24f, 6, false); // clean 6-spoke sport sedan alloy
         }
 
-        // Decimate bodyTris WITHOUT splitting by region so seams stay completely watertight!
-        if (bodyTris.size() > cfg.maxTris) {
-            bodyTris = decimateByClustering(bodyTris, cfg.maxTris, bodyL);
-        }
-        if (singleWheel.size() > 1100) {
-            singleWheel = decimateByClustering(singleWheel, 1100, 0.72f);
+        // Fix inverted/corrupted source vertex normals on Niva's hood vent and Audi 100's doors
+        if ("niva".equals(cfg.id) || "audi100".equals(cfg.id)) {
+            recomputeSmoothNormals(bodyTris, 44f);
         }
 
-        // Subdivide large flat paint triangles so soft-body deformation looks crisp
-        bodyTris = subdivideLargePaintTris(bodyTris, 0.34f, cfg.maxTris + 1600);
+        // Use Quadric Error Metric (QEM) edge-collapse decimation (preserves exact silhouette,
+        // sharp styling creases, and original artist smooth normals — ZERO "dented" wobble!)
+        if (bodyTris.size() > cfg.maxTris) {
+            bodyTris = decimateQem(bodyTris, cfg.maxTris);
+        }
+        if (singleWheel.size() > 2600) {
+            singleWheel = decimateQem(singleWheel, 2600);
+        }
+
+        // Subdivide only huge flat paint triangles (> 0.38m) while interpolating original smooth normals
+        bodyTris = subdivideLargePaintTris(bodyTris, 0.38f, cfg.maxTris + 1600);
 
         // Classify detachable regions AFTER decimation so seams are clean
         for (Tri t : bodyTris) {
@@ -873,10 +887,6 @@ public final class CarAssetTool {
             float czT = (t.z0 + t.z1 + t.z2) / 3f;
             t.region = classifyRegion(t, cxT, cyT, czT, bodyW, bodyH, bodyL, cfg);
         }
-
-        // Compute clean crease-aware smooth normals within each section
-        recomputeSmoothNormals(bodyTris, 44f);
-        if (!singleWheel.isEmpty()) recomputeSmoothNormals(singleWheel, 46f);
 
         // Add inner dark structural chassis/engine bay
         addUnderbodyChassis(bodyTris, bodyW, bodyH, bodyL);
@@ -1126,52 +1136,307 @@ public final class CarAssetTool {
     }
 
     // =========================================================================
-    // Decimation, Subdivision & Smooth Crease Normals
+    // Garland-Heckbert Quadric Error Metric (QEM) Edge-Collapse Decimator
+    // Preserves sharp automotive styling lines, boundary contours, and original
+    // artist smooth vertex normals with zero "dented" wobble.
     // =========================================================================
 
-    private static List<Tri> decimateByClustering(List<Tri> tris, int targetMax, float refLength) {
-        float lo = 0.003f, hi = refLength * 0.032f;
-        List<Tri> best = tris;
-        for (int iter = 0; iter < 9; iter++) {
-            float cell = (lo + hi) * 0.5f;
-            List<Tri> cand = clusterStep(tris, cell);
-            if (cand.size() <= targetMax) {
-                best = cand;
-                hi = cell;
-            } else {
-                lo = cell;
-            }
+    private static List<Tri> decimateQem(List<Tri> tris, int targetMax) {
+        if (tris.size() <= targetMax) return tris;
+        // Decimate per section proportionally so paint/trim/glass keep crisp proportions
+        @SuppressWarnings("unchecked")
+        List<Tri>[] bySec = new List[SECTION_COUNT];
+        for (int s = 0; s < SECTION_COUNT; s++) bySec[s] = new ArrayList<>();
+        for (Tri t : tris) bySec[t.section].add(t);
+
+        List<Tri> result = new ArrayList<>(targetMax);
+        int total = tris.size();
+        for (int s = 0; s < SECTION_COUNT; s++) {
+            List<Tri> list = bySec[s];
+            if (list.isEmpty()) continue;
+            // Give painted exterior shell slightly higher budget weight than hidden interior
+            double weight = (s == SEC_BODY_PAINT) ? 1.35 : (s == SEC_INTERIOR) ? 0.50 : 1.0;
+            int secTarget = (int) Math.round(targetMax * ((double) list.size() / total) * weight);
+            secTarget = Math.max(Math.min(list.size(), 200), Math.min(list.size(), secTarget));
+            result.addAll(decimateSectionQem(list, secTarget));
         }
-        return best;
+        return result;
     }
 
-    private static List<Tri> clusterStep(List<Tri> tris, float cell) {
-        float inv = 1f / cell;
-        Map<Long, double[]> accum = new HashMap<>(tris.size());
-        long[] k0 = new long[tris.size()], k1 = new long[tris.size()], k2 = new long[tris.size()];
-        for (int i = 0; i < tris.size(); i++) {
+    private static List<Tri> decimateSectionQem(List<Tri> tris, int targetTris) {
+        if (tris.size() <= targetTris) return tris;
+
+        // 1. Weld coincident vertices (0.4 mm tolerance) while tracking original smooth normals
+        float weldInv = 1f / 0.0004f;
+        Map<Long, Integer> vertMap = new HashMap<>(tris.size() * 2);
+        List<double[]> vPos = new ArrayList<>(tris.size());
+        List<double[]> vQ = new ArrayList<>(tris.size());
+        List<double[]> vNorm = new ArrayList<>(tris.size());
+        int triN = tris.size();
+        int[] tA = new int[triN], tB = new int[triN], tC = new int[triN];
+        boolean[] tAlive = new boolean[triN];
+        Arrays.fill(tAlive, true);
+
+        for (int i = 0; i < triN; i++) {
             Tri t = tris.get(i);
-            int bucket = t.section & 7; // Keep section boundaries watertight across all panels!
-            k0[i] = cellKey(bucket, t.x0, t.y0, t.z0, inv);
-            k1[i] = cellKey(bucket, t.x1, t.y1, t.z1, inv);
-            k2[i] = cellKey(bucket, t.x2, t.y2, t.z2, inv);
-            addCell(accum, k0[i], t.x0, t.y0, t.z0);
-            addCell(accum, k1[i], t.x1, t.y1, t.z1);
-            addCell(accum, k2[i], t.x2, t.y2, t.z2);
+            tA[i] = getOrAddVert(vertMap, vPos, vQ, vNorm, t.x0, t.y0, t.z0, t.nx0, t.ny0, t.nz0, weldInv);
+            tB[i] = getOrAddVert(vertMap, vPos, vQ, vNorm, t.x1, t.y1, t.z1, t.nx1, t.ny1, t.nz1, weldInv);
+            tC[i] = getOrAddVert(vertMap, vPos, vQ, vNorm, t.x2, t.y2, t.z2, t.nx2, t.ny2, t.nz2, weldInv);
+            if (tA[i] == tB[i] || tB[i] == tC[i] || tA[i] == tC[i]) {
+                tAlive[i] = false;
+            }
         }
-        List<Tri> out = new ArrayList<>(tris.size() / 2);
-        for (int i = 0; i < tris.size(); i++) {
-            if (k0[i] == k1[i] || k1[i] == k2[i] || k0[i] == k2[i]) continue;
-            Tri s = tris.get(i);
-            double[] a0 = accum.get(k0[i]), a1 = accum.get(k1[i]), a2 = accum.get(k2[i]);
-            Tri n = s.copy();
-            n.x0 = (float) (a0[0] / a0[3]); n.y0 = (float) (a0[1] / a0[3]); n.z0 = (float) (a0[2] / a0[3]);
-            n.x1 = (float) (a1[0] / a1[3]); n.y1 = (float) (a1[1] / a1[3]); n.z1 = (float) (a1[2] / a1[3]);
-            n.x2 = (float) (a2[0] / a2[3]); n.y2 = (float) (a2[1] / a2[3]); n.z2 = (float) (a2[2] / a2[3]);
-            if (triArea(n) < 1e-6f) continue;
-            out.add(n);
+        int vertN = vPos.size();
+        for (int i = 0; i < vertN; i++) {
+            double[] vn = vNorm.get(i);
+            double nl = Math.sqrt(vn[0] * vn[0] + vn[1] * vn[1] + vn[2] * vn[2]);
+            if (nl > 1e-8) { vn[0] /= nl; vn[1] /= nl; vn[2] /= nl; }
+        }
+        int[] vParent = new int[vertN];
+        for (int i = 0; i < vertN; i++) vParent[i] = i;
+
+        @SuppressWarnings("unchecked")
+        List<Integer>[] vTris = new List[vertN];
+        for (int i = 0; i < vertN; i++) vTris[i] = new ArrayList<>(6);
+
+        // 2. Accumulate face plane quadrics & detect open boundary edges
+        Map<Long, Integer> edgeCounts = new HashMap<>(triN * 2);
+        int aliveCount = 0;
+        for (int i = 0; i < triN; i++) {
+            if (!tAlive[i]) continue;
+            aliveCount++;
+            int a = tA[i], b = tB[i], c = tC[i];
+            vTris[a].add(i); vTris[b].add(i); vTris[c].add(i);
+            double[] pa = vPos.get(a), pb = vPos.get(b), pc = vPos.get(c);
+            double ax = pb[0] - pa[0], ay = pb[1] - pa[1], az = pb[2] - pa[2];
+            double bx = pc[0] - pa[0], by = pc[1] - pa[1], bz = pc[2] - pa[2];
+            double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+            double len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (len < 1e-10) { tAlive[i] = false; aliveCount--; continue; }
+            nx /= len; ny /= len; nz /= len;
+            double d = -(nx * pa[0] + ny * pa[1] + nz * pa[2]);
+            double areaW = Math.max(1e-6, len * 0.5);
+            addPlaneQuadric(vQ.get(a), nx, ny, nz, d, areaW);
+            addPlaneQuadric(vQ.get(b), nx, ny, nz, d, areaW);
+            addPlaneQuadric(vQ.get(c), nx, ny, nz, d, areaW);
+            edgeCounts.merge(edgeKey(a, b), 1, Integer::sum);
+            edgeCounts.merge(edgeKey(b, c), 1, Integer::sum);
+            edgeCounts.merge(edgeKey(c, a), 1, Integer::sum);
+        }
+
+        // 3. Add strong boundary protection planes so bumper intakes, fender lips & seams never warp
+        for (int i = 0; i < triN; i++) {
+            if (!tAlive[i]) continue;
+            int[] e = {tA[i], tB[i], tC[i]};
+            double[] pa = vPos.get(e[0]), pb = vPos.get(e[1]), pc = vPos.get(e[2]);
+            double ax = pb[0] - pa[0], ay = pb[1] - pa[1], az = pb[2] - pa[2];
+            double bx = pc[0] - pa[0], by = pc[1] - pa[1], bz = pc[2] - pa[2];
+            double fnx = ay * bz - az * by, fny = az * bx - ax * bz, fnz = ax * by - ay * bx;
+            double fl = Math.sqrt(fnx * fnx + fny * fny + fnz * fnz) + 1e-10;
+            fnx /= fl; fny /= fl; fnz /= fl;
+            for (int k = 0; k < 3; k++) {
+                int u = e[k], v = e[(k + 1) % 3];
+                if (edgeCounts.getOrDefault(edgeKey(u, v), 0) == 1) {
+                    double[] pu = vPos.get(u), pv = vPos.get(v);
+                    double ex = pv[0] - pu[0], ey = pv[1] - pu[1], ez = pv[2] - pu[2];
+                    double pnx = ey * fnz - ez * fny, pny = ez * fnx - ex * fnz, pnz = ex * fny - ey * fnx;
+                    double pl = Math.sqrt(pnx * pnx + pny * pny + pnz * pnz);
+                    if (pl > 1e-9) {
+                        pnx /= pl; pny /= pl; pnz /= pl;
+                        double pd = -(pnx * pu[0] + pny * pu[1] + pnz * pu[2]);
+                        double bw = Math.sqrt(ex * ex + ey * ey + ez * ez) * 6.0;
+                        addPlaneQuadric(vQ.get(u), pnx, pny, pnz, pd, bw);
+                        addPlaneQuadric(vQ.get(v), pnx, pny, pnz, pd, bw);
+                    }
+                }
+            }
+        }
+
+        // 4. Priority queue of edge collapses ordered by minimum quadric error
+        int[] vVersion = new int[vertN];
+        PriorityQueue<double[]> pq = new PriorityQueue<>(edgeCounts.size() + 16, Comparator.comparingDouble(a -> a[0]));
+        for (long ek : edgeCounts.keySet()) {
+            int u = (int) (ek >>> 32);
+            int v = (int) (ek & 0xFFFFFFFFL);
+            enqueueEdge(pq, u, v, vPos, vQ, vNorm, vVersion);
+        }
+
+        // 5. Iteratively collapse lowest-error edges while rejecting any normal flips
+        while (aliveCount > targetTris && !pq.isEmpty()) {
+            double[] item = pq.poll();
+            int u = findRoot(vParent, (int) item[1]);
+            int v = findRoot(vParent, (int) item[2]);
+            if (u == v) continue;
+            if ((int) item[3] != vVersion[u] || (int) item[4] != vVersion[v]) continue;
+
+            double nx = item[5], ny = item[6], nz = item[7];
+            // Check that collapsing u & v -> (nx, ny, nz) does not flip any adjacent triangle
+            if (wouldFlip(u, v, nx, ny, nz, vTris, tAlive, tA, tB, tC, vParent, vPos)) continue;
+            if (wouldFlip(v, u, nx, ny, nz, vTris, tAlive, tA, tB, tC, vParent, vPos)) continue;
+
+            // Merge v into u
+            vParent[v] = u;
+            double[] pu = vPos.get(u);
+            pu[0] = nx; pu[1] = ny; pu[2] = nz;
+            double[] qu = vQ.get(u), qv = vQ.get(v);
+            for (int k = 0; k < 10; k++) qu[k] += qv[k];
+            vVersion[u]++;
+
+            // Re-index incident triangles of v -> u and kill degenerate triangles
+            Set<Integer> neighbors = new HashSet<>(16);
+            for (int ti : vTris[v]) {
+                if (!tAlive[ti]) continue;
+                int a = findRoot(vParent, tA[ti]);
+                int b = findRoot(vParent, tB[ti]);
+                int c = findRoot(vParent, tC[ti]);
+                tA[ti] = a; tB[ti] = b; tC[ti] = c;
+                if (a == b || b == c || a == c) {
+                    tAlive[ti] = false;
+                    aliveCount--;
+                } else {
+                    vTris[u].add(ti);
+                    if (a != u) neighbors.add(a);
+                    if (b != u) neighbors.add(b);
+                    if (c != u) neighbors.add(c);
+                }
+            }
+            vTris[v].clear();
+            for (int ti : vTris[u]) {
+                if (!tAlive[ti]) continue;
+                int a = findRoot(vParent, tA[ti]);
+                int b = findRoot(vParent, tB[ti]);
+                int c = findRoot(vParent, tC[ti]);
+                tA[ti] = a; tB[ti] = b; tC[ti] = c;
+                if (a == b || b == c || a == c) {
+                    tAlive[ti] = false;
+                    aliveCount--;
+                } else {
+                    if (a != u) neighbors.add(a);
+                    if (b != u) neighbors.add(b);
+                    if (c != u) neighbors.add(c);
+                }
+            }
+            for (int nb : neighbors) {
+                enqueueEdge(pq, u, nb, vPos, vQ, vNorm, vVersion);
+            }
+        }
+
+        // 6. Emit surviving triangles with updated positions and preserved original artist normals!
+        List<Tri> out = new ArrayList<>(aliveCount);
+        for (int i = 0; i < triN; i++) {
+            if (!tAlive[i]) continue;
+            int a = findRoot(vParent, tA[i]);
+            int b = findRoot(vParent, tB[i]);
+            int c = findRoot(vParent, tC[i]);
+            if (a == b || b == c || a == c) continue;
+            double[] pa = vPos.get(a), pb = vPos.get(b), pc = vPos.get(c);
+            Tri nt = tris.get(i).copy();
+            nt.x0 = (float) pa[0]; nt.y0 = (float) pa[1]; nt.z0 = (float) pa[2];
+            nt.x1 = (float) pb[0]; nt.y1 = (float) pb[1]; nt.z1 = (float) pb[2];
+            nt.x2 = (float) pc[0]; nt.y2 = (float) pc[1]; nt.z2 = (float) pc[2];
+            if (triArea(nt) < 1e-7f) continue;
+            out.add(nt);
         }
         return out;
+    }
+
+    private static int getOrAddVert(Map<Long, Integer> map, List<double[]> vPos, List<double[]> vQ,
+                                    List<double[]> vNorm, float x, float y, float z,
+                                    float nx, float ny, float nz, float inv) {
+        long gx = ((long) Math.round(x * inv) + 1048576L) & 0x1FFFFFL;
+        long gy = ((long) Math.round(y * inv) + 1048576L) & 0x1FFFFFL;
+        long gz = ((long) Math.round(z * inv) + 1048576L) & 0x1FFFFFL;
+        long key = (gx << 42) | (gy << 21) | gz;
+        Integer idx = map.get(key);
+        if (idx != null) {
+            double[] vn = vNorm.get(idx);
+            vn[0] += nx; vn[1] += ny; vn[2] += nz;
+            return idx;
+        }
+        int n = vPos.size();
+        vPos.add(new double[]{x, y, z});
+        vQ.add(new double[10]);
+        vNorm.add(new double[]{nx, ny, nz});
+        map.put(key, n);
+        return n;
+    }
+
+    private static long edgeKey(int a, int b) {
+        int lo = Math.min(a, b), hi = Math.max(a, b);
+        return (((long) lo) << 32) | (hi & 0xFFFFFFFFL);
+    }
+
+    private static int findRoot(int[] parent, int x) {
+        while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+        return x;
+    }
+
+    private static void addPlaneQuadric(double[] q, double a, double b, double c, double d, double w) {
+        q[0] += a * a * w; q[1] += a * b * w; q[2] += a * c * w; q[3] += a * d * w;
+        q[4] += b * b * w; q[5] += b * c * w; q[6] += b * d * w;
+        q[7] += c * c * w; q[8] += c * d * w;
+        q[9] += d * d * w;
+    }
+
+    private static double evalQuadric(double[] q1, double[] q2, double x, double y, double z) {
+        double q00 = q1[0] + q2[0], q01 = q1[1] + q2[1], q02 = q1[2] + q2[2], q03 = q1[3] + q2[3];
+        double q11 = q1[4] + q2[4], q12 = q1[5] + q2[5], q13 = q1[6] + q2[6];
+        double q22 = q1[7] + q2[7], q23 = q1[8] + q2[8], q33 = q1[9] + q2[9];
+        double v = q00 * x * x + 2 * q01 * x * y + 2 * q02 * x * z + 2 * q03 * x
+                + q11 * y * y + 2 * q12 * y * z + 2 * q13 * y
+                + q22 * z * z + 2 * q23 * z + q33;
+        return Math.max(0.0, v);
+    }
+
+    private static void enqueueEdge(PriorityQueue<double[]> pq, int u, int v,
+                                    List<double[]> vPos, List<double[]> vQ, List<double[]> vNorm, int[] vVersion) {
+        double[] pu = vPos.get(u), pv = vPos.get(v);
+        double[] qu = vQ.get(u), qv = vQ.get(v);
+        double mx = (pu[0] + pv[0]) * 0.5, my = (pu[1] + pv[1]) * 0.5, mz = (pu[2] + pv[2]) * 0.5;
+        double eu = evalQuadric(qu, qv, pu[0], pu[1], pu[2]);
+        double ev = evalQuadric(qu, qv, pv[0], pv[1], pv[2]);
+        double em = evalQuadric(qu, qv, mx, my, mz);
+        // Tiny length tie-breaker prefers collapsing microscopic sub-mm triangles first
+        double dx = pv[0] - pu[0], dy = pv[1] - pu[1], dz = pv[2] - pu[2];
+        double lenPen = (dx * dx + dy * dy + dz * dz) * 1e-6;
+        // Normal-divergence crease penalty prevents collapsing across door seams & styling creases
+        double[] nu = vNorm.get(u), nv = vNorm.get(v);
+        double ndot = nu[0] * nv[0] + nu[1] * nv[1] + nu[2] * nv[2];
+        double creasePen = ndot < 0.85 ? (0.85 - ndot) * 0.04 : 0.0;
+        double bestE = em, bx = mx, by = my, bz = mz;
+        if (eu < bestE) { bestE = eu; bx = pu[0]; by = pu[1]; bz = pu[2]; }
+        if (ev < bestE) { bestE = ev; bx = pv[0]; by = pv[1]; bz = pv[2]; }
+        pq.add(new double[]{bestE + lenPen + creasePen, u, v, vVersion[u], vVersion[v], bx, by, bz});
+    }
+
+    private static boolean wouldFlip(int moving, int other, double nx, double ny, double nz,
+                                     List<Integer>[] vTris, boolean[] tAlive,
+                                     int[] tA, int[] tB, int[] tC, int[] vParent, List<double[]> vPos) {
+        for (int ti : vTris[moving]) {
+            if (!tAlive[ti]) continue;
+            int a = findRoot(vParent, tA[ti]);
+            int b = findRoot(vParent, tB[ti]);
+            int c = findRoot(vParent, tC[ti]);
+            if (a == other || b == other || c == other) continue;
+            double[] pa = vPos.get(a), pb = vPos.get(b), pc = vPos.get(c);
+            double oax = pb[0] - pa[0], oay = pb[1] - pa[1], oaz = pb[2] - pa[2];
+            double obx = pc[0] - pa[0], oby = pc[1] - pa[1], obz = pc[2] - pa[2];
+            double onx = oay * obz - oaz * oby, ony = oaz * obx - oax * obz, onz = oax * oby - oay * obx;
+            double ol = Math.sqrt(onx * onx + ony * ony + onz * onz);
+            if (ol < 1e-10) continue;
+
+            double[] na = (a == moving) ? new double[]{nx, ny, nz} : pa;
+            double[] nb = (b == moving) ? new double[]{nx, ny, nz} : pb;
+            double[] nc = (c == moving) ? new double[]{nx, ny, nz} : pc;
+            double nax = nb[0] - na[0], nay = nb[1] - na[1], naz = nb[2] - na[2];
+            double nbx = nc[0] - na[0], nby = nc[1] - na[1], nbz = nc[2] - na[2];
+            double nnx = nay * nbz - naz * nby, nny = naz * nbx - nax * nbz, nnz = nax * nby - nay * nbx;
+            double nl = Math.sqrt(nnx * nnx + nny * nny + nnz * nnz);
+            if (nl < 1e-10) return true;
+            double dot = (onx * nnx + ony * nny + onz * nnz) / (ol * nl);
+            if (dot < 0.55) return true;
+        }
+        return false;
     }
 
     private static long cellKey(int bucket, float x, float y, float z, float inv) {
@@ -1215,13 +1480,25 @@ public final class CarAssetTool {
         Tri a = t.copy(), b = t.copy();
         if (edge == 0) {
             float mx = (t.x0 + t.x1) * 0.5f, my = (t.y0 + t.y1) * 0.5f, mz = (t.z0 + t.z1) * 0.5f;
-            a.x1 = mx; a.y1 = my; a.z1 = mz; b.x0 = mx; b.y0 = my; b.z0 = mz;
+            float nx = t.nx0 + t.nx1, ny = t.ny0 + t.ny1, nz = t.nz0 + t.nz1;
+            float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+            nx /= nl; ny /= nl; nz /= nl;
+            a.x1 = mx; a.y1 = my; a.z1 = mz; a.nx1 = nx; a.ny1 = ny; a.nz1 = nz;
+            b.x0 = mx; b.y0 = my; b.z0 = mz; b.nx0 = nx; b.ny0 = ny; b.nz0 = nz;
         } else if (edge == 1) {
             float mx = (t.x1 + t.x2) * 0.5f, my = (t.y1 + t.y2) * 0.5f, mz = (t.z1 + t.z2) * 0.5f;
-            a.x2 = mx; a.y2 = my; a.z2 = mz; b.x1 = mx; b.y1 = my; b.z1 = mz;
+            float nx = t.nx1 + t.nx2, ny = t.ny1 + t.ny2, nz = t.nz1 + t.nz2;
+            float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+            nx /= nl; ny /= nl; nz /= nl;
+            a.x2 = mx; a.y2 = my; a.z2 = mz; a.nx2 = nx; a.ny2 = ny; a.nz2 = nz;
+            b.x1 = mx; b.y1 = my; b.z1 = mz; b.nx1 = nx; b.ny1 = ny; b.nz1 = nz;
         } else {
             float mx = (t.x2 + t.x0) * 0.5f, my = (t.y2 + t.y0) * 0.5f, mz = (t.z2 + t.z0) * 0.5f;
-            a.x2 = mx; a.y2 = my; a.z2 = mz; b.x0 = mx; b.y0 = my; b.z0 = mz;
+            float nx = t.nx2 + t.nx0, ny = t.ny2 + t.ny0, nz = t.nz2 + t.nz0;
+            float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+            nx /= nl; ny /= nl; nz /= nl;
+            a.x2 = mx; a.y2 = my; a.z2 = mz; a.nx2 = nx; a.ny2 = ny; a.nz2 = nz;
+            b.x0 = mx; b.y0 = my; b.z0 = mz; b.nx0 = nx; b.ny0 = ny; b.nz0 = nz;
         }
         out.add(a); out.add(b);
     }
