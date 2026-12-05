@@ -388,7 +388,7 @@ public final class Simulation {
         public final StructuralNode[] structuralNodes = makeNodes();
 
         private float vx, vy, vz;
-        private float yawRate, pitchRate, rollRate, steerAngle;
+        private float yawRate, pitchRate, rollRate, steerAngle, smoothedSteerLimit;
         private float bodyImpactCooldown, debrisImpactCooldown, shiftCooldown;
         /** Pre-step pose from the latest fixed physics tick for smooth display interpolation. */
         public float renderPrevX, renderPrevY, renderPrevZ, renderPrevYaw, renderPrevPitch, renderPrevRoll;
@@ -902,6 +902,7 @@ public final class Simulation {
     private final VehicleAerodynamics.Wind wind = new VehicleAerodynamics.Wind();
     private final RoadNetwork.SurfaceMix wheelSurface = new RoadNetwork.SurfaceMix();
     private final float[] wheelContactX = new float[4];
+    private final float[] combinedWheelForces = new float[2];
     private final float[] wheelContactZ = new float[4];
     private final float[] wheelHubClearance = new float[4];
     private final float[] detachedCos = new float[DETACHED_PART_COUNT];
@@ -1032,6 +1033,7 @@ public final class Simulation {
         car.yaw = car.pitch = car.roll = 0f;
         car.vx = car.vy = car.vz = 0f;
         car.yawRate = car.pitchRate = car.rollRate = car.steerAngle = 0f;
+        car.smoothedSteerLimit = 0f;
         car.visualSteerAngle = 0f;
         car.speedKmh = 0f;
         car.rpm = 900f;
@@ -1085,6 +1087,7 @@ public final class Simulation {
         car.vx = car.vy = car.vz = 0f;
         car.yawRate = car.pitchRate = car.rollRate = 0f;
         car.steerAngle = steerAngle;
+        car.smoothedSteerLimit = 0f;
         car.visualSteerAngle = steerAngle;
         car.speedKmh = 0f;
         car.engineTorqueNm = 0f;
@@ -1412,9 +1415,12 @@ public final class Simulation {
         }
 
         RoadNetwork.sampleSurface(car.x, car.z, car.y, wheelSurface);
+        float weatherControlGrip = weather.gripMultiplier(wheelSurface.asphaltBlend,
+                wheelSurface.gravelBlend, speed, car.upgradeTires);
+        float compoundSurfaceScale = TireModel.surfaceGripScale(car.upgradeTires,
+                wheelSurface.asphaltBlend, wheelSurface.gravelBlend);
         float roadControlGrip = wheelSurface.dryGrip * spec.tireGrip
-                * weather.gripMultiplier(wheelSurface.asphaltBlend,
-                        wheelSurface.gravelBlend, speed, car.upgradeTires);
+                * weatherControlGrip * compoundSurfaceScale;
         float tireControlGrip = 0f;
         boolean missingWheel = false;
         for (int i = 0; i < 4; i++) {
@@ -1427,14 +1433,18 @@ public final class Simulation {
         int steeringLevel = upgradeLevel(car.upgradeSteering);
         float parkingSteerLimit = 0.58f * spec.steer
                 * (1f + 0.03f * steeringLevel);
-        // A touch control reaches its full range much faster than a real
-        // steering wheel. Bound the road-wheel angle by a controllable lateral
-        // acceleration at speed, with the current road and tire grip included.
-        // The handbrake leaves extra angle available for deliberate drifting.
-        float lateralGripFraction = missingWheel ? .72f : .82f;
-        float gripSteerLimit = (float) Math.atan(2.93f * 9.81f
-                * Math.max(.15f, roadControlGrip) * lateralGripFraction
+        // Bound road-wheel lock cleanly with speed using a stable reference grip
+        // (avoiding sudden curb/puddle steering yanks) plus realistic tire slip-angle
+        // allowance so braking into a turn does not violently balloon the wheel angle.
+        float lateralGripFraction = missingWheel ? .72f : .84f;
+        float refSteerGrip = 1.07f * spec.tireGrip * (0.65f + 0.35f * weatherControlGrip);
+        float kinematicSteerLimit = (float) Math.atan(2.93f * 9.81f
+                * Math.max(.25f, refSteerGrip) * lateralGripFraction
                 / Math.max(1f, speed * speed));
+        float slipAllowance = 0.021f * smoothstep(8f, 24f, speed)
+                / (1f + speed * 0.018f);
+        float gripSteerLimit = Math.min(parkingSteerLimit,
+                kinematicSteerLimit + slipAllowance);
         float speedSensitivity = clamp(finite(car.speedSensitiveSteering), 0f, 1f);
         float speedAdjustedLimit;
         if (speedSensitivity <= 0.001f || gripSteerLimit >= parkingSteerLimit) {
@@ -1451,21 +1461,34 @@ public final class Simulation {
                 : 0f;
         float absSideslip = Math.abs(bodySideslip);
         float counterBlend = steerInput * bodySideslip > 0.01f
-                ? smoothstep(.10f, .28f, absSideslip) : 0f;
+                ? smoothstep(.09f, .26f, absSideslip) : 0f;
         float driftAllowance = smoothstep(.12f, .65f, handbrake);
-        float steerLimit = Math.min(parkingSteerLimit,
+        float rawSteerLimit = Math.min(parkingSteerLimit,
                 speedAdjustedLimit + driftAllowance * parkingSteerLimit * .65f);
         if (counterBlend > 0f) {
             // Smoothly unlock extra front-wheel lock when counter-steering into a real slide
             // so the front tires can point past the drift angle without any snap during normal turns.
             float counterSteerCap = 0.72f * spec.steer * (1f + 0.03f * steeringLevel);
             float counterTargetLimit = Math.min(counterSteerCap,
-                    Math.max(steerLimit, absSideslip + 0.14f));
-            steerLimit += (counterTargetLimit - steerLimit) * counterBlend;
+                    Math.max(rawSteerLimit, absSideslip + 0.13f));
+            rawSteerLimit += (counterTargetLimit - rawSteerLimit) * counterBlend;
         }
+        if (car.smoothedSteerLimit <= 0.001f || counterBlend > 0.15f) {
+            car.smoothedSteerLimit = rawSteerLimit;
+        } else {
+            // When braking while already steering, open up speed-sensitive lock
+            // gradually instead of hooking the front wheels inward as speed falls.
+            boolean brakingInTurn = brake > 0.12f && Math.abs(steerInput) > 0.12f
+                    && rawSteerLimit > car.smoothedSteerLimit;
+            float limitRate = brakingInTurn ? 2.2f : 9.0f;
+            car.smoothedSteerLimit += (rawSteerLimit - car.smoothedSteerLimit)
+                    * Math.min(1f, dt * limitRate);
+        }
+        float steerLimit = car.smoothedSteerLimit;
         float steerTarget = clamp(steerInput * steerLimit + car.steeringBias,
                 -steerLimit, steerLimit);
-        float steerResponse = (8.0f + 5.5f * counterBlend) * (1f + 0.10f * steeringLevel);
+        float steerResponse = (6.8f / (1f + speed * 0.012f) + 8.5f * counterBlend)
+                * (1f + 0.10f * steeringLevel);
         car.steerAngle += (steerTarget - car.steerAngle)
                 * Math.min(1f, dt * steerResponse);
         car.visualSteerAngle = car.steerAngle;
@@ -1542,7 +1565,7 @@ public final class Simulation {
         float forceZ = aeroLoads.forceZ - 6f * car.vz;
         float forceY = -spec.mass * GRAVITY + aeroLoads.forceY;
         float yawTorque = aeroLoads.yawTorque
-                - car.yawRate * (420f + speed * 15f + Math.abs(car.yawRate) * speed * 115f);
+                - car.yawRate * (240f + speed * 8f + Math.abs(car.yawRate) * speed * 42f);
         float pitchTorque = aeroLoads.pitchTorque - car.pitchRate * 250f;
         float rollTorque = aeroLoads.rollTorque - car.rollRate * 260f;
         float rollArm = car.vehicleType == 2 ? 0.33f
@@ -1667,6 +1690,8 @@ public final class Simulation {
                 float roadGrip = wheelSurface.dryGrip;
                 float grip = roadGrip * spec.tireGrip
                         * TireModel.gripMultiplier(car.tires, i, car.upgradeTires)
+                        * TireModel.surfaceGripScale(car.upgradeTires,
+                                wheelSurface.asphaltBlend, wheelSurface.gravelBlend)
                         * weather.gripMultiplier(wheelSurface.asphaltBlend,
                                 wheelSurface.gravelBlend,
                                 Math.abs(longitudinalSpeed), car.upgradeTires)
@@ -1676,11 +1701,16 @@ public final class Simulation {
                 float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
                         : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
                 float brakingInput = automaticReverse ? throttle : brake;
+                // Progressive pedal curve gives fine trail-braking modulation in the
+                // first two-thirds of trigger travel while reaching 100% at full press.
+                float progressiveBrake = brakingInput > 0f
+                        ? brakingInput * (0.38f + 0.62f * (float) Math.pow(brakingInput, 0.70))
+                        : 0f;
                 // Tunable front/rear hydraulic brake proportioning (stock 75% front / 25% rear)
                 // matches forward weight transfer under hard braking so the unloaded rear stays planted.
-                float brakeBaseNm = i < 2 ? 2900f * brakeBias : 2900f * (1f - brakeBias);
-                float hydraulicCommand = brakingInput * brakeBaseNm
-                        * spec.brake * (1f + 0.10f * brakeUpgrade)
+                float brakeBaseNm = i < 2 ? 3350f * brakeBias : 3350f * (1f - brakeBias);
+                float hydraulicCommand = progressiveBrake * brakeBaseNm
+                        * spec.brake * (1f + 0.12f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
                 float parkingCommand = i >= 2
                         ? handbrake * (car.parkingBrakeLatched && speed < 2f
@@ -1691,58 +1721,41 @@ public final class Simulation {
                         hydraulicCommand, parkingCommand,
                         longitudinalSpeed, weather.rainIntensity(), brakeUpgrade);
 
-                // Pacejka Magic Formula lateral curve: crisp radial-tire stiffness at small
-                // slip angles with positive stability margin (rear > front). Front softens
-                // gently at high slip angles for safe turn-in understeer, while rear stays
-                // progressive and catchable when broken loose under power or handbrake.
+                // BeamNG-style radial Pacejka lateral curve: compound sidewall stiffness
+                // scales turn-in sharpness, peaking around 6-8 deg slip angle with
+                // progressive post-peak falloff so understeer and drifts are readable.
                 float slipDenom = Math.max(2.0f, Math.abs(longitudinalSpeed));
                 float slipAngle = (float) Math.atan2(lateralSpeed, slipDenom);
                 float absSlipAngle = Math.abs(slipAngle);
-                float pacejkaB = i < 2 ? 32.0f : 35.0f;
-                float pacejkaC = i < 2 ? 1.38f : 1.34f;
-                float pacejkaE = i < 2 ? 0.74f : 0.80f;
+                float compoundStiff = TireModel.corneringStiffnessScale(car.upgradeTires);
+                float pacejkaB = (i < 2 ? 15.0f : 17.2f) * compoundStiff;
+                float pacejkaC = i < 2 ? 1.46f : 1.42f;
+                float pacejkaE = i < 2 ? -0.18f : -0.12f;
                 float bx = pacejkaB * absSlipAngle;
                 float latNorm = (float) Math.sin(pacejkaC
                         * Math.atan(bx - pacejkaE * (bx - Math.atan(bx))));
                 // Tire load sensitivity: heavily loaded tires lose a small fraction of
-                // peak lateral mu while lighter tires retain higher mu. This makes the
-                // front-biased anti-roll bars and forward weight transfer naturally
-                // stabilize heavy turns and lift-off instead of snapping into oversteer.
+                // peak lateral mu while lighter tires retain higher mu.
                 float refWheelLoad = spec.mass * GRAVITY * 0.25f;
                 float loadRatio = normal / Math.max(500f, refWheelLoad);
                 float lateralLoadSensitivity = clamp(1f - 0.16f * (loadRatio - 1f), 0.76f, 1.12f);
                 float arbDelta = arbBalance - 0.10f;
-                float baseAxleCap = i < 2 ? 0.91f - arbDelta * 0.12f : 0.98f + arbDelta * 0.10f;
+                float baseAxleCap = i < 2 ? 0.90f - arbDelta * 0.12f : 0.99f + arbDelta * 0.10f;
                 float axleLatCap = clamp(baseAxleCap, 0.80f, 1.02f) * lateralLoadSensitivity;
                 float lowSpeedLatFade = Math.min(1f, Math.abs(lateralSpeed) / 0.14f);
                 float desiredLateralForce = -Math.signum(lateralSpeed)
                         * maxTireForce * axleLatCap * latNorm * lowSpeedLatFade;
+                float handbrakeLatScale = (i >= 2 && handbrake > 0.05f)
+                        ? 1f - 0.58f * handbrake * smoothstep(1.5f, 5.0f, speed) : 1f;
+                float maxLateralCap = maxTireForce * Math.min(0.98f, axleLatCap) * handbrakeLatScale;
 
-                // Kamm friction-circle coupling: high wheelspin, heavy throttle past the
-                // grip threshold, or wheel lockup reduces lateral capacity so drifts break
-                // loose smoothly under power while normal braking and turns stay planted.
-                float prevLongSlip = Math.abs(car.powertrain.slipRatio[i]);
-                float driveDemandFrac = clamp(Math.abs(wheelDriveTorque)
-                        / Math.max(250f, maxTireForce * WHEEL_RADIUS), 0f, 1.5f);
-                float excessDrive = Math.max(0f, driveDemandFrac - 0.30f);
-                float longLoad = Math.max(Math.max(0f, prevLongSlip - 0.06f) * 1.45f,
-                        excessDrive * 1.35f);
-                if (brakingTorque > 80f) longLoad += Math.max(0f, prevLongSlip - 0.14f) * 0.55f;
-                float lateralShare = 1f / (float) Math.sqrt(1f + longLoad * longLoad * 1.65f);
-                if (i >= 2 && handbrake > 0.05f) {
-                    // Locked rear tires under handbrake lose lateral hold cleanly while
-                    // preserving strong longitudinal sliding drag (~0.35-0.45 G).
-                    lateralShare *= 1f - 0.58f * handbrake * smoothstep(1.5f, 5.0f, speed);
-                }
-                // Keep a modest longitudinal margin so unloaded free-rolling inside
-                // wheels stay rolling smoothly through sharp turns without locking up.
-                float maxLateralForWheel = maxTireForce * Math.min(Math.min(0.98f, axleLatCap), lateralShare);
-                float lateralForce = clamp(desiredLateralForce,
-                        -maxLateralForWheel, maxLateralForWheel);
-
-                float longitudinalForce = PowertrainModel.stepWheel(car.powertrain,
-                        i, dt, longitudinalSpeed, maxTireForce, lateralForce,
-                        wheelDriveTorque, brakingTorque, car.absEnabled && handbrake < .2f);
+                PowertrainModel.stepWheelCombined(car.powertrain,
+                        i, dt, longitudinalSpeed, lateralSpeed, maxTireForce,
+                        desiredLateralForce, maxLateralCap,
+                        wheelDriveTorque, brakingTorque,
+                        car.absEnabled && handbrake < .2f, combinedWheelForces);
+                float longitudinalForce = combinedWheelForces[0];
+                float lateralForce = combinedWheelForces[1];
                 BrakeModel.finishWheel(car.brakes, i, dt,
                         brakingTorque * car.powertrain.absPressure[i],
                         wheelRadiansBefore, car.powertrain.wheelRadians[i], brakeUpgrade);
@@ -1772,7 +1785,7 @@ public final class Simulation {
                 longitudinalForce = clamp(longitudinalForce + rollingResistance,
                         -remainingLongitudinalGrip, remainingLongitudinalGrip);
                 float loadVisibility = smoothstep(180f, 1200f, normal);
-                float lateralSlipVisual = smoothstep(0.11f, 0.45f, absSlipAngle) * 0.72f
+                float lateralSlipVisual = smoothstep(0.10f, 0.36f, absSlipAngle) * 0.72f
                         * smoothstep(1.2f, 4.5f, speed);
                 float longSlipVisual = Math.abs(car.powertrain.slipRatio[i]) * 0.55f;
                 float handbrakeSlipVisual = i >= 2
@@ -1793,9 +1806,12 @@ public final class Simulation {
                 float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
                         : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
                 float brakingInput = automaticReverse ? throttle : brake;
-                float brakeBaseNm = i < 2 ? 2900f * brakeBias : 2900f * (1f - brakeBias);
-                float hydraulicCommand = brakingInput * brakeBaseNm
-                        * spec.brake * (1f + .10f * brakeUpgrade)
+                float progressiveBrake = brakingInput > 0f
+                        ? brakingInput * (0.38f + 0.62f * (float) Math.pow(brakingInput, 0.70))
+                        : 0f;
+                float brakeBaseNm = i < 2 ? 3350f * brakeBias : 3350f * (1f - brakeBias);
+                float hydraulicCommand = progressiveBrake * brakeBaseNm
+                        * spec.brake * (1f + .12f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
                 float parkingCommand = i >= 2 ? handbrake * 2150f : 0f;
                 float wheelRadiansBefore = car.powertrain.wheelRadians[i];

@@ -142,9 +142,12 @@ public final class WeatherSystemTest {
                 50f, 0);
         check(fast < slow - .05f,
                 "fast tires should lose extra grip on pooled water");
-        check(weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 50f, 5)
-                        > fast,
-                "water-evacuating tire upgrade should reduce hydroplaning");
+        check(weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 50f,
+                        TireModel.COMPOUND_RALLY) > fast,
+                "deep-grooved rally tires should evacuate standing water better than standard tires");
+        check(weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 50f,
+                        TireModel.COMPOUND_RACE_SLICK) < fast - .08f,
+                "grooveless race slicks should hydroplane significantly worse than standard tires");
         check(weather.gripMultiplier(RoadNetwork.SURFACE_GRAVEL, 50f, 0)
                         > fast,
                 "porous gravel should avoid asphalt hydroplaning penalty");

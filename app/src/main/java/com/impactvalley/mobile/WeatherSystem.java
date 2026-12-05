@@ -181,8 +181,9 @@ public final class WeatherSystem {
 
     /**
      * Multiplies RoadNetwork's dry material grip. Rain reduces pavement friction,
-     * while a deep film and fast tires add a distinct hydroplaning loss. Better
-     * tire upgrades improve water evacuation without making dry roads faster here.
+     * while a deep film and fast tires add a distinct hydroplaning loss. Grooved
+     * standard and rally tires evacuate water best, while semi-slicks and race
+     * slicks lose significantly more wet traction and hydroplane earlier.
      * Speed is the tire contact speed in metres per second.
      */
     public float gripMultiplier(int surface, float speedMps,
@@ -192,11 +193,12 @@ public final class WeatherSystem {
         if (surface == RoadNetwork.SURFACE_ASPHALT) {
             float film = smoothstep(1.2f, 5.0f, asphaltWaterFilmMm);
             float speedFactor = smoothstep(17f, 37f, speed);
-            float tireEvacuation = 1f - .052f
-                    * clamp(tireUpgradeLevel, 0, 5);
-            float grip = 1f - .25f * asphaltWetness
-                    - .29f * film * speedFactor * tireEvacuation;
-            return clamp(grip, .43f, 1f);
+            float wetPenalty = TireModel.wetPenalty(tireUpgradeLevel);
+            float hydroScale = TireModel.hydroplaneScale(tireUpgradeLevel);
+            float wetFloor = TireModel.wetFloor(tireUpgradeLevel);
+            float grip = 1f - wetPenalty * asphaltWetness
+                    - .26f * film * speedFactor * hydroScale;
+            return clamp(grip, wetFloor, 1f);
         }
         if (surface == RoadNetwork.SURFACE_GRAVEL)
             return clamp(1f - .17f * gravelWetness, .78f, 1f);

@@ -127,26 +127,17 @@ final class PowertrainModel {
                            float brakeTorque, boolean absEnabled) {
         float radians = state.wheelRadians[wheel];
         float groundAbs = Math.abs(groundSpeed);
-        if (absEnabled && brakeTorque > 0f && groundAbs > 3f) {
-            float rollingRadians = radians * Math.signum(groundSpeed);
-            float brakingSlip = (groundAbs - rollingRadians * WHEEL_RADIUS)
-                    / Math.max(3f, groundAbs);
-            float target = brakingSlip > .17f ? .24f : 1f;
-            float rate = target < state.absPressure[wheel] ? 19f : 5f;
-            state.absPressure[wheel] += (target - state.absPressure[wheel])
-                    * Math.min(1f, dt * rate);
-        } else {
-            state.absPressure[wheel] = 1f;
-        }
-        brakeTorque *= state.absPressure[wheel];
+        updateAbsPressure(state, wheel, dt, radians, groundSpeed, groundAbs,
+                brakeTorque, absEnabled);
+        float appliedBrake = brakeTorque * state.absPressure[wheel];
 
         float rotationSign = Math.abs(radians) > .1f ? Math.signum(radians)
                 : Math.abs(groundSpeed) > .05f ? Math.signum(groundSpeed)
                 : Math.signum(axleTorque);
         float dragTorque = .24f * radians;
-        float freeRadians = radians + (axleTorque - rotationSign * brakeTorque - dragTorque)
+        float freeRadians = radians + (axleTorque - rotationSign * appliedBrake - dragTorque)
                 * dt / WHEEL_INERTIA;
-        if (brakeTorque > Math.abs(axleTorque)
+        if (appliedBrake > Math.abs(axleTorque)
                 && rotationSign != 0f && freeRadians * rotationSign < 0f) {
             freeRadians = 0f;
         }
@@ -157,16 +148,178 @@ final class PowertrainModel {
                     / Math.max(2f, groundAbs), -4f, 4f);
             return 0f;
         }
+        float kineticScale = kineticLongitudinalScale(state.slipRatio[wheel]);
+        float effectiveCap = tireCapacity * kineticScale;
         float remainingGrip = (float) Math.sqrt(Math.max(0f,
-                tireCapacity * tireCapacity - lateralForce * lateralForce));
+                effectiveCap * effectiveCap - lateralForce * lateralForce));
         float requiredForce = (freeRadians * WHEEL_RADIUS - groundSpeed)
                 * WHEEL_INERTIA / (WHEEL_RADIUS * WHEEL_RADIUS * dt);
         float contactForce = clamp(requiredForce, -remainingGrip, remainingGrip);
-        state.wheelRadians[wheel] = clamp(freeRadians
-                - contactForce * WHEEL_RADIUS * dt / WHEEL_INERTIA, -450f, 450f);
+        float nextRadians = freeRadians
+                - contactForce * WHEEL_RADIUS * dt / WHEEL_INERTIA;
+        if (appliedBrake > Math.abs(axleTorque) + Math.abs(contactForce) * WHEEL_RADIUS
+                && rotationSign != 0f && nextRadians * rotationSign <= 0f) {
+            nextRadians = 0f;
+        }
+        state.wheelRadians[wheel] = clamp(nextRadians, -450f, 450f);
         state.slipRatio[wheel] = clamp((state.wheelRadians[wheel] * WHEEL_RADIUS
                 - groundSpeed) / Math.max(2f, groundAbs), -4f, 4f);
         return contactForce;
+    }
+
+    /**
+     * Solves combined longitudinal + lateral contact forces on a single friction
+     * ellipse (Kamm's circle) without allocating. Braking and drive share grip
+     * fairly with cornering instead of letting lateral force starve the brakes,
+     * and locked wheels smoothly lose directional steering into isotropic slide.
+     *
+     * @param outForces receives {@code [longitudinalForceN, lateralForceN]} in wheel axes
+     */
+    static void stepWheelCombined(State state, int wheel, float dt,
+                                  float groundSpeed, float lateralSpeed,
+                                  float tireCapacity, float desiredLateralForce,
+                                  float maxLateralCap, float axleTorque,
+                                  float brakeTorque, boolean absEnabled,
+                                  float[] outForces) {
+        float radians = state.wheelRadians[wheel];
+        float groundAbs = Math.abs(groundSpeed);
+        updateAbsPressure(state, wheel, dt, radians, groundSpeed, groundAbs,
+                brakeTorque, absEnabled);
+        float appliedBrake = brakeTorque * state.absPressure[wheel];
+
+        float rotationSign = Math.abs(radians) > .1f ? Math.signum(radians)
+                : Math.abs(groundSpeed) > .05f ? Math.signum(groundSpeed)
+                : Math.signum(axleTorque);
+        float dragTorque = .24f * radians;
+        float freeRadians = radians + (axleTorque - rotationSign * appliedBrake - dragTorque)
+                * dt / WHEEL_INERTIA;
+        if (appliedBrake > Math.abs(axleTorque)
+                && rotationSign != 0f && freeRadians * rotationSign < 0f) {
+            freeRadians = 0f;
+        }
+
+        if (tireCapacity <= 0f) {
+            state.wheelRadians[wheel] = clamp(freeRadians, -450f, 450f);
+            state.slipRatio[wheel] = clamp((freeRadians * WHEEL_RADIUS - groundSpeed)
+                    / Math.max(2f, groundAbs), -4f, 4f);
+            outForces[0] = 0f;
+            outForces[1] = 0f;
+            return;
+        }
+
+        float prevSlip = state.slipRatio[wheel];
+        float kineticScale = kineticLongitudinalScale(prevSlip);
+        float maxLongCap = Math.max(1f, tireCapacity * kineticScale);
+        float maxLatCap = Math.max(1f, Math.min(tireCapacity, maxLateralCap));
+
+        float requiredLong = (freeRadians * WHEEL_RADIUS - groundSpeed)
+                * WHEEL_INERTIA / (WHEEL_RADIUS * WHEEL_RADIUS * dt);
+
+        // Share the friction ellipse using the driver's requested brake/drive
+        // demand (pre-ABS) so ABS modulation cannot spiral down its own grip budget.
+        float demandLong = Math.abs(requiredLong);
+        if (brakeTorque > 1f && groundAbs > 0.35f) {
+            float requestedBrakeForce = brakeTorque / WHEEL_RADIUS;
+            demandLong = Math.max(demandLong, requestedBrakeForce);
+        }
+        if (Math.abs(axleTorque) > 1f) {
+            float requestedDriveForce = Math.abs(axleTorque) / WHEEL_RADIUS;
+            demandLong = Math.max(demandLong, requestedDriveForce);
+        }
+        float nx = clamp(demandLong / maxLongCap, 0f, 1.55f);
+        // Active longitudinal wheelspin/lockup also eats into lateral capacity.
+        float excessSlip = Math.max(0f, Math.abs(prevSlip) - 0.14f);
+        nx = Math.max(nx, clamp(excessSlip * 1.65f, 0f, 1.55f));
+
+        float clampedLat = clamp(desiredLateralForce, -maxLatCap, maxLatCap);
+        float ny = Math.abs(clampedLat) / maxLatCap;
+        float combined = (float) Math.hypot(nx, ny);
+
+        float longBudget;
+        float lateralForce;
+        if (combined > 1f) {
+            float inv = 1f / combined;
+            lateralForce = clampedLat * inv;
+            longBudget = maxLongCap * (nx * inv);
+            // Keep a modest free-rolling margin for unloaded unbraked wheels so
+            // they keep spinning cleanly through sharp corners.
+            if (appliedBrake < 1f && Math.abs(axleTorque) < 1f) {
+                longBudget = Math.max(longBudget, tireCapacity * 0.16f);
+            }
+        } else {
+            lateralForce = clampedLat;
+            float latFrac = clamp(Math.abs(lateralForce) / tireCapacity, 0f, 0.995f);
+            longBudget = maxLongCap * (float) Math.sqrt(Math.max(0f, 1f - latFrac * latFrac));
+        }
+
+        // Ensure the combined output never exceeds the friction circle.
+        float maxCircleLong = (float) Math.sqrt(Math.max(0f,
+                tireCapacity * tireCapacity - lateralForce * lateralForce));
+        longBudget = Math.min(longBudget, maxCircleLong);
+        float contactLong = clamp(requiredLong, -longBudget, longBudget);
+
+        float nextRadians = freeRadians
+                - contactLong * WHEEL_RADIUS * dt / WHEEL_INERTIA;
+        if (appliedBrake > Math.abs(axleTorque) + Math.abs(contactLong) * WHEEL_RADIUS
+                && rotationSign != 0f && nextRadians * rotationSign <= 0f) {
+            nextRadians = 0f;
+        }
+        state.wheelRadians[wheel] = clamp(nextRadians, -450f, 450f);
+        float nextSlip = clamp((state.wheelRadians[wheel] * WHEEL_RADIUS
+                - groundSpeed) / Math.max(2f, groundAbs), -4f, 4f);
+        state.slipRatio[wheel] = nextSlip;
+
+        // A locked braking wheel has no rolling directional preference: its contact
+        // force smoothly transitions toward isotropic kinetic sliding opposite to
+        // the wheel's ground velocity vector (authentic straight-line lockup plow).
+        float brakingSlipMag = groundAbs > 1.2f
+                ? Math.max(0f, (groundAbs - state.wheelRadians[wheel] * Math.signum(groundSpeed) * WHEEL_RADIUS)
+                / Math.max(2f, groundAbs)) : 0f;
+        if (brakingSlipMag > 0.25f && brakeTorque > 50f) {
+            float lockBlend = smoothstep(0.25f, 0.92f, brakingSlipMag);
+            float patchSpeed = (float) Math.hypot(groundSpeed, lateralSpeed);
+            if (patchSpeed > 0.5f) {
+                float slideMag = tireCapacity * kineticLongitudinalScale(nextSlip);
+                float slideLong = -(groundSpeed / patchSpeed) * slideMag;
+                float slideLat = -(lateralSpeed / patchSpeed) * slideMag;
+                contactLong += (slideLong - contactLong) * lockBlend;
+                lateralForce += (slideLat - lateralForce) * lockBlend;
+            }
+        }
+
+        outForces[0] = contactLong;
+        outForces[1] = lateralForce;
+    }
+
+    private static void updateAbsPressure(State state, int wheel, float dt,
+                                          float radians, float groundSpeed,
+                                          float groundAbs, float brakeTorque,
+                                          boolean absEnabled) {
+        if (absEnabled && brakeTorque > 0f && groundAbs > 3f) {
+            float rollingRadians = radians * Math.signum(groundSpeed);
+            float brakingSlip = (groundAbs - rollingRadians * WHEEL_RADIUS)
+                    / Math.max(3f, groundAbs);
+            // Proportional slip-target ABS: holds optimal ~10-14% threshold slip
+            // without collapsing brake pressure during combined turning + braking.
+            float excess = clamp((brakingSlip - 0.095f) / 0.18f, 0f, 1f);
+            float target = 1f - 0.90f * excess;
+            float rate = target < state.absPressure[wheel] ? 26f : 14f;
+            state.absPressure[wheel] += (target - state.absPressure[wheel])
+                    * Math.min(1f, dt * rate);
+        } else {
+            state.absPressure[wheel] = 1f;
+        }
+    }
+
+    private static float kineticLongitudinalScale(float slipRatio) {
+        // Real rubber peaks around 10-14% slip and loses ~20% grip when locked
+        // or heavily spinning, making threshold/ABS braking outperform lockup.
+        return 1f - 0.20f * smoothstep(0.14f, 0.85f, Math.abs(slipRatio));
+    }
+
+    private static float smoothstep(float edge0, float edge1, float x) {
+        float t = clamp((x - edge0) / (edge1 - edge0), 0f, 1f);
+        return t * t * (3f - 2f * t);
     }
 
     static void finishWheelStep(State state, float dt, float throttle,

@@ -18,7 +18,88 @@ public final class VehicleSetupTest {
         handbrakeProvidesStrongRearDecelerationAndDriftInitiation();
         hardBrakingStaysStableAndCounterSteerCatchesDrift();
         fastSTurnWithoutBrakingStaysComposedAndSetupParametersTunePhysics();
+        combinedSlipBrakingAndAbsOutperformLockupAndRespondToBias();
         System.out.println("Vehicle setup tests passed");
+    }
+
+    private static void combinedSlipBrakingAndAbsOutperformLockupAndRespondToBias() {
+        // 1) Straight 120->0 km/h braking: proportional ABS should stop shorter than
+        //    locked wheels with ABS OFF (kinetic sliding friction dropoff).
+        float absDist = measureStraightBrakeDistance(0, 0.75f, true, TireModel.COMPOUND_STANDARD);
+        float lockedDist = measureStraightBrakeDistance(0, 0.75f, false, TireModel.COMPOUND_STANDARD);
+        check(absDist < lockedDist - 3.5f,
+                "proportional ABS should beat locked-wheel stopping distance: abs="
+                        + absDist + "m vs locked=" + lockedDist + "m");
+
+        // 2) Race slicks on dry asphalt should dramatically shorten braking distance vs standard.
+        float slickDist = measureStraightBrakeDistance(2, 0.75f, true, TireModel.COMPOUND_RACE_SLICK);
+        float stdCoupeDist = measureStraightBrakeDistance(2, 0.75f, true, TireModel.COMPOUND_STANDARD);
+        check(slickDist < stdCoupeDist * 0.80f,
+                "race slicks should stop substantially shorter than standard tires: slick="
+                        + slickDist + "m vs std=" + stdCoupeDist + "m");
+
+        // 3) Braking while turning with ABS ON: must maintain strong combined deceleration
+        //    (not collapse to ~0.5G), and high front bias (85%) must wash out / understeer
+        //    more than rear-shifted bias (60%).
+        float[] lowBias = measureTurnBrake(2, 0.60f, true);
+        float[] highBias = measureTurnBrake(2, 0.85f, true);
+        check(highBias[0] > 0.82f && lowBias[0] > 0.85f,
+                "turning + ABS braking must retain strong combined deceleration: 60%="
+                        + lowBias[0] + "G, 85%=" + highBias[0] + "G");
+        check(highBias[1] < lowBias[1] * 0.75f,
+                "85% front brake bias should reduce cornering curvature (understeer) vs 60% bias: "
+                        + highBias[1] + " vs " + lowBias[1]);
+    }
+
+    private static float measureStraightBrakeDistance(int type, float bias, boolean abs, int compound) {
+        Simulation sim = new Simulation();
+        sim.selectVehicle(type);
+        sim.car.upgradeTires = compound;
+        sim.car.upgradeBrakes = compound >= TireModel.COMPOUND_SEMI_SLICK ? 3 : 0;
+        sim.car.brakeBiasFront = bias;
+        sim.car.absEnabled = abs;
+        sim.car.stabilityControlEnabled = false;
+        for (Simulation.TrafficCar traffic : sim.trafficCars) traffic.active = false;
+        sim.car.x = 0f;
+        sim.car.z = 1100f;
+        sim.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls c = new Simulation.Controls();
+        c.throttle = 1f;
+        for (int i = 0; i < 2400 && sim.car.speedKmh < 120f; i++) sim.step(1f / 60f, c);
+        float z0 = sim.car.z;
+        c.throttle = 0f;
+        c.brake = 1f;
+        for (int i = 0; i < 600 && sim.car.speedKmh > 1f; i++) sim.step(1f / 60f, c);
+        return Math.abs(sim.car.z - z0);
+    }
+
+    private static float[] measureTurnBrake(int type, float bias, boolean abs) {
+        Simulation sim = new Simulation();
+        sim.selectVehicle(type);
+        sim.car.brakeBiasFront = bias;
+        sim.car.absEnabled = abs;
+        sim.car.stabilityControlEnabled = false;
+        sim.car.speedSensitiveSteering = 0.5f;
+        for (Simulation.TrafficCar traffic : sim.trafficCars) traffic.active = false;
+        sim.car.x = 0f;
+        sim.car.z = 1100f;
+        sim.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls c = new Simulation.Controls();
+        c.throttle = 1f;
+        for (int i = 0; i < 2400 && sim.car.speedKmh < 100f; i++) sim.step(1f / 60f, c);
+        c.throttle = 0.25f;
+        c.steer = 0.6f;
+        for (int i = 0; i < 25; i++) sim.step(1f / 60f, c);
+        float vStart = (float) Math.hypot(sim.carVx(), sim.carVz());
+        float yawStart = sim.car.yaw;
+        c.throttle = 0f;
+        c.brake = 1f;
+        int ticks = 36;
+        for (int i = 0; i < ticks; i++) sim.step(1f / 60f, c);
+        float vEnd = (float) Math.hypot(sim.carVx(), sim.carVz());
+        float avgDecelG = (vStart - vEnd) / (ticks * (1f / 60f) * 9.81f);
+        float yawDelta = Math.abs(sim.car.yaw - yawStart);
+        return new float[]{ avgDecelG, yawDelta };
     }
 
     private static void fastSTurnWithoutBrakingStaysComposedAndSetupParametersTunePhysics() {

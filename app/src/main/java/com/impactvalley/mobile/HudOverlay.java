@@ -95,6 +95,7 @@ public final class HudOverlay {
     private static final int MUTED = UiCanvas.rgb(144, 171, 181);
     private static final int CYAN = UiCanvas.rgb(45, 216, 222);
     private static final int ORANGE = UiCanvas.rgb(255, 172, 68);
+    private static final int GREEN = UiCanvas.rgb(88, 214, 141);
     private static final int RED = UiCanvas.rgb(248, 103, 91);
     private static final int PANEL = UiCanvas.argb(222, 12, 28, 36);
     private static final int PANEL_SOFT = UiCanvas.argb(178, 15, 34, 42);
@@ -106,14 +107,14 @@ public final class HudOverlay {
             6, 7, 8, 9, 10, 11
     };
     private static final String[] UPGRADE_NAMES = {
-            "ENGINE", "TIRES", "SUSPENSION", "BRAKES", "CHASSIS", "TURBO",
+            "ENGINE", "TIRE COMPOUND", "SUSPENSION", "BRAKES", "CHASSIS", "TURBO",
             "ECU", "TRANSMISSION", "DIFFERENTIAL", "AERO", "COOLING", "STEERING"
     };
     private static final String[] UPGRADE_DESCRIPTIONS = {
             "+10% base engine torque per stage",
-            "+7.5% base tire grip per stage; less wear",
+            "BeamNG-style tire compound: dry/wet/gravel grip, stiffness & wear",
             "+6% spring and damper strength per stage",
-            "+10% hydraulic brake torque per stage; less fade",
+            "+12% hydraulic brake torque per stage; less fade",
             "Reinforced body resists permanent crash damage",
             "+8% torque per stage at full boost",
             "Broader torque band and a higher redline",
@@ -951,6 +952,15 @@ public final class HudOverlay {
         invalidate();
     }
 
+    private void changeTireCompound(int stepDirection) {
+        int next = TireModel.normalizeCompound(upgradeLevels[1] + stepDirection);
+        if (next == upgradeLevels[1]) return;
+        menuClick();
+        upgradeLevels[1] = next;
+        actions.onUpgradeChanged(1, next);
+        invalidate();
+    }
+
     private void changePressure(int axle, int stepDirection) {
         int oldPressure = axle == 0 ? frontColdPressureKpa : rearColdPressureKpa;
         int nextPressure = VehicleSetup.normalizePressure(oldPressure
@@ -1531,8 +1541,13 @@ public final class HudOverlay {
                         125f, top + 96f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
             } else {
                 int installedStages = 0;
-                for (int level : preset.upgrades) installedStages += level;
-                label(canvas, installedStages + " installed stages  •  "
+                for (int i = 0; i < preset.upgrades.length; i++) {
+                    if (i != 1) installedStages += preset.upgrades[i];
+                }
+                String compoundName = preset.upgrades.length > 1
+                        ? TireModel.compoundShortName(preset.upgrades[1]) : "STANDARD";
+                label(canvas, installedStages + " stages  •  "
+                                + compoundName + "  •  "
                                 + preset.frontPressureKpa + "/"
                                 + preset.rearPressureKpa + " kPa  •  "
                                 + (preset.abs ? "ABS " : "")
@@ -1617,26 +1632,32 @@ public final class HudOverlay {
         round(canvas, 90f, 276f, canvasWidth - 90f, 928f, 30f, PANEL_SOFT);
 
         float[] live = simulation.car.tires.pressureKpa;
-        drawSetupRow(canvas, 302f, "FRONT TIRE",
+        int compound = TireModel.normalizeCompound(upgradeLevels[1]);
+        drawSetupRow(canvas, 294f, "TIRE COMPOUND",
+                TireModel.compoundDescription(compound),
+                TireModel.compoundShortName(compound),
+                compound > 0,
+                compound < TireModel.COMPOUND_COUNT - 1);
+        drawSetupRow(canvas, 394f, "FRONT TIRE",
                 "LIVE " + Math.round(live[0]) + " / " + Math.round(live[1])
                         + " KPA · 230–250 OPTIMAL",
                 frontColdPressureKpa + " KPA",
                 frontColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
                 frontColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
-        drawSetupRow(canvas, 418f, "REAR TIRE",
+        drawSetupRow(canvas, 494f, "REAR TIRE",
                 "LIVE " + Math.round(live[2]) + " / " + Math.round(live[3])
                         + " KPA · 230–250 OPTIMAL",
                 rearColdPressureKpa + " KPA",
                 rearColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
                 rearColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
-        drawSetupRow(canvas, 534f, "BRAKE BIAS",
-                "Higher = stable braking · Lower = trail-brake rotation",
+        drawSetupRow(canvas, 594f, "BRAKE BIAS",
+                "Higher = stable understeer · Lower = trail-brake rotation",
                 brakeBiasFrontPct + "% FRONT",
                 brakeBiasFrontPct > VehicleSetup.MIN_BRAKE_BIAS_PCT,
                 brakeBiasFrontPct < VehicleSetup.MAX_BRAKE_BIAS_PCT);
         String lsdLabel = lsdLockPct == 0 ? "0% OPEN"
                 : lsdLockPct >= 100 ? "100% LOCKED" : lsdLockPct + "% LSD";
-        drawSetupRow(canvas, 650f, "LSD LOCK",
+        drawSetupRow(canvas, 694f, "LSD LOCK",
                 "Open = smooth turn-in · High = drift rear lock",
                 lsdLabel,
                 lsdLockPct > VehicleSetup.MIN_LSD_LOCK_PCT,
@@ -1644,13 +1665,13 @@ public final class HudOverlay {
         String arbLabel = arbBalancePct == 0 ? "NEUTRAL"
                 : arbBalancePct > 0 ? "+" + arbBalancePct + "% FRONT"
                 : "+" + (-arbBalancePct) + "% REAR";
-        drawSetupRow(canvas, 766f, "ARB BALANCE",
+        drawSetupRow(canvas, 794f, "ARB BALANCE",
                 "Front = stable understeer · Rear = sharper rotation",
                 arbLabel,
                 arbBalancePct > VehicleSetup.MIN_ARB_BALANCE_PCT,
                 arbBalancePct < VehicleSetup.MAX_ARB_BALANCE_PCT);
         label(canvas, "Setup persists through reset, repair, vehicle switches, and presets.",
-                132f, 908f, 19f, CYAN, face, UiCanvas.ALIGN_LEFT);
+                132f, 912f, 19f, CYAN, face, UiCanvas.ALIGN_LEFT);
 
         float rightL = 1200f;
         float rightR = canvasWidth - 126f;
@@ -1698,21 +1719,21 @@ public final class HudOverlay {
     private void drawSetupRow(UiCanvas canvas, float top, String title,
                               String subtitle, String value,
                               boolean canDecrease, boolean canIncrease) {
-        round(canvas, 126f, top, 1140f, top + 104f, 20f, PANEL);
-        label(canvas, title, 156f, top + 40f, 25f, WHITE,
+        round(canvas, 126f, top, 1140f, top + 92f, 18f, PANEL);
+        label(canvas, title, 156f, top + 36f, 24f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, subtitle, 156f, top + 76f, 18f, MUTED,
+        label(canvas, subtitle, 156f, top + 69f, 17f, MUTED,
                 face, UiCanvas.ALIGN_LEFT);
-        label(canvas, value, 776f, top + 62f, 28f, CYAN,
+        label(canvas, value, 776f, top + 56f, 26f, CYAN,
                 faceBold, UiCanvas.ALIGN_RIGHT);
-        pill(canvas, 804f, top + 18f, 934f, top + 86f, "−", canDecrease);
-        pill(canvas, 962f, top + 18f, 1092f, top + 86f, "+", canIncrease);
+        pill(canvas, 804f, top + 14f, 934f, top + 78f, "−", canDecrease);
+        pill(canvas, 962f, top + 14f, 1092f, top + 78f, "+", canIncrease);
     }
 
     private void drawUpgrades(UiCanvas canvas) {
         label(canvas, "VEHICLE UPGRADES", 92f, 242f, 67f, WHITE, faceNarrow,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, "Twelve systems · five stages each · saved per vehicle",
+        label(canvas, "Twelve systems · stages & tire compounds · saved per vehicle",
                 95f, 282f, 24f, MUTED, face, UiCanvas.ALIGN_LEFT);
         label(canvas, upgradePage == 0 ? "POWER + CHASSIS" : "CONTROL + ENDURANCE",
                 canvasWidth - 95f, 281f, 22f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
@@ -1722,18 +1743,37 @@ public final class HudOverlay {
             round(canvas, 90f, top, canvasWidth - 90f, top + 88f, 20f, PANEL_SOFT);
             label(canvas, UPGRADE_NAMES[part], 140f, top + 37f, 29f, WHITE,
                     faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, UPGRADE_DESCRIPTIONS[part], 142f, top + 69f, 19f,
+            String desc = part == 1
+                    ? TireModel.compoundDescription(upgradeLevels[part])
+                    : UPGRADE_DESCRIPTIONS[part];
+            label(canvas, desc, 142f, top + 69f, 19f,
                     MUTED, face, UiCanvas.ALIGN_LEFT);
             float meterX = canvasWidth - 1270f;
-            for (int stage = 0; stage < MAX_UPGRADE_LEVEL; stage++) {
-                int color = stage < upgradeLevels[part] ? CYAN : UiCanvas.argb(85, 144, 171, 181);
-                round(canvas, meterX + stage * 104f, top + 42f,
-                        meterX + stage * 104f + 88f, top + 54f, 6f, color);
+            if (part == 1) {
+                int selected = TireModel.normalizeCompound(upgradeLevels[part]);
+                for (int grade = 0; grade < TireModel.COMPOUND_COUNT; grade++) {
+                    int color = grade == selected
+                            ? (grade == TireModel.COMPOUND_RALLY ? GREEN
+                            : grade >= TireModel.COMPOUND_SEMI_SLICK ? ORANGE : CYAN)
+                            : UiCanvas.argb(85, 144, 171, 181);
+                    round(canvas, meterX + grade * 86f, top + 40f,
+                            meterX + grade * 86f + 72f, top + 56f, 6f, color);
+                }
+                int labelColor = selected == TireModel.COMPOUND_RALLY ? GREEN
+                        : selected >= TireModel.COMPOUND_SEMI_SLICK ? ORANGE : CYAN;
+                label(canvas, TireModel.compoundName(selected), canvasWidth - 535f, top + 55f,
+                        25f, labelColor, faceBold, UiCanvas.ALIGN_RIGHT);
+            } else {
+                for (int stage = 0; stage < MAX_UPGRADE_LEVEL; stage++) {
+                    int color = stage < upgradeLevels[part] ? CYAN : UiCanvas.argb(85, 144, 171, 181);
+                    round(canvas, meterX + stage * 104f, top + 42f,
+                            meterX + stage * 104f + 88f, top + 54f, 6f, color);
+                }
+                String stageLabel = upgradeLevels[part] == 0 ? "STOCK" :
+                        "STAGE " + upgradeLevels[part] + " / " + MAX_UPGRADE_LEVEL;
+                label(canvas, stageLabel, canvasWidth - 535f, top + 55f,
+                        25f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
             }
-            String stageLabel = upgradeLevels[part] == 0 ? "STOCK" :
-                    "STAGE " + upgradeLevels[part] + " / " + MAX_UPGRADE_LEVEL;
-            label(canvas, stageLabel, canvasWidth - 535f, top + 55f,
-                    25f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
             upgradeStep(canvas, canvasWidth - 480f, top + 10f,
                     canvasWidth - 335f, top + 79f, "−", upgradeLevels[part] > 0);
             upgradeStep(canvas, canvasWidth - 285f, top + 10f,
@@ -2925,6 +2965,9 @@ public final class HudOverlay {
 
         label(canvas, "WHEELS AND TIRES", 1130f, 411f, 27f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, TireModel.compoundName(simulation.car.upgradeTires) + " COMPOUND",
+                canvasWidth - 130f, 411f, 21f, CYAN,
+                faceBold, UiCanvas.ALIGN_RIGHT);
         String[] wheelNames = { "FRONT LEFT", "FRONT RIGHT", "REAR LEFT", "REAR RIGHT" };
         for (int i = 0; i < 4; i++) {
             float y = 430f + i * 95f;
@@ -5636,16 +5679,18 @@ public final class HudOverlay {
             float btnR = w - 158f;
             float midX = (btnL + btnR) * 0.5f;
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) { menuClick(); closeSetup(); }
-            else if (in(x, y, 804f, 320f, 934f, 388f)) changePressure(0, -1);
-            else if (in(x, y, 962f, 320f, 1092f, 388f)) changePressure(0, 1);
-            else if (in(x, y, 804f, 436f, 934f, 504f)) changePressure(1, -1);
-            else if (in(x, y, 962f, 436f, 1092f, 504f)) changePressure(1, 1);
-            else if (in(x, y, 804f, 552f, 934f, 620f)) changeBrakeBias(-1);
-            else if (in(x, y, 962f, 552f, 1092f, 620f)) changeBrakeBias(1);
-            else if (in(x, y, 804f, 668f, 934f, 736f)) changeLsdLock(-1);
-            else if (in(x, y, 962f, 668f, 1092f, 736f)) changeLsdLock(1);
-            else if (in(x, y, 804f, 784f, 934f, 852f)) changeArbBalance(-1);
-            else if (in(x, y, 962f, 784f, 1092f, 852f)) changeArbBalance(1);
+            else if (in(x, y, 804f, 308f, 934f, 372f)) changeTireCompound(-1);
+            else if (in(x, y, 962f, 308f, 1092f, 372f)) changeTireCompound(1);
+            else if (in(x, y, 804f, 408f, 934f, 472f)) changePressure(0, -1);
+            else if (in(x, y, 962f, 408f, 1092f, 472f)) changePressure(0, 1);
+            else if (in(x, y, 804f, 508f, 934f, 572f)) changePressure(1, -1);
+            else if (in(x, y, 962f, 508f, 1092f, 572f)) changePressure(1, 1);
+            else if (in(x, y, 804f, 608f, 934f, 672f)) changeBrakeBias(-1);
+            else if (in(x, y, 962f, 608f, 1092f, 672f)) changeBrakeBias(1);
+            else if (in(x, y, 804f, 708f, 934f, 772f)) changeLsdLock(-1);
+            else if (in(x, y, 962f, 708f, 1092f, 772f)) changeLsdLock(1);
+            else if (in(x, y, 804f, 808f, 934f, 872f)) changeArbBalance(-1);
+            else if (in(x, y, 962f, 808f, 1092f, 872f)) changeArbBalance(1);
             else if (in(x, y, btnL, 358f, midX - 10f, 408f)) {
                 menuClick();
                 if (manualGearbox) {
@@ -6350,10 +6395,12 @@ public final class HudOverlay {
             float btnL = 1232f;
             float btnR = w - 158f;
             float midX = (btnL + btnR) * 0.5f;
-            for (int row = 0; row < 5; row++) {
-                float top = 302f + row * 116f;
-                addMenuTarget(row * 2, 804f, top + 18f, 934f, top + 86f, 21f, false, false);
-                addMenuTarget(row * 2 + 1, 962f, top + 18f, 1092f, top + 86f, 21f, false, false);
+            int[] leftIds = { 0, 2, 4, 6, 8, 16 };
+            int[] rightIds = { 1, 3, 5, 7, 9, 17 };
+            for (int row = 0; row < 6; row++) {
+                float top = 294f + row * 100f;
+                addMenuTarget(leftIds[row], 804f, top + 14f, 934f, top + 78f, 18f, false, false);
+                addMenuTarget(rightIds[row], 962f, top + 14f, 1092f, top + 78f, 18f, false, false);
             }
             addMenuTarget(14, btnL, 358f, midX - 10f, 408f, 21f, false, false);
             addMenuTarget(15, midX + 10f, 358f, btnR, 408f, 21f, false, false);
@@ -6819,16 +6866,18 @@ public final class HudOverlay {
             return true;
         }
         if (screen == Screen.SETUP) {
-            if (id == 0) changePressure(0, -1);
-            else if (id == 1) changePressure(0, 1);
-            else if (id == 2) changePressure(1, -1);
-            else if (id == 3) changePressure(1, 1);
-            else if (id == 4) changeBrakeBias(-1);
-            else if (id == 5) changeBrakeBias(1);
-            else if (id == 6) changeLsdLock(-1);
-            else if (id == 7) changeLsdLock(1);
-            else if (id == 8) changeArbBalance(-1);
-            else if (id == 9) changeArbBalance(1);
+            if (id == 0) changeTireCompound(-1);
+            else if (id == 1) changeTireCompound(1);
+            else if (id == 2) changePressure(0, -1);
+            else if (id == 3) changePressure(0, 1);
+            else if (id == 4) changePressure(1, -1);
+            else if (id == 5) changePressure(1, 1);
+            else if (id == 6) changeBrakeBias(-1);
+            else if (id == 7) changeBrakeBias(1);
+            else if (id == 8) changeLsdLock(-1);
+            else if (id == 9) changeLsdLock(1);
+            else if (id == 16) changeArbBalance(-1);
+            else if (id == 17) changeArbBalance(1);
             else if (id == 14 || id == 15) {
                 boolean next = id == 15;
                 menuClick();
@@ -6836,14 +6885,6 @@ public final class HudOverlay {
                     manualGearbox = next;
                     actions.onTransmissionModeChanged(next);
                 }
-            } else if (id == 13) {
-                for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
-                    draftHudOffsetX[i] = 0f;
-                    draftHudOffsetY[i] = 0f;
-                }
-                draftHudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
-                draftHudMinimapHeightScale = MINIMAP_SIZE_DEFAULT;
-                syncVirtualMirrorOffset();
             } else if (id == 10) {
                 menuClick();
                 absEnabled = !absEnabled;

@@ -85,17 +85,41 @@ public final class TireModelTest {
     }
 
     private static void upgradeImprovesGripAndDurability() {
-        TireModel.State stock = new TireModel.State();
-        TireModel.State upgraded = new TireModel.State();
+        TireModel.State standard = new TireModel.State();
+        TireModel.State rally = new TireModel.State();
+        TireModel.State sport = new TireModel.State();
+        TireModel.State raceSlick = new TireModel.State();
         for (int tick = 0; tick < 30 * 120; tick++) {
-            TireModel.step(stock, 3, STEP, 4000f, 20f, 2.5f, 34f, .86f, 0);
-            TireModel.step(upgraded, 3, STEP, 4000f, 20f, 2.5f, 34f, .86f, 5);
+            TireModel.step(standard, 3, STEP, 4000f, 20f, 2.5f, 34f, .86f,
+                    TireModel.COMPOUND_STANDARD);
+            TireModel.step(rally, 3, STEP, 4000f, 20f, 2.5f, 34f, .86f,
+                    TireModel.COMPOUND_RALLY);
+            TireModel.step(sport, 3, STEP, 4000f, 20f, 2.5f, 34f, .86f,
+                    TireModel.COMPOUND_SPORT);
+            TireModel.step(raceSlick, 3, STEP, 4000f, 20f, 2.5f, 34f, .86f,
+                    TireModel.COMPOUND_RACE_SLICK);
         }
-        check(upgraded.wear[3] < stock.wear[3] * .7f,
-                "top tire upgrade should extend tread life under the same slip");
-        check(TireModel.gripMultiplier(upgraded, 3, 5)
-                        > TireModel.gripMultiplier(stock, 3, 0) * 1.2f,
-                "top tire upgrade should provide a measurable grip gain");
+        // BeamNG-style compound trade-off: softer race slicks deliver much higher
+        // dry tarmac grip and stiffer sidewalls, while wearing faster than
+        // touring/rally compounds and giving up gravel traction to rally tires.
+        check(raceSlick.wear[3] > standard.wear[3] * 1.25f,
+                "softer race slicks should wear faster under sustained slip than standard rubber");
+        check(rally.wear[3] <= standard.wear[3],
+                "reinforced rally tires should be at least as durable as standard tires");
+        check(TireModel.gripMultiplier(raceSlick, 3, TireModel.COMPOUND_RACE_SLICK)
+                        > TireModel.gripMultiplier(sport, 3, TireModel.COMPOUND_SPORT) * 1.15f
+                        && TireModel.gripMultiplier(sport, 3, TireModel.COMPOUND_SPORT)
+                        > TireModel.gripMultiplier(standard, 3, TireModel.COMPOUND_STANDARD) * 1.05f,
+                "race slicks should clearly outperform sport and standard tires on dry tarmac");
+        float rallyGravel = TireModel.gripMultiplier(new TireModel.State(), 0, TireModel.COMPOUND_RALLY)
+                * TireModel.surfaceGripScale(TireModel.COMPOUND_RALLY, 0f, 1f);
+        float slickGravel = TireModel.gripMultiplier(new TireModel.State(), 0, TireModel.COMPOUND_RACE_SLICK)
+                * TireModel.surfaceGripScale(TireModel.COMPOUND_RACE_SLICK, 0f, 1f);
+        check(rallyGravel > slickGravel * 1.25f,
+                "rally tires should substantially outperform race slicks on gravel");
+        check(TireModel.corneringStiffnessScale(TireModel.COMPOUND_RACE_SLICK)
+                        > TireModel.corneringStiffnessScale(TireModel.COMPOUND_STANDARD),
+                "race slicks should have stiffer sidewalls than standard tires");
     }
 
     private static void airborneTireDoesNotWear() {

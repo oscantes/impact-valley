@@ -126,7 +126,7 @@ public final class GameController implements HudOverlay.Actions {
     private float gpLeftCenter;
     private float gpRightCenterX;
     private float gpRightCenterY;
-    private float gpLeftDeadzone = 0.18f;
+    private float gpLeftDeadzone = 0.10f;
     private float gpRightDeadzone = 0.25f;
     private boolean gpFovDownHeld;
     private boolean gpFovUpHeld;
@@ -252,9 +252,9 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setSfxVolume(preferences.getFloat("sfx_volume", 0.6f));
         overlay.setMenuMusicVolume(preferences.getFloat("menu_music_volume", 0.75f));
         float speedSensitiveSteering = clamp(
-                preferences.getFloat("speed_sensitive_steering", 0.50f), 0f, 1f);
+                preferences.getFloat("speed_sensitive_steering", 0.35f), 0f, 1f);
         overlay.setSpeedSensitiveSteering(speedSensitiveSteering);
-        gpLeftDeadzone = clamp(preferences.getFloat("gp_deadzone_left", 0.18f),
+        gpLeftDeadzone = clamp(preferences.getFloat("gp_deadzone_left", 0.10f),
                 0f, HudOverlay.MAX_STICK_DEADZONE);
         gpRightDeadzone = clamp(preferences.getFloat("gp_deadzone_right", 0.25f),
                 0f, HudOverlay.MAX_STICK_DEADZONE);
@@ -725,7 +725,9 @@ public final class GameController implements HudOverlay.Actions {
     private float shapedGamepadSteer() {
         float mag = Math.abs(gpSteer);
         if (mag <= 0.0001f) return 0f;
-        float exponent = 1.60f - 0.85f * overlay.getSteeringSensitivity();
+        // Progressive BeamNG-style stick curve: fine center precision at moderate
+        // steering sensitivity while still reaching full steering authority cleanly.
+        float exponent = 2.15f - 1.15f * overlay.getSteeringSensitivity();
         float shaped = (float) Math.pow(mag, exponent);
         return gpSteer < 0f ? -shaped : shaped;
     }
