@@ -32,7 +32,6 @@ public final class GameRenderer {
     private volatile int freeCamMutationSerial;
     private final Object freeCamLock = new Object();
     private final CameraPoseModel.FreeRig freeRig = new CameraPoseModel.FreeRig();
-    private volatile long cinematicOrbitEpochMillis = uptimeMillis();
     private volatile int cameraResetGeneration;
     private int appliedCameraResetGeneration;
     /** UI thread publishes the elapsed fraction of the current 60 Hz physics tick. */
@@ -358,7 +357,6 @@ public final class GameRenderer {
             return;
         }
         cameraMode = (cameraMode + 1) % 5;
-        if (cameraMode == 4) cinematicOrbitEpochMillis = uptimeMillis();
         cameraResetGeneration++;
     }
 
@@ -433,7 +431,6 @@ public final class GameRenderer {
         }
         orbitYaw = 0f;
         orbitPitch = .24f;
-        cinematicOrbitEpochMillis = uptimeMillis();
         cameraResetGeneration++;
     }
 
@@ -1490,9 +1487,7 @@ public final class GameRenderer {
             oz = (float) Math.cos(a) * d;
             oy = 1.1f + 7.3f * (float) Math.sin(p);
         } else {
-            float a = -carYaw + orbitYaw
-                    + Math.max(0L, uptimeMillis()
-                    - cinematicOrbitEpochMillis) * .00015f;
+            float a = -carYaw + orbitYaw;
             ox = (float) Math.sin(a) * 10f;
             oz = (float) Math.cos(a) * 10f;
             oy = 3.7f + clamp(orbitPitch - .24f, -.5f, .8f) * 2f;

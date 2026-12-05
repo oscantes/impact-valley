@@ -6154,7 +6154,7 @@ public final class HudOverlay {
             case 1: return "HOOD CAMERA";
             case 2: return "DRIVER CAMERA";
             case 3: return "ORBIT CAMERA";
-            case 4: return "CINEMATIC CAMERA";
+            case 4: return "FAR CHASE CAMERA";
             default: return "CHASE CAMERA";
         }
     }
