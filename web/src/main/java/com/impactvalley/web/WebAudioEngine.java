@@ -36,6 +36,7 @@ public final class WebAudioEngine implements AudioOutput {
     private float tireSlip;
     private float turboSpool;
     private float offroad;
+    private float kerbRumble;
     private float rainIntensity;
     private float roadWetness;
     private int turboLevel;
@@ -91,6 +92,7 @@ public final class WebAudioEngine implements AudioOutput {
     }
 
     @Override public void setSurface(float offroadBlend) { offroad = unit(offroadBlend); }
+    @Override public void setKerbRumble(float rumble) { kerbRumble = unit(rumble); }
     @Override public void setWeather(float precipitation, float pavementWetness) {
         rainIntensity = unit(precipitation);
         roadWetness = unit(pavementWetness);
@@ -220,6 +222,7 @@ public final class WebAudioEngine implements AudioOutput {
         frame.tireSlip = tireSlip;
         frame.turboSpool = turboSpool;
         frame.offroad = offroad;
+        frame.kerbRumble = kerbRumble;
         frame.rainIntensity = rainIntensity;
         frame.roadWetness = roadWetness;
         frame.volume = volume;

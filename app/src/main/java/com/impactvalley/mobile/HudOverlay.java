@@ -68,6 +68,10 @@ public final class HudOverlay {
         void onUpgradeChanged(int part, int level);
         void onVehicleChanged(int vehicleType);
         default void onMultiplayerRequested() { }
+        default void onMapSelected(int mapId) { }
+        default void onTrafficDensityChanged(int density) { }
+        default void onTrafficModeChanged(int mode) { }
+        default void onTrafficRespawnRequested() { }
         default void onHudEditRequested() { }
         default void onHudLayoutSaved(boolean telemetry, boolean electronics,
                                       boolean performance, boolean weather,
@@ -170,17 +174,44 @@ public final class HudOverlay {
                     CityDistrict.SPAWN_X, CityDistrict.SPAWN_Z, CityDistrict.SPAWN_YAW)
     };
 
-    static int mapSpawnCount() { return MAP_SPAWNS.length; }
-    static String mapSpawnName(int index) { return MAP_SPAWNS[index].name; }
-    static float mapSpawnX(int index) { return MAP_SPAWNS[index].x; }
-    static float mapSpawnZ(int index) { return MAP_SPAWNS[index].z; }
+    private static final MapSpawn[] NGP_SPAWNS = makeNgpSpawns();
+
+    private static MapSpawn[] makeNgpSpawns() {
+        MapSpawn[] list = new MapSpawn[NurburgringGpTrack.SPAWN_COUNT];
+        for (int i = 0; i < list.length; i++) {
+            NurburgringGpTrack.SpawnPoint sp = NurburgringGpTrack.spawn(i);
+            list[i] = new MapSpawn(sp.name, sp.description, sp.x, sp.z, sp.yaw);
+        }
+        return list;
+    }
+
+    private static MapSpawn[] activeSpawns() {
+        return RoadNetwork.isCircuitMap() ? NGP_SPAWNS : MAP_SPAWNS;
+    }
+
+    static int mapSpawnCount() { return activeSpawns().length; }
+    static String mapSpawnName(int index) {
+        MapSpawn[] list = activeSpawns();
+        return list[Math.max(0, Math.min(list.length - 1, index))].name;
+    }
+    static float mapSpawnX(int index) {
+        MapSpawn[] list = activeSpawns();
+        return list[Math.max(0, Math.min(list.length - 1, index))].x;
+    }
+    static float mapSpawnZ(int index) {
+        MapSpawn[] list = activeSpawns();
+        return list[Math.max(0, Math.min(list.length - 1, index))].z;
+    }
     static float mapSpawnY(int index) {
-        float x = MAP_SPAWNS[index].x;
-        float z = MAP_SPAWNS[index].z;
+        float x = mapSpawnX(index);
+        float z = mapSpawnZ(index);
         float deck = RoadNetwork.bridgeDeckHeight(x, z);
         return Float.isNaN(deck) ? RoadNetwork.terrainHeight(x, z) : deck;
     }
-    static float mapSpawnYaw(int index) { return MAP_SPAWNS[index].yaw; }
+    static float mapSpawnYaw(int index) {
+        MapSpawn[] list = activeSpawns();
+        return list[Math.max(0, Math.min(list.length - 1, index))].yaw;
+    }
 
     private static float routeYaw(int route, int point) {
         int next = Math.min(point + 1, RoadNetwork.routePointCount(route) - 1);
@@ -213,7 +244,7 @@ public final class HudOverlay {
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
-        CHALLENGES, SETTINGS,
+        CHALLENGES, SETTINGS, TRAFFIC,
         GAME, PAUSED_GAME, PAUSE, HUD_EDIT, REPLAY, DAMAGE }
 
     private final Simulation simulation;
@@ -462,6 +493,7 @@ public final class HudOverlay {
     public boolean isOnHandlingMenu() { return screen == Screen.HANDLING; }
     public boolean isOnSettings() { return screen == Screen.SETTINGS; }
     public boolean isOnMap() { return screen == Screen.MAP; }
+    public boolean isOnTrafficMenu() { return screen == Screen.TRAFFIC; }
     public boolean isOnChallenges() { return screen == Screen.CHALLENGES; }
     public float getSoundVolume() { return volume; }
     public float getSfxVolume() { return sfxVolume; }
@@ -791,6 +823,10 @@ public final class HudOverlay {
     }
     public boolean isMapReturnToDrive() { return mapReturnScreen == Screen.GAME; }
     public void closeMap() { changeScreen(mapReturnScreen); }
+    public void showTrafficMenu() { changeScreen(Screen.TRAFFIC); }
+    public void closeTrafficMenu() { changeScreen(Screen.PAUSE); }
+    public void resetSelectedMapSpawn() { selectedMapSpawn = 0; invalidate(); }
+
     public void showChallenges() {
         if (screen == Screen.PAUSE) challengesReturnScreen = Screen.PAUSE;
         else if (screen == Screen.MAIN) challengesReturnScreen = Screen.MAIN;
@@ -971,6 +1007,7 @@ public final class HudOverlay {
                 case HANDLING: drawHandlingMenu(canvas); break;
                 case CHALLENGES: drawChallengeMenu(canvas); break;
                 case SETTINGS: drawSettings(canvas); break;
+                case TRAFFIC: drawTrafficMenu(canvas); break;
                 case PAUSE: drawPauseMenu(canvas); break;
                 case DAMAGE: drawDamageMenu(canvas); break;
                 default: break;
@@ -1187,7 +1224,8 @@ public final class HudOverlay {
             float top = 342f;
             float btnH = 78f;
             float step = 89f;
-            menuButton(canvas, 95f, top, 940f, top + btnH, "PLAY", "OPEN FREE DRIVE", true);
+            String playSub = RoadNetwork.mapName(RoadNetwork.activeMap());
+            menuButton(canvas, 95f, top, 940f, top + btnH, "PLAY", playSub, true);
             String mpCaption = multiplayerConnected && !multiplayerStatusText.isEmpty()
                     ? multiplayerStatusText : "CREATE OR JOIN P2P ROOM";
             drawMultiplayerMenuButton(canvas, 95f, top + step, 940f, top + step + btnH,
@@ -1195,7 +1233,7 @@ public final class HudOverlay {
             menuButton(canvas, 95f, top + step * 2f, 940f, top + step * 2f + btnH,
                     "GARAGE", "VEHICLE, UPGRADES & ASSISTS", false);
             menuButton(canvas, 95f, top + step * 3f, 940f, top + step * 3f + btnH,
-                    "MAP", "CHOOSE A STARTING ROAD", false);
+                    "MAP", "SWITCH MAP & STARTING POINT", false);
             menuButton(canvas, 95f, top + step * 4f, 940f, top + step * 4f + btnH,
                     "CHALLENGES", "CRASH + DRIVING TESTS", false);
             menuButton(canvas, 95f, top + step * 5f, 940f, top + step * 5f + btnH,
@@ -1203,9 +1241,10 @@ public final class HudOverlay {
             menuButton(canvas, 95f, top + step * 6f, 940f, top + step * 6f + btnH,
                     exitButtonTitle, exitButtonSubtitle, false);
         } else {
-            menuButton(canvas, 95f, 352f, 940f, 440f, "PLAY", "OPEN FREE DRIVE", true);
+            String playSub = RoadNetwork.mapName(RoadNetwork.activeMap());
+            menuButton(canvas, 95f, 352f, 940f, 440f, "PLAY", playSub, true);
             menuButton(canvas, 95f, 451f, 940f, 539f, "GARAGE", "VEHICLE, UPGRADES & ASSISTS", false);
-            menuButton(canvas, 95f, 550f, 940f, 638f, "MAP", "CHOOSE A STARTING ROAD", false);
+            menuButton(canvas, 95f, 550f, 940f, 638f, "MAP", "SWITCH MAP & STARTING POINT", false);
             menuButton(canvas, 95f, 649f, 940f, 737f, "CHALLENGES", "CRASH + DRIVING TESTS", false);
             menuButton(canvas, 95f, 748f, 940f, 836f, "SETTINGS", "CONTROLS + GRAPHICS", false);
             menuButton(canvas, 95f, 847f, 940f, 935f, exitButtonTitle, exitButtonSubtitle, false);
@@ -1217,20 +1256,35 @@ public final class HudOverlay {
         round(canvas, x, 342f, canvasWidth - 95f, cardBottom, 34f, PANEL_SOFT);
         strokeRound(canvas, x, 342f, canvasWidth - 95f, cardBottom, 34f,
                 UiCanvas.argb(105, 45, 216, 222), 2f);
-        label(canvas, "THE TEST GROUNDS", x + 50f, 420f, 37f, WHITE, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "CRASH FACILITY", x + 50f, 495f, 25f, CYAN, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "Walls  \u2022  ramps  \u2022  barriers", x + 50f, 530f, 23f, MUTED, face,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "ROAD NETWORK", x + 50f, 605f, 25f, CYAN, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "Long straights  \u2022  junctions  \u2022  AI traffic", x + 50f, 640f, 23f, MUTED,
-                face, UiCanvas.ALIGN_LEFT);
-        label(canvas, "ROUGH TERRAIN", x + 50f, 715f, 25f, CYAN, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "Dirt  \u2022  hills  \u2022  jumps", x + 50f, 750f, 23f, MUTED, face,
-                UiCanvas.ALIGN_LEFT);
+        label(canvas, RoadNetwork.isCircuitMap() ? "NÜRBURGRING GP" : "THE TEST GROUNDS",
+                x + 50f, 420f, 37f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        if (RoadNetwork.isCircuitMap()) {
+            label(canvas, "5.15 KM FIA GP CIRCUIT", x + 50f, 495f, 25f, CYAN, faceBold,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "15 turns  \u2022  55 m elevation  \u2022  banked corners", x + 50f, 530f, 23f, MUTED, face,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "TRACK DAY & HOTLAP", x + 50f, 605f, 25f, CYAN, faceBold,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "Live sectors  \u2022  lap delta  \u2022  spawnable AI", x + 50f, 640f, 23f, MUTED,
+                    face, UiCanvas.ALIGN_LEFT);
+            label(canvas, "3D KERBS & BARRIERS", x + 50f, 715f, 25f, CYAN, faceBold,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "Rumble kerbs  \u2022  gravel traps  \u2022  Armco walls", x + 50f, 750f, 23f, MUTED, face,
+                    UiCanvas.ALIGN_LEFT);
+        } else {
+            label(canvas, "CRASH FACILITY", x + 50f, 495f, 25f, CYAN, faceBold,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "Walls  \u2022  ramps  \u2022  barriers", x + 50f, 530f, 23f, MUTED, face,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "ROAD NETWORK", x + 50f, 605f, 25f, CYAN, faceBold,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "Long straights  \u2022  junctions  \u2022  AI traffic", x + 50f, 640f, 23f, MUTED,
+                    face, UiCanvas.ALIGN_LEFT);
+            label(canvas, "ROUGH TERRAIN", x + 50f, 715f, 25f, CYAN, faceBold,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "Dirt  \u2022  hills  \u2022  jumps", x + 50f, 750f, 23f, MUTED, face,
+                    UiCanvas.ALIGN_LEFT);
+        }
         pill(canvas, x + 50f, pillTop, canvasWidth - 145f, pillTop + 92f,
                 "HANDLING TEST AREA", true);
     }
@@ -1559,100 +1613,172 @@ public final class HudOverlay {
 
     private void drawMap(UiCanvas canvas) {
         boolean inDrive = mapReturnScreen != Screen.MAIN;
-        RouteNavigator route = navigator;
+        boolean circuit = RoadNetwork.isCircuitMap();
+        MapSpawn[] spawns = activeSpawns();
+        selectedMapSpawn = Math.max(0, Math.min(spawns.length - 1, selectedMapSpawn));
+        RouteNavigator route = circuit ? null : navigator;
         boolean hasRoute = route != null && route.hasRoute();
         String activeRouteName = hasRoute ? route.destinationName() : null;
 
-        label(canvas, inDrive ? "MAP & NAVIGATION" : "MAP SELECTION",
-                92f, 245f, 68f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, circuit ? "NÜRBURGRING GP" : (inDrive ? "MAP & NAVIGATION" : "MAP SELECTION"),
+                92f, 245f, 62f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
+
+        // World Selector tabs in top-right header
+        float tabR = canvasWidth - 90f;
+        float tabW = 340f;
+        float tabGap = 16f;
+        float ngpTabL = tabR - tabW;
+        float ivTabL = ngpTabL - tabGap - tabW;
+        drawWorldTab(canvas, ivTabL, 186f, ivTabL + tabW, 260f,
+                "IMPACT VALLEY", "OPEN WORLD", !circuit);
+        drawWorldTab(canvas, ngpTabL, 186f, tabR, 260f,
+                "NÜRBURGRING GP", "5.15 KM CIRCUIT", circuit);
+
         round(canvas, 90f, 290f, canvasWidth - 90f, 922f, 34f, PANEL_SOFT);
         float mapX = 150f;
         float mapY = 345f;
         float mapW = Math.min(1100f, canvasWidth * .47f);
         float mapH = 510f;
         round(canvas, mapX, mapY, mapX + mapW, mapY + mapH, 28f,
-                UiCanvas.rgb(32, 67, 65));
+                circuit ? UiCanvas.rgb(24, 54, 48) : UiCanvas.rgb(32, 67, 65));
         canvas.save();
         canvas.clipRect(mapX + 8f, mapY + 8f, mapX + mapW - 8f,
                 mapY + mapH - 8f);
-        // The long highway is analytic; every branch below uses the same indexed
-        // centerline points as RoadNetwork and the 3D world renderer.
-        float highwayX = mapScreenX(0f, mapX, mapW);
-        line(canvas, highwayX, mapY, highwayX, mapY + mapH,
-                UiCanvas.rgb(31, 46, 49), 53f);
-        line(canvas, highwayX, mapY, highwayX, mapY + mapH,
-                UiCanvas.rgb(65, 80, 84), 44f);
-        for (float z = -900f; z < 1800f; z += 70f) {
-            float y0 = mapScreenY(z, mapY, mapH);
-            float y1 = mapScreenY(z + 30f, mapY, mapH);
-            line(canvas, highwayX - 10f, y0, highwayX - 10f, y1,
-                    UiCanvas.argb(155, 229, 234, 230), 2f);
-            line(canvas, highwayX + 10f, y0, highwayX + 10f, y1,
-                    UiCanvas.argb(155, 229, 234, 230), 2f);
-        }
-        line(canvas, highwayX, mapY, highwayX, mapY + mapH, ORANGE, 2.5f);
-        float lotLeft = mapScreenX(RoadNetwork.REST_X - RoadNetwork.REST_HALF_X,
-                mapX, mapW);
-        float lotRight = mapScreenX(RoadNetwork.REST_X + RoadNetwork.REST_HALF_X,
-                mapX, mapW);
-        float lotTop = mapScreenY(RoadNetwork.REST_Z + RoadNetwork.REST_HALF_Z,
-                mapY, mapH);
-        float lotBottom = mapScreenY(RoadNetwork.REST_Z - RoadNetwork.REST_HALF_Z,
-                mapY, mapH);
-        round(canvas, lotLeft, lotTop, lotRight, lotBottom, 7f,
-                UiCanvas.rgb(81, 91, 91));
-        for (CityDistrict.Block block : CityDistrict.BLOCKS) {
-            float bx0 = mapScreenX(block.minX, mapX, mapW);
-            float bx1 = mapScreenX(block.maxX, mapX, mapW);
-            float by0 = mapScreenY(block.maxZ, mapY, mapH);
-            float by1 = mapScreenY(block.minZ, mapY, mapH);
-            round(canvas, bx0, by0, bx1, by1, 3f,
-                    block.plaza ? UiCanvas.rgb(47, 94, 72) : UiCanvas.rgb(55, 76, 82));
-        }
-        for (int road = 0; road < RoadNetwork.routeCount(); road++) {
-            if (RoadNetwork.routeKind(road) != RoadNetwork.COUNTY_BRIDGE)
-                drawOverviewRoute(canvas, road, mapX, mapY, mapW, mapH);
-        }
-        // County Road crosses on a separate raised deck and reads above the highway.
-        for (int road = 0; road < RoadNetwork.routeCount(); road++) {
-            if (RoadNetwork.routeKind(road) == RoadNetwork.COUNTY_BRIDGE)
-                drawOverviewRoute(canvas, road, mapX, mapY, mapW, mapH);
-        }
 
-        // Draw active navigation path on the overview map
         float carX, carZ, carYaw;
         synchronized (simulation) {
             carX = simulation.car.x;
             carZ = simulation.car.z;
             carYaw = simulation.car.yaw;
-            if (hasRoute) {
-                int wpCount = route.waypointCount();
-                int startWp = route.nextWaypointIndex();
-                float prevX = mapScreenX(route.routeStartX(), mapX, mapW);
-                float prevY = mapScreenY(route.routeStartZ(), mapY, mapH);
-                for (int i = startWp; i < wpCount; i++) {
-                    float wx = mapScreenX(route.waypointX(i), mapX, mapW);
-                    float wy = mapScreenY(route.waypointZ(i), mapY, mapH);
-                    line(canvas, prevX, prevY, wx, wy, UiCanvas.argb(120, 45, 216, 222), 11f);
-                    line(canvas, prevX, prevY, wx, wy, CYAN, 5f);
-                    prevX = wx;
-                    prevY = wy;
+        }
+
+        if (circuit) {
+            // Draw Nürburgring GP closed circuit silhouette, pit lane & S/F marker
+            int segs = NurburgringGpTrack.segmentCount();
+            for (int i = 0; i < segs; i += 2) {
+                int j = (i + 2) % segs;
+                float x0 = ngpMapScreenX(NurburgringGpTrack.segmentX(i), mapX, mapW);
+                float y0 = ngpMapScreenY(NurburgringGpTrack.segmentZ(i), mapY, mapH);
+                float x1 = ngpMapScreenX(NurburgringGpTrack.segmentX(j), mapX, mapW);
+                float y1 = ngpMapScreenY(NurburgringGpTrack.segmentZ(j), mapY, mapH);
+                line(canvas, x0, y0, x1, y1, UiCanvas.rgb(19, 34, 34), 17f);
+            }
+            for (int i = 0; i < segs; i += 2) {
+                int j = (i + 2) % segs;
+                float x0 = ngpMapScreenX(NurburgringGpTrack.segmentX(i), mapX, mapW);
+                float y0 = ngpMapScreenY(NurburgringGpTrack.segmentZ(i), mapY, mapH);
+                float x1 = ngpMapScreenX(NurburgringGpTrack.segmentX(j), mapX, mapW);
+                float y1 = ngpMapScreenY(NurburgringGpTrack.segmentZ(j), mapY, mapH);
+                int segCol = NurburgringGpTrack.segmentDistance(i) < NurburgringGpTrack.SECTOR_1_END
+                        ? UiCanvas.rgb(92, 118, 128)
+                        : (NurburgringGpTrack.segmentDistance(i) < NurburgringGpTrack.SECTOR_2_END
+                        ? UiCanvas.rgb(104, 130, 122) : UiCanvas.rgb(112, 116, 132));
+                line(canvas, x0, y0, x1, y1, segCol, 10.5f);
+            }
+            // Pit lane
+            int pitCount = NurburgringGpTrack.pitPointCount();
+            for (int i = 0; i < pitCount - 1; i++) {
+                float x0 = ngpMapScreenX(NurburgringGpTrack.pitPointX(i), mapX, mapW);
+                float y0 = ngpMapScreenY(NurburgringGpTrack.pitPointZ(i), mapY, mapH);
+                float x1 = ngpMapScreenX(NurburgringGpTrack.pitPointX(i + 1), mapX, mapW);
+                float y1 = ngpMapScreenY(NurburgringGpTrack.pitPointZ(i + 1), mapY, mapH);
+                line(canvas, x0, y0, x1, y1, UiCanvas.rgb(176, 194, 198), 4.5f);
+            }
+            // Start / Finish line tick
+            float sfX = ngpMapScreenX(0f, mapX, mapW);
+            float sfY = ngpMapScreenY(0f, mapY, mapH);
+            line(canvas, sfX - 13f, sfY, sfX + 13f, sfY, RED, 5f);
+            line(canvas, sfX - 13f, sfY - 4f, sfX + 13f, sfY - 4f, WHITE, 2.5f);
+
+            // Active AI traffic & multiplayer drivers on the circuit overview
+            for (int i = 0; i < trafficMapCoordinates.length / 2; i++) {
+                float txCoord = trafficMapCoordinates[i * 2];
+                if (Float.isNaN(txCoord)) continue;
+                float tzCoord = trafficMapCoordinates[i * 2 + 1];
+                circle(canvas, ngpMapScreenX(txCoord, mapX, mapW),
+                        ngpMapScreenY(tzCoord, mapY, mapH), 6f, ORANGE);
+            }
+            for (int i = 0; i < remoteActive.length; i++) {
+                if (!remoteActive[i]) continue;
+                circle(canvas, ngpMapScreenX(remoteMapCoordinates[i * 3], mapX, mapW),
+                        ngpMapScreenY(remoteMapCoordinates[i * 3 + 2], mapY, mapH), 8f, LIME);
+            }
+        } else {
+            // The long highway is analytic; every branch below uses the same indexed
+            // centerline points as RoadNetwork and the 3D world renderer.
+            float highwayX = mapScreenX(0f, mapX, mapW);
+            line(canvas, highwayX, mapY, highwayX, mapY + mapH,
+                    UiCanvas.rgb(31, 46, 49), 53f);
+            line(canvas, highwayX, mapY, highwayX, mapY + mapH,
+                    UiCanvas.rgb(65, 80, 84), 44f);
+            for (float z = -900f; z < 1800f; z += 70f) {
+                float y0 = mapScreenY(z, mapY, mapH);
+                float y1 = mapScreenY(z + 30f, mapY, mapH);
+                line(canvas, highwayX - 10f, y0, highwayX - 10f, y1,
+                        UiCanvas.argb(155, 229, 234, 230), 2f);
+                line(canvas, highwayX + 10f, y0, highwayX + 10f, y1,
+                        UiCanvas.argb(155, 229, 234, 230), 2f);
+            }
+            line(canvas, highwayX, mapY, highwayX, mapY + mapH, ORANGE, 2.5f);
+            float lotLeft = mapScreenX(RoadNetwork.REST_X - RoadNetwork.REST_HALF_X,
+                    mapX, mapW);
+            float lotRight = mapScreenX(RoadNetwork.REST_X + RoadNetwork.REST_HALF_X,
+                    mapX, mapW);
+            float lotTop = mapScreenY(RoadNetwork.REST_Z + RoadNetwork.REST_HALF_Z,
+                    mapY, mapH);
+            float lotBottom = mapScreenY(RoadNetwork.REST_Z - RoadNetwork.REST_HALF_Z,
+                    mapY, mapH);
+            round(canvas, lotLeft, lotTop, lotRight, lotBottom, 7f,
+                    UiCanvas.rgb(81, 91, 91));
+            for (CityDistrict.Block block : CityDistrict.BLOCKS) {
+                float bx0 = mapScreenX(block.minX, mapX, mapW);
+                float bx1 = mapScreenX(block.maxX, mapX, mapW);
+                float by0 = mapScreenY(block.maxZ, mapY, mapH);
+                float by1 = mapScreenY(block.minZ, mapY, mapH);
+                round(canvas, bx0, by0, bx1, by1, 3f,
+                        block.plaza ? UiCanvas.rgb(47, 94, 72) : UiCanvas.rgb(55, 76, 82));
+            }
+            for (int road = 0; road < RoadNetwork.routeCount(); road++) {
+                if (RoadNetwork.routeKind(road) != RoadNetwork.COUNTY_BRIDGE)
+                    drawOverviewRoute(canvas, road, mapX, mapY, mapW, mapH);
+            }
+            // County Road crosses on a separate raised deck and reads above the highway.
+            for (int road = 0; road < RoadNetwork.routeCount(); road++) {
+                if (RoadNetwork.routeKind(road) == RoadNetwork.COUNTY_BRIDGE)
+                    drawOverviewRoute(canvas, road, mapX, mapY, mapW, mapH);
+            }
+
+            // Draw active navigation path on the overview map
+            synchronized (simulation) {
+                if (hasRoute) {
+                    int wpCount = route.waypointCount();
+                    int startWp = route.nextWaypointIndex();
+                    float prevX = mapScreenX(route.routeStartX(), mapX, mapW);
+                    float prevY = mapScreenY(route.routeStartZ(), mapY, mapH);
+                    for (int i = startWp; i < wpCount; i++) {
+                        float wx = mapScreenX(route.waypointX(i), mapX, mapW);
+                        float wy = mapScreenY(route.waypointZ(i), mapY, mapH);
+                        line(canvas, prevX, prevY, wx, wy, UiCanvas.argb(120, 45, 216, 222), 11f);
+                        line(canvas, prevX, prevY, wx, wy, CYAN, 5f);
+                        prevX = wx;
+                        prevY = wy;
+                    }
+                    float destX = mapScreenX(route.destinationX(), mapX, mapW);
+                    float destY = mapScreenY(route.destinationZ(), mapY, mapH);
+                    if (wpCount > 0 && Math.hypot(
+                            route.waypointX(wpCount - 1) - route.destinationX(),
+                            route.waypointZ(wpCount - 1) - route.destinationZ()) <= 28f) {
+                        line(canvas, prevX, prevY, destX, destY, CYAN, 5f);
+                    }
+                    circleStroke(canvas, destX, destY, 27f, ORANGE, 3.5f);
                 }
-                float destX = mapScreenX(route.destinationX(), mapX, mapW);
-                float destY = mapScreenY(route.destinationZ(), mapY, mapH);
-                if (wpCount > 0 && Math.hypot(
-                        route.waypointX(wpCount - 1) - route.destinationX(),
-                        route.waypointZ(wpCount - 1) - route.destinationZ()) <= 28f) {
-                    line(canvas, prevX, prevY, destX, destY, CYAN, 5f);
-                }
-                circleStroke(canvas, destX, destY, 27f, ORANGE, 3.5f);
             }
         }
 
-        for (int i = 0; i < MAP_SPAWNS.length; i++) {
-            MapSpawn spawn = MAP_SPAWNS[i];
-            float markerX = mapScreenX(spawn.x, mapX, mapW);
-            float markerY = mapScreenY(spawn.z, mapY, mapH);
+        for (int i = 0; i < spawns.length; i++) {
+            MapSpawn spawn = spawns[i];
+            float markerX = circuit ? ngpMapScreenX(spawn.x, mapX, mapW) : mapScreenX(spawn.x, mapX, mapW);
+            float markerY = circuit ? ngpMapScreenY(spawn.z, mapY, mapH) : mapScreenY(spawn.z, mapY, mapH);
             boolean selected = i == selectedMapSpawn;
             boolean isGoal = activeRouteName != null && activeRouteName.equals(spawn.name);
             int fillColor = selected ? CYAN : isGoal ? ORANGE : UiCanvas.rgb(228, 244, 244);
@@ -1666,12 +1792,12 @@ public final class HudOverlay {
 
         // Live player vehicle marker with heading arrow (clamped inside map frame if far out)
         if (inDrive) {
-            float rawCarX = mapScreenX(carX, mapX, mapW);
-            float rawCarY = mapScreenY(carZ, mapY, mapH);
+            float rawCarX = circuit ? ngpMapScreenX(carX, mapX, mapW) : mapScreenX(carX, mapX, mapW);
+            float rawCarY = circuit ? ngpMapScreenY(carZ, mapY, mapH) : mapScreenY(carZ, mapY, mapH);
             float drawCarX = clamp(rawCarX, mapX + 24f, mapX + mapW - 24f);
             float drawCarY = clamp(rawCarY, mapY + 24f, mapY + mapH - 24f);
             float dirX = (float) Math.sin(carYaw);
-            float dirY = (float) Math.cos(carYaw);
+            float dirY = circuit ? -(float) Math.cos(carYaw) : (float) Math.cos(carYaw);
             float perpX = -dirY;
             float perpY = dirX;
             circle(canvas, drawCarX, drawCarY, 17f, UiCanvas.argb(185, 6, 23, 31));
@@ -1687,74 +1813,103 @@ public final class HudOverlay {
         }
 
         canvas.restore();
-        label(canvas, "N ↑", mapX + mapW - 50f, mapY + 42f, 22f,
+        label(canvas, "N \u2191", mapX + mapW - 50f, mapY + 42f, 22f,
                 WHITE, faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, "CRASH LAB", mapScreenX(-45f, mapX, mapW) - 105f,
-                mapScreenY(15f, mapY, mapH) - 24f, 20f, WHITE,
-                faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "WEST SCENIC", mapScreenX(-175f, mapX, mapW) - 40f,
-                mapScreenY(-320f, mapY, mapH), 20f, WHITE,
-                faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, "GRAVEL TRAIL", mapScreenX(-65f, mapX, mapW) - 80f,
-                mapScreenY(-215f, mapY, mapH), 18f, ORANGE,
-                faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, "REST AREA", mapScreenX(RoadNetwork.REST_X, mapX, mapW),
-                mapScreenY(RoadNetwork.REST_Z, mapY, mapH) - 37f, 18f,
-                WHITE, faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, "EAST SERVICE", mapScreenX(145f, mapX, mapW) + 62f,
-                mapScreenY(-365f, mapY, mapH), 18f, WHITE,
-                faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, "COUNTY BRIDGE", mapScreenX(-175f, mapX, mapW),
-                mapScreenY(RoadNetwork.BRIDGE_Z, mapY, mapH) - 19f,
-                19f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, "NORTH FRONTAGE", mapScreenX(145f, mapX, mapW) - 20f,
-                mapScreenY(1100f, mapY, mapH) - 28f, 18f, WHITE,
-                faceBold, UiCanvas.ALIGN_RIGHT);
-        label(canvas, "DOWNTOWN CITY", mapScreenX(-162f, mapX, mapW),
-                mapScreenY(915f, mapY, mapH), 19f, CYAN,
-                faceBold, UiCanvas.ALIGN_CENTER);
-        label(canvas, inDrive
-                        ? "GREEN ARROW: YOUR CAR  \u2022  CYAN LINE: ROUTE  \u2022  TAP A NUMBER TO SELECT"
-                        : "ROUTE OVERVIEW  \u2022  SELECT A NUMBER OR A START BELOW",
-                mapX + 18f, 887f, 17.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        if (circuit) {
+            label(canvas, "START / FINISH", ngpMapScreenX(0f, mapX, mapW) + 56f,
+                    ngpMapScreenY(25f, mapY, mapH), 16.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "MERCEDES ARENA", ngpMapScreenX(295f, mapX, mapW),
+                    ngpMapScreenY(-585f, mapY, mapH), 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "DUNLOP-KEHRE", ngpMapScreenX(980f, mapX, mapW) - 18f,
+                    ngpMapScreenY(-360f, mapY, mapH), 16.5f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "SCHUMACHER-S", ngpMapScreenX(900f, mapX, mapW) - 6f,
+                    ngpMapScreenY(260f, mapY, mapH), 16.5f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "NGK SCHIKANE", ngpMapScreenX(210f, mapX, mapW),
+                    ngpMapScreenY(820f, mapY, mapH), 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "5.15 KM  \u2022  15 TURNS  \u2022  CLOCKWISE  \u2022  55 M ELEVATION",
+                    mapX + 18f, 887f, 17.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        } else {
+            label(canvas, "CRASH LAB", mapScreenX(-45f, mapX, mapW) - 105f,
+                    mapScreenY(15f, mapY, mapH) - 24f, 20f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "WEST SCENIC", mapScreenX(-175f, mapX, mapW) - 40f,
+                    mapScreenY(-320f, mapY, mapH), 20f, WHITE,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "GRAVEL TRAIL", mapScreenX(-65f, mapX, mapW) - 80f,
+                    mapScreenY(-215f, mapY, mapH), 18f, ORANGE,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "REST AREA", mapScreenX(RoadNetwork.REST_X, mapX, mapW),
+                    mapScreenY(RoadNetwork.REST_Z, mapY, mapH) - 37f, 18f,
+                    WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "EAST SERVICE", mapScreenX(145f, mapX, mapW) + 62f,
+                    mapScreenY(-365f, mapY, mapH), 18f, WHITE,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "COUNTY BRIDGE", mapScreenX(-175f, mapX, mapW),
+                    mapScreenY(RoadNetwork.BRIDGE_Z, mapY, mapH) - 19f,
+                    19f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "NORTH FRONTAGE", mapScreenX(145f, mapX, mapW) - 20f,
+                    mapScreenY(1100f, mapY, mapH) - 28f, 18f, WHITE,
+                    faceBold, UiCanvas.ALIGN_RIGHT);
+            label(canvas, "DOWNTOWN CITY", mapScreenX(-162f, mapX, mapW),
+                    mapScreenY(915f, mapY, mapH), 19f, CYAN,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, inDrive
+                            ? "GREEN ARROW: YOUR CAR  \u2022  CYAN LINE: ROUTE  \u2022  TAP A NUMBER TO SELECT"
+                            : "ROUTE OVERVIEW  \u2022  SELECT A NUMBER OR A START BELOW",
+                    mapX + 18f, 887f, 17.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        }
         float tx = mapX + mapW + 90f;
         float right = canvasWidth - 150f;
-        label(canvas, inDrive ? "NAVIGATE OR SPAWN" : "CHOOSE A START", tx, 399f, 38f, WHITE,
-                faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, inDrive
-                        ? "Select a location to set GPS navigation or spawn there"
-                        : "Downtown city grid, highway, frontage loop and scenic roads",
-                tx, 431f, 20f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        for (int i = 0; i < MAP_SPAWNS.length; i++) {
-            MapSpawn spawn = MAP_SPAWNS[i];
-            float top = 444f + i * 44f;
+        label(canvas, circuit ? "TRACK SPAWNS" : (inDrive ? "NAVIGATE OR SPAWN" : "CHOOSE A START"),
+                tx, 399f, 38f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        if (circuit) {
+            String bestText;
+            synchronized (simulation) {
+                float best = simulation.lapTimer.bestLapForVehicle(vehicleType);
+                bestText = Float.isFinite(best)
+                        ? "BEST LAP (" + VEHICLE_NAMES[vehicleType] + "): " + LapTimer.formatTime(best)
+                        : "NO RECORDED BEST LAP YET  \u2022  OPEN PAUSE > TRAFFIC FOR TRACK DAY AI";
+            }
+            label(canvas, bestText, tx, 431f, 19f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        } else {
+            label(canvas, inDrive
+                            ? "Select a location to set GPS navigation or spawn there"
+                            : "Downtown city grid, highway, frontage loop and scenic roads",
+                    tx, 431f, 20f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        }
+        float rowStep = circuit ? 55f : 44f;
+        float rowH = circuit ? 50f : 41f;
+        for (int i = 0; i < spawns.length; i++) {
+            MapSpawn spawn = spawns[i];
+            float top = 444f + i * rowStep;
             boolean selected = i == selectedMapSpawn;
             boolean isGoal = activeRouteName != null && activeRouteName.equals(spawn.name);
-            round(canvas, tx, top, right, top + 41f, 11f,
+            round(canvas, tx, top, right, top + rowH, 11f,
                     selected ? UiCanvas.argb(222, 23, 84, 90) : PANEL);
-            if (selected) strokeRound(canvas, tx, top, right, top + 41f,
+            if (selected) strokeRound(canvas, tx, top, right, top + rowH,
                     11f, CYAN, 2.5f);
-            else if (isGoal) strokeRound(canvas, tx, top, right, top + 41f,
+            else if (isGoal) strokeRound(canvas, tx, top, right, top + rowH,
                     11f, ORANGE, 2f);
             label(canvas, String.valueOf(i + 1) + "  " + spawn.name,
-                    tx + 20f, top + 19f, 19f,
+                    tx + 20f, top + (circuit ? 22f : 19f), 19f,
                     selected ? CYAN : isGoal ? ORANGE : WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, spawn.description, tx + 20f, top + 36f, 15f,
+            label(canvas, spawn.description, tx + 20f, top + (circuit ? 42f : 36f), 15f,
                     MUTED, face, UiCanvas.ALIGN_LEFT);
             if (isGoal) {
                 label(canvas, "ACTIVE ROUTE", right - 18f, top + 24f, 14f,
                         ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
             }
         }
-        if (inDrive) {
+        if (inDrive && !circuit) {
             float midX = (tx + right) * 0.5f;
             pill(canvas, tx, 807f, midX - 10f, 887f, "START NAVIGATION", true);
             pill(canvas, midX + 10f, 807f, right, 887f, "SPAWN HERE", false);
         } else {
-            pill(canvas, tx, 807f, right, 887f, "DRIVE FROM SELECTED START", true);
+            pill(canvas, tx, 807f, right, 887f,
+                    circuit ? "DRIVE NÜRBURGRING GP" : "DRIVE FROM SELECTED START", true);
         }
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
-        if (inDrive || hasRoute) {
+        if (!circuit && (inDrive || hasRoute)) {
             float clrL = 390f, clrR = 735f;
             float clrT = canvasHeight - 130f, clrB = canvasHeight - 49f;
             round(canvas, clrL, clrT, clrR, clrB, 21f,
@@ -1769,6 +1924,31 @@ public final class HudOverlay {
                         770f, (clrT + clrB) * 0.5f + 9f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
             }
         }
+    }
+
+    private void drawWorldTab(UiCanvas canvas, float l, float t, float r, float b,
+                              String title, String subtitle, boolean active) {
+        round(canvas, l, t, r, b, 18f, active ? UiCanvas.argb(232, 18, 86, 94) : PANEL);
+        strokeRound(canvas, l, t, r, b, 18f,
+                active ? CYAN : UiCanvas.argb(90, 91, 139, 148), active ? 3f : 1.8f);
+        label(canvas, title, (l + r) * 0.5f, t + 33f, 23f,
+                active ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        label(canvas, subtitle, (l + r) * 0.5f, t + 58f, 15f,
+                active ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private static float ngpMapScreenX(float worldX, float mapX, float mapW) {
+        float spanX = NurburgringGpTrack.MAX_X - NurburgringGpTrack.MIN_X;
+        float pad = 42f;
+        float u = (worldX - NurburgringGpTrack.MIN_X) / Math.max(1f, spanX);
+        return mapX + pad + u * (mapW - pad * 2f);
+    }
+
+    private static float ngpMapScreenY(float worldZ, float mapY, float mapH) {
+        float spanZ = NurburgringGpTrack.MAX_Z - NurburgringGpTrack.MIN_Z;
+        float pad = 34f;
+        float v = (worldZ - NurburgringGpTrack.MIN_Z) / Math.max(1f, spanZ);
+        return mapY + pad + v * (mapH - pad * 2f);
     }
 
     private void drawChallengeMenu(UiCanvas canvas) {
@@ -2181,7 +2361,8 @@ public final class HudOverlay {
 
         label(canvas, "PAUSED", 92f, 244f, 66f, WHITE, faceNarrow,
                 UiCanvas.ALIGN_LEFT);
-        label(canvas, VEHICLE_FULL_NAMES[vehicleType] + "  \u2022  " + modeLabel,
+        label(canvas, VEHICLE_FULL_NAMES[vehicleType] + "  \u2022  "
+                + RoadNetwork.mapName(RoadNetwork.activeMap()) + "  \u2022  " + modeLabel,
                 95f, 280f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
 
         // Left column: Resume CTA + grouped Vehicle & Settings navigation
@@ -2255,10 +2436,33 @@ public final class HudOverlay {
         float rBtnL = rightL + 32f;
         float rBtnR = rightR - 32f;
         float midX = (rBtnL + rBtnR) * 0.5f;
-        drawPauseCompactButton(canvas, rBtnL, 702f, midX - 12f, 804f,
-                "MAP", "CHANGE START ROAD");
-        drawPauseCompactButton(canvas, midX + 12f, 702f, rBtnR, 804f,
-                "CHALLENGES", "CRASH & DRIVE TESTS");
+        float thirdW = (rBtnR - rBtnL - 28f) / 3f;
+        String trafficCaption;
+        boolean trafficLive;
+        synchronized (simulation) {
+            int activeAi = simulation.activeTrafficCount();
+            trafficLive = activeAi > 0;
+            if (simulation.multiplayerTrafficSuppressed) {
+                trafficCaption = "OFF (MP ROOM)";
+            } else if (!trafficLive) {
+                trafficCaption = RoadNetwork.isCircuitMap() ? "OFF \u2022 HOTLAP" : "OFF \u2022 CLEAR";
+            } else {
+                String modeName = RoadNetwork.isCircuitMap()
+                        ? (simulation.trafficMode == Simulation.TRAFFIC_MODE_FAST ? "RACE" : "TRACK DAY")
+                        : (simulation.trafficMode == Simulation.TRAFFIC_MODE_FAST ? "FAST" : "NORMAL");
+                trafficCaption = activeAi + " \u2022 " + modeName;
+            }
+        }
+        drawPauseCompactButton(canvas, rBtnL, 702f, rBtnL + thirdW, 804f,
+                "MAP", "WORLD & SPAWN");
+        drawPauseCompactAccentedButton(canvas, rBtnL + thirdW + 14f, 702f,
+                rBtnL + thirdW * 2f + 14f, 804f,
+                "TRAFFIC", trafficCaption,
+                trafficLive ? LIME : CYAN,
+                trafficLive ? UiCanvas.argb(205, 16, 56, 48) : PANEL,
+                trafficLive ? LIME : MUTED);
+        drawPauseCompactButton(canvas, rBtnL + thirdW * 2f + 28f, 702f, rBtnR, 804f,
+                "CHALLENGES", "DRIVE TESTS");
         if (multiplayerAvailable) {
             String mpCaption = multiplayerConnected && !multiplayerStatusText.isEmpty()
                     ? multiplayerStatusText : "P2P ROOM & DRIVERS";
@@ -2300,6 +2504,139 @@ public final class HudOverlay {
                 faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, caption, l + 28f, t + 79f, 17f, captionColor,
                 faceBold, UiCanvas.ALIGN_LEFT);
+    }
+
+    /** BeamNG-style AI Traffic spawning, density & pace control screen. */
+    private void drawTrafficMenu(UiCanvas canvas) {
+        boolean circuit = RoadNetwork.isCircuitMap();
+        int density;
+        int mode;
+        int activeCount;
+        boolean mpSuppressed;
+        synchronized (simulation) {
+            density = simulation.trafficDensity;
+            mode = simulation.trafficMode;
+            activeCount = simulation.activeTrafficCount();
+            mpSuppressed = simulation.multiplayerTrafficSuppressed;
+        }
+        boolean active = activeCount > 0 && !mpSuppressed;
+
+        label(canvas, "AI TRAFFIC", 92f, 245f, 66f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, circuit
+                        ? "NÜRBURGRING GP  \u2022  Spawn Track Day or Race Pace AI cars lapping the circuit"
+                        : "IMPACT VALLEY  \u2022  Spawn, clear or tune highway & local AI traffic",
+                95f, 282f, 22f, MUTED, face, UiCanvas.ALIGN_LEFT);
+
+        float leftL = 90f;
+        float leftR = Math.min(1380f, canvasWidth * 0.62f);
+        float rightL = leftR + 36f;
+        float rightR = canvasWidth - 90f;
+
+        round(canvas, leftL, 312f, leftR, 916f, 30f, PANEL_SOFT);
+        strokeRound(canvas, leftL, 312f, leftR, 916f, 30f,
+                UiCanvas.argb(95, 45, 216, 222), 1.8f);
+
+        // Quick action row: SPAWN / CLEAR + RESPAWN
+        float btnL = leftL + 36f;
+        float btnR = leftR - 36f;
+        float btnMid = (btnL + btnR) * 0.5f;
+        round(canvas, btnL, 350f, btnMid - 12f, 444f, 20f,
+                active ? UiCanvas.argb(225, 110, 32, 30) : UiCanvas.argb(232, 16, 102, 78));
+        strokeRound(canvas, btnL, 350f, btnMid - 12f, 444f, 20f,
+                active ? RED : LIME, 2.5f);
+        label(canvas, active ? "CLEAR ALL TRAFFIC" : "SPAWN TRAFFIC",
+                (btnL + btnMid - 12f) * 0.5f, 408f, 28f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+
+        round(canvas, btnMid + 12f, 350f, btnR, 444f, 20f, PANEL);
+        strokeRound(canvas, btnMid + 12f, 350f, btnR, 444f, 20f, CYAN, 2.2f);
+        label(canvas, "RESPAWN TRAFFIC",
+                (btnMid + 12f + btnR) * 0.5f, 408f, 28f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+
+        // Density selector
+        label(canvas, "TRAFFIC DENSITY", btnL, 502f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        String[] dNames = { "OFF", "LIGHT", "NORMAL", "HEAVY" };
+        String[] dSubs = circuit
+                ? new String[]{ "SOLO HOTLAP", "4 CARS", "8 CARS", "14 CARS" }
+                : new String[]{ "EMPTY ROADS", "8 CARS", "26 CARS", "26 + RACERS" };
+        float dW = (btnR - btnL - 36f) / 4f;
+        for (int i = 0; i < 4; i++) {
+            float l = btnL + i * (dW + 12f);
+            float r = l + dW;
+            boolean sel = density == i && !mpSuppressed;
+            round(canvas, l, 524f, r, 636f, 18f,
+                    sel ? UiCanvas.argb(228, 20, 88, 96) : PANEL);
+            strokeRound(canvas, l, 524f, r, 636f, 18f,
+                    sel ? CYAN : UiCanvas.argb(85, 91, 139, 148), sel ? 3f : 1.6f);
+            label(canvas, dNames[i], (l + r) * 0.5f, 574f, 25f,
+                    sel ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, dSubs[i], (l + r) * 0.5f, 610f, 16f,
+                    sel ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+
+        // AI Behavior Mode selector
+        label(canvas, "AI DRIVING BEHAVIOR", btnL, 698f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        float mW = (btnR - btnL - 20f) * 0.5f;
+        String m0Title = circuit ? "TRACK DAY" : "NORMAL TRAFFIC";
+        String m0Sub = circuit
+                ? "Mixed Coupes, Sedans & Pickups lapping at realistic track-day pace"
+                : "Everyday highway & local drivers with standard cruising speeds";
+        String m1Title = circuit ? "RACE PACE" : "FAST / RACERS";
+        String m1Sub = circuit
+                ? "Fast Coupes & Sedans pushing close to the racing line & late braking"
+                : "Higher highway speeds and more assertive street racers";
+        for (int i = 0; i < 2; i++) {
+            float l = btnL + i * (mW + 20f);
+            float r = l + mW;
+            boolean sel = mode == i;
+            round(canvas, l, 720f, r, 868f, 20f,
+                    sel ? UiCanvas.argb(228, 22, 86, 94) : PANEL);
+            strokeRound(canvas, l, 720f, r, 868f, 20f,
+                    sel ? CYAN : UiCanvas.argb(85, 91, 139, 148), sel ? 3f : 1.6f);
+            label(canvas, i == 0 ? m0Title : m1Title, l + 26f, 772f, 27f,
+                    sel ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, i == 0 ? m0Sub : m1Sub, l + 26f, 816f, 16.5f,
+                    sel ? CYAN : MUTED, face, UiCanvas.ALIGN_LEFT);
+        }
+
+        // Right summary card
+        round(canvas, rightL, 312f, rightR, 916f, 30f, PANEL_SOFT);
+        strokeRound(canvas, rightL, 312f, rightR, 916f, 30f,
+                UiCanvas.argb(80, 91, 139, 148), 1.6f);
+        label(canvas, "LIVE TRAFFIC STATUS", rightL + 36f, 368f, 22f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        fill(canvas, rightL + 36f, 386f, rightR - 36f, 388f, UiCanvas.argb(95, 144, 171, 181));
+        label(canvas, "ACTIVE VEHICLES", rightL + 36f, 444f, 20f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, String.valueOf(activeCount), rightR - 36f, 448f, 44f,
+                active ? LIME : WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "MAP", rightL + 36f, 514f, 20f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, RoadNetwork.mapName(RoadNetwork.activeMap()), rightR - 36f, 514f, 22f,
+                WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "PACE MODE", rightL + 36f, 566f, 20f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, mode == 0 ? m0Title : m1Title, rightR - 36f, 566f, 22f,
+                CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, "MODELS", rightL + 36f, 618f, 20f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "SEDAN \u2022 PICKUP \u2022 COUPE", rightR - 36f, 618f, 20f,
+                WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+        fill(canvas, rightL + 36f, 654f, rightR - 36f, 656f, UiCanvas.argb(80, 144, 171, 181));
+        if (multiplayerConnected) {
+            label(canvas, "MULTIPLAYER ROOM ACTIVE", rightL + 36f, 706f, 20f,
+                    ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "Room traffic toggle is also synced in the", rightL + 36f, 742f, 18f,
+                    MUTED, face, UiCanvas.ALIGN_LEFT);
+            label(canvas, "Multiplayer menu for all connected drivers.", rightL + 36f, 770f, 18f,
+                    MUTED, face, UiCanvas.ALIGN_LEFT);
+        } else {
+            label(canvas, "TIP", rightL + 36f, 706f, 20f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, circuit
+                            ? "Use RESPAWN TRAFFIC any time a pileup"
+                            : "Clear traffic for clean top-speed tests,",
+                    rightL + 36f, 742f, 18f, MUTED, face, UiCanvas.ALIGN_LEFT);
+            label(canvas, circuit
+                            ? "blocks a corner or switch OFF for hotlaps."
+                            : "or pick FAST for high-speed highway duels.",
+                    rightL + 36f, 770f, 18f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        }
+
+        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
     }
 
     private static String controlModeName(int mode) {
@@ -2478,9 +2815,11 @@ public final class HudOverlay {
             drawHudEditTopButton(canvas, w - 202f, w - 32f, "SAVE",
                     UiCanvas.argb(235, 23, 121, 128), CYAN, WHITE);
         } else {
-            label(canvas, "IMPACT VALLEY", 34f, 51f, 30f, WHITE, faceNarrow,
+            label(canvas, RoadNetwork.isCircuitMap() ? "NÜRBURGRING GP" : "IMPACT VALLEY",
+                    34f, 51f, 30f, WHITE, faceNarrow,
                     UiCanvas.ALIGN_LEFT);
-            label(canvas, "TEST GROUNDS", 35f, 76f, 14.5f, CYAN, faceBold,
+            label(canvas, RoadNetwork.isCircuitMap() ? "FIA GP CIRCUIT" : "TEST GROUNDS",
+                    35f, 76f, 14.5f, CYAN, faceBold,
                     UiCanvas.ALIGN_LEFT);
             if (rewindingActive) {
                 drawRewindBadge(canvas, w * 0.50f, 22f);
@@ -2652,6 +2991,9 @@ public final class HudOverlay {
         }
         drawNavigationHud(canvas, w);
         drawChallengeHud(canvas, w);
+        if (RoadNetwork.isCircuitMap() && !editing) {
+            drawCircuitLapHud(canvas, w);
+        }
         float gaugeCx = hudGaugeCenterX(w);
         float gaugeCy = h - 206f;
         if (showSpeedometer && renderer.cameraMode != 2) {
@@ -3246,6 +3588,84 @@ public final class HudOverlay {
         return minimapScale;
     }
 
+    /** Live lap timer, sector splits, best-lap delta & track-limits card for Nürburgring GP. */
+    private void drawCircuitLapHud(UiCanvas canvas, float w) {
+        boolean timingStarted;
+        boolean lapInvalid;
+        int lapNum;
+        int sector;
+        float curLap;
+        float lastLap;
+        float bestLap;
+        boolean hasDelta;
+        float delta;
+        float s1, s2, s3;
+        boolean hasBanner;
+        String banner;
+        int bannerColor;
+        synchronized (simulation) {
+            LapTimer lt = simulation.lapTimer;
+            timingStarted = lt.isTimingStarted();
+            lapInvalid = lt.isLapInvalid();
+            lapNum = lt.lapCount() + 1;
+            sector = lt.currentSector();
+            curLap = lt.currentLapSeconds();
+            lastLap = lt.lastLapSeconds();
+            bestLap = lt.bestLapSeconds();
+            hasDelta = lt.hasLiveDelta();
+            delta = lt.liveDeltaSeconds();
+            s1 = lt.sectorTime(0);
+            s2 = lt.sectorTime(1);
+            s3 = lt.lastSectorTime(2);
+            hasBanner = lt.hasBanner();
+            banner = lt.bannerText();
+            bannerColor = lt.bannerColor();
+        }
+
+        float l = 450f, t = 112f, r = 774f, b = 294f;
+        drawHudCard(canvas, l, t, r, b, 16f, lapInvalid ? 2 : 0);
+        label(canvas, "LAP " + lapNum + "  \u2022  S" + (sector + 1),
+                l + 16f, t + 26f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        if (lapInvalid) {
+            label(canvas, "OFF-TRACK", r - 16f, t + 26f, 15.5f, RED, faceBold, UiCanvas.ALIGN_RIGHT);
+        } else if (hasDelta) {
+            int dCol = delta <= 0f ? LIME : RED;
+            label(canvas, LapTimer.formatDelta(delta), r - 16f, t + 26f, 17f,
+                    dCol, faceBold, UiCanvas.ALIGN_RIGHT);
+        } else {
+            label(canvas, timingStarted ? "FLYING" : "ARMED", r - 16f, t + 26f, 15f,
+                    timingStarted ? LIME : MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+        }
+
+        label(canvas, timingStarted ? LapTimer.formatTime(curLap) : "0:00.00",
+                l + 16f, t + 74f, 40f, lapInvalid ? ORANGE : WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+
+        fill(canvas, l + 16f, t + 90f, r - 16f, t + 92f, UiCanvas.argb(80, 144, 171, 181));
+        label(canvas, "BEST", l + 16f, t + 118f, 15.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, Float.isFinite(bestLap) ? LapTimer.formatTime(bestLap) : "--:--.--",
+                r - 16f, t + 118f, 17.5f, Float.isFinite(bestLap) ? LIME : MUTED,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+
+        label(canvas, "LAST", l + 16f, t + 144f, 15.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, lastLap > 0f ? LapTimer.formatTime(lastLap) : "--:--.--",
+                r - 16f, t + 144f, 17.5f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+
+        String secLine = "S1 " + (s1 > 0f ? LapTimer.formatTime(s1) : "--:--")
+                + "   S2 " + (s2 > 0f ? LapTimer.formatTime(s2) : "--:--")
+                + "   S3 " + (s3 > 0f ? LapTimer.formatTime(s3) : "--:--");
+        label(canvas, secLine, (l + r) * 0.5f, t + 171f, 13.5f, MUTED,
+                faceBold, UiCanvas.ALIGN_CENTER);
+
+        if (hasBanner) {
+            float bw = 440f;
+            float bl = w * 0.5f - bw * 0.5f;
+            float bt = 278f;
+            round(canvas, bl, bt, bl + bw, bt + 44f, 14f, UiCanvas.argb(226, 8, 22, 30));
+            strokeRound(canvas, bl, bt, bl + bw, bt + 44f, 14f, bannerColor, 2.2f);
+            label(canvas, banner, w * 0.5f, bt + 29f, 20f, bannerColor, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+    }
+
     private void drawLocalMap(UiCanvas canvas, float width,
                               float carX, float carZ, float carYaw, float speedKmh) {
         float panelR = width - LOCAL_MAP_RIGHT_MARGIN;
@@ -3254,7 +3674,8 @@ public final class HudOverlay {
         drawHudCard(canvas, panelL, LOCAL_MAP_TOP, panelR, panelB, 16f, 0);
         int heading = ((Math.round((float) Math.toDegrees(carYaw)) + 180) % 360 + 360) % 360;
         String compass = COMPASS_POINTS[((heading + 23) / 45) % 8];
-        label(canvas, "LOCAL MAP", panelL + 14f, LOCAL_MAP_TOP + 23f, 16f, WHITE,
+        String mapHeader = RoadNetwork.isCircuitMap() ? "NÜRBURGRING GP" : "LOCAL MAP";
+        label(canvas, mapHeader, panelL + 14f, LOCAL_MAP_TOP + 23f, 16f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, compass + "  " + heading + "\u00B0", panelR - 14f, LOCAL_MAP_TOP + 23f,
                 15.5f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
@@ -3284,45 +3705,79 @@ public final class HudOverlay {
         canvas.translate(playerX, playerY);
         canvas.rotate((float) Math.toDegrees(-carYaw));
 
-        fill(canvas, highwayU - roadHalf, -span, highwayU + roadHalf, span,
-                UiCanvas.rgb(65, 79, 83));
-        fill(canvas, highwayU - 1f, -span, highwayU + 1f, span, ORANGE);
-        float junctionV = (-20f - carZ) * scale;
-        fill(canvas, (-45f - carX) * scale, junctionV - 6.5f * scale,
-                (45f - carX) * scale, junctionV + 6.5f * scale,
-                UiCanvas.rgb(65, 79, 83));
-        float lotLeft = (RoadNetwork.REST_X - RoadNetwork.REST_HALF_X - carX) * scale;
-        float lotRight = (RoadNetwork.REST_X + RoadNetwork.REST_HALF_X - carX) * scale;
-        float lotTop = (RoadNetwork.REST_Z - RoadNetwork.REST_HALF_Z - carZ) * scale;
-        float lotBottom = (RoadNetwork.REST_Z + RoadNetwork.REST_HALF_Z - carZ) * scale;
-        fill(canvas, lotLeft, lotTop, lotRight, lotBottom, UiCanvas.rgb(78, 85, 87));
-        for (CityDistrict.Building building : CityDistrict.BUILDINGS) {
-            float bu = (building.x - carX) * scale;
-            float bv = (building.z - carZ) * scale;
-            float hw = building.width * .5f * scale;
-            float hd = building.depth * .5f * scale;
-            if (Math.abs(bu) > halfDiag + hw || Math.abs(bv) > halfDiag + hd) continue;
-            fill(canvas, bu - hw, bv - hd, bu + hw, bv + hd, UiCanvas.rgb(42, 60, 66));
-        }
+        if (RoadNetwork.isCircuitMap()) {
+            int segs = NurburgringGpTrack.segmentCount();
+            float trackStroke = Math.max(4.5f, 15f * scale);
+            float borderStroke = trackStroke + 4f;
+            float bound = halfDiag + borderStroke + 12f;
+            for (int i = 0; i < segs; i += 2) {
+                int j = (i + 2) % segs;
+                float u0 = (NurburgringGpTrack.segmentX(i) - carX) * scale;
+                float v0 = (NurburgringGpTrack.segmentZ(i) - carZ) * scale;
+                float u1 = (NurburgringGpTrack.segmentX(j) - carX) * scale;
+                float v1 = (NurburgringGpTrack.segmentZ(j) - carZ) * scale;
+                if ((u0 < -bound && u1 < -bound) || (u0 > bound && u1 > bound)
+                        || (v0 < -bound && v1 < -bound) || (v0 > bound && v1 > bound)) continue;
+                line(canvas, u0, v0, u1, v1, UiCanvas.rgb(22, 34, 38), borderStroke);
+                line(canvas, u0, v0, u1, v1, UiCanvas.rgb(86, 102, 108), trackStroke);
+            }
+            int pitCount = NurburgringGpTrack.pitPointCount();
+            float pitStroke = Math.max(2.5f, 9f * scale);
+            for (int i = 0; i < pitCount - 1; i++) {
+                float u0 = (NurburgringGpTrack.pitPointX(i) - carX) * scale;
+                float v0 = (NurburgringGpTrack.pitPointZ(i) - carZ) * scale;
+                float u1 = (NurburgringGpTrack.pitPointX(i + 1) - carX) * scale;
+                float v1 = (NurburgringGpTrack.pitPointZ(i + 1) - carZ) * scale;
+                if ((u0 < -bound && u1 < -bound) || (u0 > bound && u1 > bound)
+                        || (v0 < -bound && v1 < -bound) || (v0 > bound && v1 > bound)) continue;
+                line(canvas, u0, v0, u1, v1, UiCanvas.rgb(122, 138, 144), pitStroke);
+            }
+            float sfU = -carX * scale;
+            float sfV = -carZ * scale;
+            if (Math.abs(sfU) <= bound && Math.abs(sfV) <= bound) {
+                line(canvas, sfU - 8f * scale, sfV, sfU + 8f * scale, sfV, RED, 4f);
+            }
+        } else {
+            fill(canvas, highwayU - roadHalf, -span, highwayU + roadHalf, span,
+                    UiCanvas.rgb(65, 79, 83));
+            fill(canvas, highwayU - 1f, -span, highwayU + 1f, span, ORANGE);
+            float junctionV = (-20f - carZ) * scale;
+            fill(canvas, (-45f - carX) * scale, junctionV - 6.5f * scale,
+                    (45f - carX) * scale, junctionV + 6.5f * scale,
+                    UiCanvas.rgb(65, 79, 83));
+            float lotLeft = (RoadNetwork.REST_X - RoadNetwork.REST_HALF_X - carX) * scale;
+            float lotRight = (RoadNetwork.REST_X + RoadNetwork.REST_HALF_X - carX) * scale;
+            float lotTop = (RoadNetwork.REST_Z - RoadNetwork.REST_HALF_Z - carZ) * scale;
+            float lotBottom = (RoadNetwork.REST_Z + RoadNetwork.REST_HALF_Z - carZ) * scale;
+            fill(canvas, lotLeft, lotTop, lotRight, lotBottom, UiCanvas.rgb(78, 85, 87));
+            for (CityDistrict.Building building : CityDistrict.BUILDINGS) {
+                float bu = (building.x - carX) * scale;
+                float bv = (building.z - carZ) * scale;
+                float hw = building.width * .5f * scale;
+                float hd = building.depth * .5f * scale;
+                if (Math.abs(bu) > halfDiag + hw || Math.abs(bv) > halfDiag + hd) continue;
+                fill(canvas, bu - hw, bv - hd, bu + hw, bv + hd, UiCanvas.rgb(42, 60, 66));
+            }
 
-        for (int pass = 0; pass < 2; pass++) {
-            boolean drawBridges = pass == 1;
-            for (int route = 0; route < RoadNetwork.routeCount(); route++) {
-                int kind = RoadNetwork.routeKind(route);
-                if ((kind == RoadNetwork.COUNTY_BRIDGE) != drawBridges) continue;
-                int color = RoadNetwork.routeSurface(route) == RoadNetwork.SURFACE_GRAVEL
-                        ? UiCanvas.rgb(163, 133, 91) : kind == RoadNetwork.COUNTY_BRIDGE
-                        ? UiCanvas.rgb(126, 154, 159) : UiCanvas.rgb(77, 91, 96);
-                float stroke = Math.max(2f, RoadNetwork.routeHalfWidth(route) * scale * 2f);
-                float bound = halfDiag + stroke;
-                for (int point = 0; point < RoadNetwork.routePointCount(route) - 1; point++) {
-                    float u0 = (RoadNetwork.routePointX(route, point) - carX) * scale;
-                    float v0 = (RoadNetwork.routePointZ(route, point) - carZ) * scale;
-                    float u1 = (RoadNetwork.routePointX(route, point + 1) - carX) * scale;
-                    float v1 = (RoadNetwork.routePointZ(route, point + 1) - carZ) * scale;
-                    if ((u0 < -bound && u1 < -bound) || (u0 > bound && u1 > bound)
-                            || (v0 < -bound && v1 < -bound) || (v0 > bound && v1 > bound)) continue;
-                    line(canvas, u0, v0, u1, v1, color, stroke);
+            for (int pass = 0; pass < 2; pass++) {
+                boolean drawBridges = pass == 1;
+                for (int route = 0; route < RoadNetwork.routeCount(); route++) {
+                    int kind = RoadNetwork.routeKind(route);
+                    if ((kind == RoadNetwork.COUNTY_BRIDGE) != drawBridges) continue;
+                    int color = RoadNetwork.routeSurface(route) == RoadNetwork.SURFACE_GRAVEL
+                            ? UiCanvas.rgb(163, 133, 91) : kind == RoadNetwork.COUNTY_BRIDGE
+                            ? UiCanvas.rgb(126, 154, 159) : UiCanvas.rgb(77, 91, 96);
+                    float stroke = Math.max(2f, RoadNetwork.routeHalfWidth(route) * scale * 2f);
+                    float bound = halfDiag + stroke;
+                    for (int point = 0; point < RoadNetwork.routePointCount(route) - 1; point++) {
+                        float u0 = (RoadNetwork.routePointX(route, point) - carX) * scale;
+                        float v0 = (RoadNetwork.routePointZ(route, point) - carZ) * scale;
+                        float u1 = (RoadNetwork.routePointX(route, point + 1) - carX) * scale;
+                        float v1 = (RoadNetwork.routePointZ(route, point + 1) - carZ) * scale;
+                        if ((u0 < -bound && u1 < -bound) || (u0 > bound && u1 > bound)
+                                || (v0 < -bound && v1 < -bound) || (v0 > bound && v1 > bound)) continue;
+                        line(canvas, u0, v0, u1, v1, color, stroke);
+                    }
                 }
             }
         }
@@ -4483,6 +4938,7 @@ public final class HudOverlay {
             float rBtnL = rightL + 32f;
             float rBtnR = rightR - 32f;
             float midX = (rBtnL + rBtnR) * 0.5f;
+            float thirdW = (rBtnR - rBtnL - 28f) / 3f;
             if (in(x, y, leftL, 310f, leftR, 414f)) {
                 menuClick(); actions.onResumeRequested();
             } else if (in(x, y, btnL, 512f, btnR, 588f)) {
@@ -4495,9 +4951,11 @@ public final class HudOverlay {
                 menuClick(); showSetup();
             } else if (in(x, y, btnL, 864f, btnR, 940f)) {
                 menuClick(); actions.onDamageRequested();
-            } else if (in(x, y, rBtnL, 702f, midX - 12f, 804f)) {
+            } else if (in(x, y, rBtnL, 702f, rBtnL + thirdW, 804f)) {
                 menuClick(); showMap();
-            } else if (in(x, y, midX + 12f, 702f, rBtnR, 804f)) {
+            } else if (in(x, y, rBtnL + thirdW + 14f, 702f, rBtnL + thirdW * 2f + 14f, 804f)) {
+                menuClick(); showTrafficMenu();
+            } else if (in(x, y, rBtnL + thirdW * 2f + 28f, 702f, rBtnR, 804f)) {
                 menuClick(); showChallenges();
             } else if (multiplayerAvailable && in(x, y, rBtnL, 828f, midX - 12f, 930f)) {
                 menuClick(); actions.onMultiplayerRequested();
@@ -4505,6 +4963,53 @@ public final class HudOverlay {
                 menuClick(); actions.onMainMenuRequested();
             } else if (!multiplayerAvailable && in(x, y, rBtnL, 828f, rBtnR, 930f)) {
                 menuClick(); actions.onMainMenuRequested();
+            }
+        } else if (screen == Screen.TRAFFIC) {
+            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
+                menuClick(); closeTrafficMenu();
+                return;
+            }
+            float leftL = 90f;
+            float leftR = Math.min(1380f, w * 0.62f);
+            float btnL = leftL + 36f;
+            float btnR = leftR - 36f;
+            float btnMid = (btnL + btnR) * 0.5f;
+            if (in(x, y, btnL, 350f, btnMid - 12f, 444f)) {
+                menuClick();
+                boolean currentlyActive;
+                synchronized (simulation) {
+                    currentlyActive = simulation.activeTrafficCount() > 0 && !simulation.multiplayerTrafficSuppressed;
+                }
+                actions.onTrafficDensityChanged(currentlyActive
+                        ? Simulation.TRAFFIC_DENSITY_OFF : Simulation.TRAFFIC_DENSITY_NORMAL);
+                invalidate();
+                return;
+            }
+            if (in(x, y, btnMid + 12f, 350f, btnR, 444f)) {
+                menuClick();
+                actions.onTrafficRespawnRequested();
+                invalidate();
+                return;
+            }
+            float dW = (btnR - btnL - 36f) / 4f;
+            for (int i = 0; i < 4; i++) {
+                float l = btnL + i * (dW + 12f);
+                if (in(x, y, l, 524f, l + dW, 636f)) {
+                    menuClick();
+                    actions.onTrafficDensityChanged(i);
+                    invalidate();
+                    return;
+                }
+            }
+            float mW = (btnR - btnL - 20f) * 0.5f;
+            for (int i = 0; i < 2; i++) {
+                float l = btnL + i * (mW + 20f);
+                if (in(x, y, l, 720f, l + mW, 868f)) {
+                    menuClick();
+                    actions.onTrafficModeChanged(i);
+                    invalidate();
+                    return;
+                }
             }
         } else if (screen == Screen.DAMAGE) {
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
@@ -4677,10 +5182,36 @@ public final class HudOverlay {
             }
         } else if (screen == Screen.MAP) {
             boolean inDrive = mapReturnScreen != Screen.MAIN;
-            boolean hasRoute = navigator != null && navigator.hasRoute();
+            boolean circuit = RoadNetwork.isCircuitMap();
+            MapSpawn[] spawns = activeSpawns();
+            boolean hasRoute = !circuit && navigator != null && navigator.hasRoute();
+            // World Selector tabs
+            float tabR = w - 90f;
+            float tabW = 340f;
+            float tabGap = 16f;
+            float ngpTabL = tabR - tabW;
+            float ivTabL = ngpTabL - tabGap - tabW;
+            if (in(x, y, ivTabL, 186f, ivTabL + tabW, 260f)) {
+                if (circuit) {
+                    menuClick();
+                    selectedMapSpawn = 0;
+                    actions.onMapSelected(RoadNetwork.MAP_IMPACT_VALLEY);
+                    invalidate();
+                }
+                return;
+            }
+            if (in(x, y, ngpTabL, 186f, tabR, 260f)) {
+                if (!circuit) {
+                    menuClick();
+                    selectedMapSpawn = 0;
+                    actions.onMapSelected(RoadNetwork.MAP_NURBURGRING_GP);
+                    invalidate();
+                }
+                return;
+            }
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
                 menuClick(); actions.onMapClosed();
-            } else if ((inDrive || hasRoute) && in(x, y, 390f, h - 130f, 735f, h - 49f)) {
+            } else if (!circuit && (inDrive || hasRoute) && in(x, y, 390f, h - 130f, 735f, h - 49f)) {
                 if (hasRoute) {
                     menuClick();
                     actions.onRouteCleared();
@@ -4690,7 +5221,7 @@ public final class HudOverlay {
                 float mapW = Math.min(1100f, w * .47f), mapH = 510f;
                 float tx = mapX + mapW + 90f;
                 float right = w - 150f;
-                if (inDrive) {
+                if (inDrive && !circuit) {
                     float midX = (tx + right) * 0.5f;
                     if (in(x, y, tx, 807f, midX - 10f, 887f)) {
                         menuClick();
@@ -4707,12 +5238,14 @@ public final class HudOverlay {
                     actions.onPlayAt(selectedMapSpawn);
                     return;
                 }
-                for (int i = 0; i < MAP_SPAWNS.length; i++) {
-                    float top = 444f + i * 44f;
-                    MapSpawn spawn = MAP_SPAWNS[i];
-                    float markerX = mapScreenX(spawn.x, mapX, mapW);
-                    float markerY = mapScreenY(spawn.z, mapY, mapH);
-                    if (in(x, y, tx, top, right, top + 41f)
+                float rowStep = circuit ? 55f : 44f;
+                float rowH = circuit ? 50f : 41f;
+                for (int i = 0; i < spawns.length; i++) {
+                    float top = 444f + i * rowStep;
+                    MapSpawn spawn = spawns[i];
+                    float markerX = circuit ? ngpMapScreenX(spawn.x, mapX, mapW) : mapScreenX(spawn.x, mapX, mapW);
+                    float markerY = circuit ? ngpMapScreenY(spawn.z, mapY, mapH) : mapScreenY(spawn.z, mapY, mapH);
+                    if (in(x, y, tx, top, right, top + rowH)
                             || (in(x, y, mapX, mapY, mapX + mapW, mapY + mapH)
                             && distance(x, y, markerX, markerY) <= 28f)) {
                         menuClick();
@@ -5087,6 +5620,7 @@ public final class HudOverlay {
             case HANDLING: return selectedHandlingMode;
             case CHALLENGES: return selectedChallenge;
             case DAMAGE: return 50; // REPAIR
+            case TRAFFIC: return 0; // SPAWN / CLEAR TRAFFIC
             case SETTINGS: return 100 + settingsCategory;
             default: return -1;
         }
@@ -5168,20 +5702,41 @@ public final class HudOverlay {
             float rBtnL = rightL + 32f;
             float rBtnR = rightR - 32f;
             float midX = (rBtnL + rBtnR) * 0.5f;
+            float thirdW = (rBtnR - rBtnL - 28f) / 3f;
             addMenuTarget(0, leftL, 310f, leftR, 414f, 25f, false, false);
             addMenuTarget(1, btnL, 512f, btnR, 588f, 25f, false, false);
             addMenuTarget(9, btnL, 600f, btnR, 676f, 25f, false, false);
             addMenuTarget(2, btnL, 688f, btnR, 764f, 25f, false, false);
             addMenuTarget(3, btnL, 776f, btnR, 852f, 25f, false, false);
             addMenuTarget(4, btnL, 864f, btnR, 940f, 25f, false, false);
-            addMenuTarget(5, rBtnL, 702f, midX - 12f, 804f, 22f, false, false);
-            addMenuTarget(6, midX + 12f, 702f, rBtnR, 804f, 22f, false, false);
+            addMenuTarget(5, rBtnL, 702f, rBtnL + thirdW, 804f, 22f, false, false);
+            addMenuTarget(10, rBtnL + thirdW + 14f, 702f, rBtnL + thirdW * 2f + 14f, 804f, 22f, false, false);
+            addMenuTarget(6, rBtnL + thirdW * 2f + 28f, 702f, rBtnR, 804f, 22f, false, false);
             if (multiplayerAvailable) {
                 addMenuTarget(8, rBtnL, 828f, midX - 12f, 930f, 22f, false, false);
                 addMenuTarget(7, midX + 12f, 828f, rBtnR, 930f, 22f, false, false);
             } else {
                 addMenuTarget(7, rBtnL, 828f, rBtnR, 930f, 22f, false, false);
             }
+        } else if (screen == Screen.TRAFFIC) {
+            float leftL = 90f;
+            float leftR = Math.min(1380f, w * 0.62f);
+            float btnL = leftL + 36f;
+            float btnR = leftR - 36f;
+            float btnMid = (btnL + btnR) * 0.5f;
+            addMenuTarget(0, btnL, 350f, btnMid - 12f, 444f, 20f, false, false);
+            addMenuTarget(1, btnMid + 12f, 350f, btnR, 444f, 20f, false, false);
+            float dW = (btnR - btnL - 36f) / 4f;
+            for (int i = 0; i < 4; i++) {
+                float l = btnL + i * (dW + 12f);
+                addMenuTarget(10 + i, l, 524f, l + dW, 636f, 18f, false, false);
+            }
+            float mW = (btnR - btnL - 20f) * 0.5f;
+            for (int i = 0; i < 2; i++) {
+                float l = btnL + i * (mW + 20f);
+                addMenuTarget(20 + i, l, 720f, l + mW, 868f, 20f, false, false);
+            }
+            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
         } else if (screen == Screen.GARAGE) {
             for (int type = 0; type < VEHICLE_NAMES.length; type++) {
                 float left = 135f + type * 312f;
@@ -5241,16 +5796,27 @@ public final class HudOverlay {
             }
         } else if (screen == Screen.MAP) {
             boolean inDrive = mapReturnScreen != Screen.MAIN;
-            boolean hasRoute = navigator != null && navigator.hasRoute();
+            boolean circuit = RoadNetwork.isCircuitMap();
+            MapSpawn[] spawns = activeSpawns();
+            boolean hasRoute = !circuit && navigator != null && navigator.hasRoute();
+            float tabR = w - 90f;
+            float tabW = 340f;
+            float tabGap = 16f;
+            float ngpTabL = tabR - tabW;
+            float ivTabL = ngpTabL - tabGap - tabW;
+            addMenuTarget(70, ivTabL, 186f, ivTabL + tabW, 260f, 18f, false, false);
+            addMenuTarget(71, ngpTabL, 186f, tabR, 260f, 18f, false, false);
             float mapX = 150f;
             float mapW = Math.min(1100f, w * .47f);
             float tx = mapX + mapW + 90f;
             float right = w - 150f;
-            for (int i = 0; i < MAP_SPAWNS.length; i++) {
-                float top = 444f + i * 44f;
-                addMenuTarget(i, tx, top, right, top + 41f, 11f, false, false);
+            float rowStep = circuit ? 55f : 44f;
+            float rowH = circuit ? 50f : 41f;
+            for (int i = 0; i < spawns.length; i++) {
+                float top = 444f + i * rowStep;
+                addMenuTarget(i, tx, top, right, top + rowH, 11f, false, false);
             }
-            if (inDrive) {
+            if (inDrive && !circuit) {
                 float midX = (tx + right) * 0.5f;
                 addMenuTarget(50, tx, 807f, midX - 10f, 887f, 21f, false, false);
                 addMenuTarget(51, midX + 10f, 807f, right, 887f, 21f, false, false);
@@ -5579,9 +6145,26 @@ public final class HudOverlay {
             else if (id == 3) showSetup();
             else if (id == 4) actions.onDamageRequested();
             else if (id == 5) showMap();
+            else if (id == 10) showTrafficMenu();
             else if (id == 6) showChallenges();
             else if (id == 8) actions.onMultiplayerRequested();
             else if (id == 7) actions.onMainMenuRequested();
+            return true;
+        }
+        if (screen == Screen.TRAFFIC) {
+            menuClick();
+            if (id == 99) closeTrafficMenu();
+            else if (id == 0) {
+                boolean activeNow;
+                synchronized (simulation) {
+                    activeNow = simulation.activeTrafficCount() > 0 && !simulation.multiplayerTrafficSuppressed;
+                }
+                actions.onTrafficDensityChanged(activeNow
+                        ? Simulation.TRAFFIC_DENSITY_OFF : Simulation.TRAFFIC_DENSITY_NORMAL);
+            } else if (id == 1) actions.onTrafficRespawnRequested();
+            else if (id >= 10 && id < 14) actions.onTrafficDensityChanged(id - 10);
+            else if (id == 20 || id == 21) actions.onTrafficModeChanged(id - 20);
+            invalidate();
             return true;
         }
         if (screen == Screen.GARAGE) {
@@ -5682,15 +6265,25 @@ public final class HudOverlay {
         if (screen == Screen.MAP) {
             menuClick();
             boolean inDrive = mapReturnScreen != Screen.MAIN;
-            if (id == 99) actions.onMapClosed();
-            else if (id == 98) actions.onRouteCleared();
+            boolean circuit = RoadNetwork.isCircuitMap();
+            MapSpawn[] spawns = activeSpawns();
+            if (id == 70) {
+                selectedMapSpawn = 0;
+                actions.onMapSelected(RoadNetwork.MAP_IMPACT_VALLEY);
+                invalidate();
+            } else if (id == 71) {
+                selectedMapSpawn = 0;
+                actions.onMapSelected(RoadNetwork.MAP_NURBURGRING_GP);
+                invalidate();
+            } else if (id == 99) actions.onMapClosed();
+            else if (id == 98 && !circuit) actions.onRouteCleared();
             else if (id == 51) actions.onPlayAt(selectedMapSpawn);
             else if (id == 50) {
-                if (inDrive) actions.onNavigateToSpawn(selectedMapSpawn);
+                if (inDrive && !circuit) actions.onNavigateToSpawn(selectedMapSpawn);
                 else actions.onPlayAt(selectedMapSpawn);
-            } else if (id >= 0 && id < MAP_SPAWNS.length) {
+            } else if (id >= 0 && id < spawns.length) {
                 selectedMapSpawn = id;
-                if (inDrive) actions.onNavigateToSpawn(selectedMapSpawn);
+                if (inDrive && !circuit) actions.onNavigateToSpawn(selectedMapSpawn);
                 else actions.onPlayAt(selectedMapSpawn);
             }
             return true;

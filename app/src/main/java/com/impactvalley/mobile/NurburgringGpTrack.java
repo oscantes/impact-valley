@@ -1,0 +1,1059 @@
+package com.impactvalley.mobile;
+
+/**
+ * Procedural 3D model of the Nürburgring GP-Strecke (~5.15 km, 15 turns, clockwise).
+ *
+ * <p>Provides a single deterministic source of truth for track geometry, authored elevation
+ * (~55 m vertical range from the Start/Finish plateau down to Dunlop-Kehre and back up
+ * through the Michael-Schumacher-S), corner banking/camber, 3D rumble kerbs, gravel traps,
+ * Armco/tire barriers, pit lane, racing line, and AI corner speed targets. A 32 m spatial
+ * grid keeps 120 Hz wheel, terrain, and collision queries O(1) with zero heap allocations
+ * during driving.</p>
+ */
+public final class NurburgringGpTrack {
+    public static final int SPAWN_COUNT = 6;
+    public static final int SECTOR_COUNT = 3;
+
+    /** Surface classification returned by {@link Query}. */
+    public static final int ZONE_TRACK = 0;
+    public static final int ZONE_KERB = 1;
+    public static final int ZONE_RUNOFF_ASPHALT = 2;
+    public static final int ZONE_GRAVEL = 3;
+    public static final int ZONE_GRASS = 4;
+    public static final int ZONE_PIT_LANE = 5;
+
+    public static final float RACING_ASPHALT_GRIP = 1.12f;
+    public static final float KERB_GRIP = 0.96f;
+    public static final float RUNOFF_GRIP = 1.04f;
+    public static final float GRAVEL_TRAP_GRIP = 0.72f;
+    public static final float GRASS_GRIP = 0.62f;
+
+    public static final float KERB_WIDTH = 1.35f;
+    private static final float KERB_RIPPLE_PERIOD = 1.55f;
+    private static final float CELL_SIZE = 32f;
+    private static final float MAX_QUERY_MARGIN = 62f;
+
+    /** Reusable allocation-free query result for physics, audio, and rendering. */
+    public static final class Query {
+        public boolean nearTrack;
+        public boolean onPitLane;
+        public int segmentIndex;
+        public int zone;
+        public int sector;
+        public float s;
+        public float signedOffset;
+        public float absOffset;
+        public float halfWidth;
+        public float surfaceY;
+        public float baseTrackY;
+        public float banking;
+        public float kerbFactor;
+        public float kerbRipple;
+        public float centerX, centerZ;
+        public float tangentX, tangentZ;
+        public float normalX, normalZ;
+        public float barrierLeft;
+        public float barrierRight;
+        public float leftRunoff;
+        public float rightRunoff;
+        public boolean leftGravel;
+        public boolean rightGravel;
+        public float leftKerb;
+        public float rightKerb;
+        public float racingOffset;
+        public float targetSpeed;
+    }
+
+    /** Named spawn presets for the Map menu and controller. */
+    public static final class SpawnPoint {
+        public final String name;
+        public final String description;
+        public final float x, z, yaw;
+        public final float distanceAlong;
+
+        SpawnPoint(String name, String description, float x, float z, float yaw, float distanceAlong) {
+            this.name = name;
+            this.description = description;
+            this.x = x;
+            this.z = z;
+            this.yaw = yaw;
+            this.distanceAlong = distanceAlong;
+        }
+    }
+
+    /** Braking distance board placement along the circuit. */
+    public static final class BrakeBoard {
+        public final float x, y, z, yaw;
+        public final int meters; // 150, 100, or 50
+
+        BrakeBoard(float x, float y, float z, float yaw, int meters) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.yaw = yaw;
+            this.meters = meters;
+        }
+    }
+
+    /** Grandstand / landmark building placement around the GP circuit. */
+    public static final class Landmark {
+        public static final int GRANDSTAND = 0;
+        public static final int PIT_BUILDING = 1;
+        public static final int RACE_CONTROL = 2;
+        public static final int GANTRY = 3;
+        public static final int DUNLOP_ARCH = 4;
+
+        public final int kind;
+        public final float x, y, z, yaw, length, width, height;
+
+        Landmark(int kind, float x, float y, float z, float yaw,
+                 float length, float width, float height) {
+            this.kind = kind;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.yaw = yaw;
+            this.length = length;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    // Control points: {x, z, y, halfWidth, bankingDeg, leftKerb, rightKerb, leftRunoff, rightRunoff, gravelFlags}
+    // gravelFlags: bit 0 = left gravel trap, bit 1 = right gravel trap
+    // Coordinates are scaled uniformly so the closed loop measures ~5,148 m (real FIA GP length).
+    public static final float SCALE_XZ = 1.498f;
+    public static final float PIT_WALL_X = 12.6f * SCALE_XZ;
+    private static final float[][] CONTROLS = {
+            // Start/Finish straight heading North (-Z) along X = 0
+            {   0f,  260f,  32.0f, 7.2f,  0.0f, 0f, 0f,  9f,  8f, 0 }, // 0: Straight entry after Coca-Cola
+            {   0f,  110f,  32.5f, 7.4f,  0.0f, 0f, 0f,  9f,  7f, 0 }, // 1: Main straight south
+            {   0f,    0f,  33.0f, 7.5f,  0.0f, 0f, 0f,  9f,  7f, 0 }, // 2: START / FINISH LINE
+            {   0f, -150f,  34.0f, 7.5f,  0.0f, 0f, 0f,  9f,  7f, 0 }, // 3: Grid / mid straight
+            {   0f, -310f,  35.0f, 7.8f,  0.0f, 0f, 0f, 12f, 10f, 0 }, // 4: Braking zone T1
+
+            // T1 Yokohama-S (tight right hairpin)
+            {  10f, -395f,  34.6f, 8.6f,  1.2f, 1f, 1f, 24f, 12f, 1 }, // 5: T1 entry (left gravel runoff)
+            {  52f, -422f,  33.0f, 8.8f,  2.2f, 1f, 1f, 26f, 12f, 1 }, // 6: T1 apex
+            {  92f, -390f,  30.6f, 8.0f,  1.0f, 1f, 0f, 16f, 12f, 0 }, // 7: T1 exit heading SE
+
+            // T2 - T3 - T4 Mercedes-Arena
+            { 130f, -346f,  27.8f, 7.4f, -1.5f, 1f, 1f, 12f, 16f, 0 }, // 8: T2 left-hander
+            { 188f, -342f,  25.5f, 7.4f, -1.0f, 0f, 1f, 12f, 16f, 0 }, // 9: Short chute to T3
+            { 244f, -318f,  23.6f, 7.8f,  2.2f, 1f, 1f, 20f, 12f, 1 }, // 10: T3 sharp right apex
+            { 252f, -252f,  22.0f, 7.6f,  1.5f, 1f, 1f, 18f, 12f, 0 }, // 11: Arena east side heading S
+            { 226f, -196f,  20.8f, 7.8f,  2.0f, 1f, 1f, 22f, 12f, 1 }, // 12: T4 right apex (gravel outside)
+            { 164f, -184f,  19.8f, 7.4f,  0.5f, 1f, 1f, 14f, 14f, 0 }, // 13: T4 exit heading W
+
+            // T5 Valvoline-Kurve & T6 Ford-Kurve (fast downhill sweepers to the East)
+            { 126f, -158f,  18.6f, 7.4f, -1.8f, 1f, 1f, 14f, 18f, 0 }, // 14: T5 left apex turning S
+            { 132f, -104f,  15.0f, 7.2f, -1.4f, 0f, 1f, 12f, 16f, 0 }, // 15: T5 exit plunging downhill
+            { 188f,  -78f,   8.5f, 7.4f, -2.5f, 1f, 1f, 14f, 20f, 2 }, // 16: T6 Ford-Kurve fast left
+            { 290f, -110f,   0.0f, 7.2f, -2.0f, 1f, 1f, 14f, 18f, 0 }, // 17: Fast downhill straight-ish
+            { 430f, -158f,  -8.5f, 7.2f, -1.0f, 0f, 1f, 14f, 16f, 0 }, // 18: Approaching Dunlop arch
+            { 565f, -188f, -15.5f, 7.8f,  0.5f, 1f, 0f, 20f, 14f, 1 }, // 19: Heavy downhill braking Dunlop
+
+            // T7 Dunlop-Kehre (wide banked 180° right hairpin at lowest point)
+            { 662f, -172f, -19.2f, 8.8f,  4.2f, 1f, 1f, 28f, 14f, 1 }, // 20: Dunlop entry (big gravel trap)
+            { 704f, -106f, -20.0f, 9.0f,  5.5f, 1f, 1f, 28f, 14f, 1 }, // 21: Dunlop mid apex (5.5° banking!)
+            { 658f,  -42f, -19.0f, 8.4f,  4.0f, 1f, 1f, 22f, 14f, 1 }, // 22: Dunlop exit heading SW
+
+            // T8 - T9 Michael-Schumacher-S (iconic high-speed uphill Left-Right!)
+            { 566f,  -20f, -14.5f, 7.4f,  0.5f, 0f, 1f, 14f, 14f, 0 }, // 23: Acceleration climb out of Dunlop
+            { 518f,   28f,  -7.5f, 7.4f, -3.2f, 1f, 1f, 14f, 22f, 2 }, // 24: T8 Schumacher-S fast LEFT
+            { 548f,  112f,   1.5f, 7.4f, -2.0f, 1f, 1f, 14f, 18f, 0 }, // 25: Transition between T8 & T9
+            { 618f,  188f,   9.5f, 7.5f,  2.8f, 1f, 1f, 22f, 14f, 1 }, // 26: T9 Schumacher-S fast RIGHT
+            { 670f,  275f,  16.5f, 7.4f,  1.2f, 1f, 0f, 16f, 14f, 0 }, // 27: Climb toward RTL-Kurve
+
+            // T10 RTL-Kurve & T11 Bit-Kurve
+            { 692f,  365f,  22.0f, 7.8f,  2.5f, 1f, 1f, 24f, 14f, 1 }, // 28: T10 RTL-Kurve right apex
+            { 654f,  445f,  25.5f, 7.6f,  1.8f, 1f, 1f, 20f, 14f, 1 }, // 29: Exit RTL toward Bit-Kurve
+            { 590f,  505f,  28.2f, 7.6f,  2.6f, 1f, 1f, 22f, 14f, 1 }, // 30: T11 Bit-Kurve fast right
+
+            // Back Straight (Veedol / Bilstein straight heading West-North-West)
+            { 485f,  526f,  30.2f, 7.4f,  0.4f, 1f, 0f, 14f, 12f, 0 }, // 31: Back straight launch
+            { 350f,  505f,  32.4f, 7.2f,  0.0f, 0f, 0f, 12f, 12f, 0 }, // 32: Back straight crest
+            { 215f,  474f,  33.6f, 7.6f,  0.0f, 0f, 1f, 14f, 14f, 0 }, // 33: Heavy braking zone NGK
+
+            // T12 - T13 NGK-Schikane (tight Left-Right chicane with high kerbs)
+            { 148f,  482f,  33.5f, 7.8f, -1.2f, 1f, 1f, 18f, 22f, 2 }, // 34: T12 NGK Left apex
+            { 118f,  446f,  33.0f, 7.8f,  1.6f, 1f, 1f, 22f, 16f, 1 }, // 35: T13 NGK Right apex
+            {  86f,  412f,  32.4f, 7.5f,  0.5f, 1f, 1f, 16f, 14f, 0 }, // 36: Short chute to Coca-Cola
+
+            // T14 - T15 Coca-Cola-Kurve (final right-hander onto main straight)
+            {  34f,  394f,  31.8f, 8.0f,  2.8f, 1f, 1f, 22f, 12f, 1 }, // 37: Coca-Cola apex
+            {   4f,  342f,  31.8f, 7.6f,  1.5f, 1f, 0f, 16f, 10f, 0 }, // 38: Exit onto Start/Finish straight
+    };
+
+    private static final int SUBDIVISIONS = 22;
+
+    // Dense sampled track ring
+    private static final int SEG_COUNT;
+    private static final float[] PX, PY, PZ;
+    private static final float[] TX, TZ, NX, NZ; // unit tangent & right-hand normal (outward to +right)
+    private static final float[] SEG_LEN;
+    private static final float[] CUM_S;
+    private static final float[] HALF_W;
+    private static final float[] BANKING;        // radians (positive = right/inside lower, left/outside higher)
+    private static final float[] LEFT_KERB;
+    private static final float[] RIGHT_KERB;
+    private static final float[] LEFT_RUNOFF;
+    private static final float[] RIGHT_RUNOFF;
+    private static final boolean[] LEFT_GRAVEL;
+    private static final boolean[] RIGHT_GRAVEL;
+    private static final float[] CURVATURE;      // signed 1/R (positive = right turn)
+    private static final float[] RACING_OFFSET;  // ideal lateral offset from centerline
+    private static final float[] TARGET_SPEED;   // AI cornering target speed (m/s)
+    private static final int[] SECTOR_OF;
+
+    public static final float LAP_LENGTH;
+    public static final float SECTOR_1_END;
+    public static final float SECTOR_2_END;
+    public static final int START_FINISH_SEG;
+
+    // World bounds of the circuit (for minimap & spatial grid)
+    public static final float MIN_X, MAX_X, MIN_Z, MAX_Z;
+    private static final int GRID_W, GRID_H;
+    private static final float GRID_ORIGIN_X, GRID_ORIGIN_Z;
+    private static final int[][] GRID_CELLS;
+
+    // Pit lane centerline (open spline along inside of Start/Finish straight)
+    private static final float[] PIT_X, PIT_Y, PIT_Z;
+    private static final float[] PIT_TX, PIT_TZ;
+    public static final float PIT_HALF_WIDTH = 4.6f;
+
+    // Spawns, brake boards, landmarks
+    private static final SpawnPoint[] SPAWNS;
+    public static final BrakeBoard[] BRAKE_BOARDS;
+    public static final Landmark[] LANDMARKS;
+
+    // Deterministic Eifel forest trees around the track
+    public static final float[] TREE_X, TREE_Y, TREE_Z, TREE_H;
+
+    static {
+        int ctrlCount = CONTROLS.length;
+        SEG_COUNT = ctrlCount * SUBDIVISIONS;
+        PX = new float[SEG_COUNT];
+        PY = new float[SEG_COUNT];
+        PZ = new float[SEG_COUNT];
+        TX = new float[SEG_COUNT];
+        TZ = new float[SEG_COUNT];
+        NX = new float[SEG_COUNT];
+        NZ = new float[SEG_COUNT];
+        SEG_LEN = new float[SEG_COUNT];
+        CUM_S = new float[SEG_COUNT];
+        HALF_W = new float[SEG_COUNT];
+        BANKING = new float[SEG_COUNT];
+        LEFT_KERB = new float[SEG_COUNT];
+        RIGHT_KERB = new float[SEG_COUNT];
+        LEFT_RUNOFF = new float[SEG_COUNT];
+        RIGHT_RUNOFF = new float[SEG_COUNT];
+        LEFT_GRAVEL = new boolean[SEG_COUNT];
+        RIGHT_GRAVEL = new boolean[SEG_COUNT];
+        CURVATURE = new float[SEG_COUNT];
+        RACING_OFFSET = new float[SEG_COUNT];
+        TARGET_SPEED = new float[SEG_COUNT];
+        SECTOR_OF = new int[SEG_COUNT];
+
+        float minX = Float.POSITIVE_INFINITY, maxX = Float.NEGATIVE_INFINITY;
+        float minZ = Float.POSITIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
+
+        for (int c = 0; c < ctrlCount; c++) {
+            float[] p0 = CONTROLS[(c - 1 + ctrlCount) % ctrlCount];
+            float[] p1 = CONTROLS[c];
+            float[] p2 = CONTROLS[(c + 1) % ctrlCount];
+            float[] p3 = CONTROLS[(c + 2) % ctrlCount];
+            for (int sub = 0; sub < SUBDIVISIONS; sub++) {
+                int idx = c * SUBDIVISIONS + sub;
+                float t = sub / (float) SUBDIVISIONS;
+                float x = catmull(p0[0], p1[0], p2[0], p3[0], t) * SCALE_XZ;
+                float z = catmull(p0[1], p1[1], p2[1], p3[1], t) * SCALE_XZ;
+                float y = catmull(p0[2], p1[2], p2[2], p3[2], t);
+                PX[idx] = x;
+                PY[idx] = y;
+                PZ[idx] = z;
+                HALF_W[idx] = lerp(p1[3], p2[3], t);
+                BANKING[idx] = (float) Math.toRadians(lerp(p1[4], p2[4], t));
+                LEFT_KERB[idx] = smoothstep(0.15f, 0.85f, lerp(p1[5], p2[5], t));
+                RIGHT_KERB[idx] = smoothstep(0.15f, 0.85f, lerp(p1[6], p2[6], t));
+                LEFT_RUNOFF[idx] = lerp(p1[7], p2[7], t);
+                RIGHT_RUNOFF[idx] = lerp(p1[8], p2[8], t);
+                int g1 = Math.round(p1[9]), g2 = Math.round(p2[9]);
+                LEFT_GRAVEL[idx] = ((g1 & 1) != 0 && t < 0.75f) || ((g2 & 1) != 0 && t > 0.25f);
+                RIGHT_GRAVEL[idx] = ((g1 & 2) != 0 && t < 0.75f) || ((g2 & 2) != 0 && t > 0.25f);
+                minX = Math.min(minX, x);
+                maxX = Math.max(maxX, x);
+                minZ = Math.min(minZ, z);
+                maxZ = Math.max(maxZ, z);
+            }
+        }
+
+        // Tangents, normals, segment lengths, and Start/Finish alignment (nearest to X=0, Z=0)
+        int sfIdx = 0;
+        float bestSfDist2 = Float.POSITIVE_INFINITY;
+        for (int i = 0; i < SEG_COUNT; i++) {
+            int next = (i + 1) % SEG_COUNT;
+            float dx = PX[next] - PX[i];
+            float dz = PZ[next] - PZ[i];
+            float len = (float) Math.hypot(dx, dz);
+            SEG_LEN[i] = Math.max(0.01f, len);
+            TX[i] = dx / SEG_LEN[i];
+            TZ[i] = dz / SEG_LEN[i];
+            // Right-hand normal when looking along (tx, tz) in Y-up right-handed coords:
+            // Forward (0, -1) -> Right (+1, 0), so nx = -tz, nz = tx.
+            NX[i] = -TZ[i];
+            NZ[i] = TX[i];
+            float d2 = PX[i] * PX[i] + PZ[i] * PZ[i];
+            if (d2 < bestSfDist2) {
+                bestSfDist2 = d2;
+                sfIdx = i;
+            }
+        }
+        START_FINISH_SEG = sfIdx;
+
+        // Re-index cumulative distance so s = 0 exactly at START_FINISH_SEG
+        float total = 0f;
+        for (int k = 0; k < SEG_COUNT; k++) {
+            int idx = (START_FINISH_SEG + k) % SEG_COUNT;
+            CUM_S[idx] = total;
+            total += SEG_LEN[idx];
+        }
+        LAP_LENGTH = total;
+        SECTOR_1_END = LAP_LENGTH * 0.34f; // End of Mercedes-Arena / Ford entry
+        SECTOR_2_END = LAP_LENGTH * 0.69f; // After Schumacher-S / RTL
+
+        for (int i = 0; i < SEG_COUNT; i++) {
+            float s = CUM_S[i];
+            SECTOR_OF[i] = s < SECTOR_1_END ? 0 : (s < SECTOR_2_END ? 1 : 2);
+        }
+
+        // Signed curvature, racing line offset, and AI cornering target speed
+        float[] rawCurv = new float[SEG_COUNT];
+        for (int i = 0; i < SEG_COUNT; i++) {
+            int prev = (i - 3 + SEG_COUNT) % SEG_COUNT;
+            int next = (i + 3) % SEG_COUNT;
+            // Cross product in XZ: positive when turning right (clockwise)
+            float cross = TX[prev] * TZ[next] - TZ[prev] * TX[next];
+            float dot = clamp(TX[prev] * TX[next] + TZ[prev] * TZ[next], -1f, 1f);
+            float dAngle = (float) Math.atan2(cross, dot);
+            float arcLen = 0f;
+            for (int k = -3; k < 3; k++) arcLen += SEG_LEN[(i + k + SEG_COUNT) % SEG_COUNT];
+            rawCurv[i] = dAngle / Math.max(1f, arcLen);
+        }
+        // Smooth curvature and derive racing line (inside at apexes, outside on entry/exit)
+        for (int i = 0; i < SEG_COUNT; i++) {
+            float sum = 0f;
+            for (int k = -4; k <= 4; k++) sum += rawCurv[(i + k + SEG_COUNT) % SEG_COUNT];
+            CURVATURE[i] = sum / 9f;
+        }
+        for (int i = 0; i < SEG_COUNT; i++) {
+            float cNow = CURVATURE[i];
+            float cAhead = CURVATURE[(i + 10) % SEG_COUNT];
+            float cBehind = CURVATURE[(i - 10 + SEG_COUNT) % SEG_COUNT];
+            // Right turn (c > 0) -> apex on +right (+offset), entry/exit on -left (-offset)
+            float apexPull = clamp(cNow * 145f, -1f, 1f) * (HALF_W[i] - 2.3f);
+            float setupPull = clamp(-(cAhead * 0.55f + cBehind * 0.45f) * 90f, -1f, 1f)
+                    * (HALF_W[i] - 2.8f);
+            RACING_OFFSET[i] = clamp(apexPull * 0.72f + setupPull * 0.28f,
+                    -(HALF_W[i] - 2.1f), HALF_W[i] - 2.1f);
+            float absCurv = Math.abs(cNow);
+            float bankBoost = 1f + Math.max(0f, Math.signum(cNow) * BANKING[i]) * 2.2f;
+            float maxLatAccel = 11.4f * bankBoost;
+            float cornerV = absCurv > 0.0012f
+                    ? (float) Math.sqrt(maxLatAccel / absCurv)
+                    : 72f;
+            TARGET_SPEED[i] = clamp(cornerV, 16.5f, 70f);
+        }
+        // Backward braking pass so AI slows smoothly before heavy braking zones
+        for (int pass = 0; pass < 2; pass++) {
+            for (int k = SEG_COUNT - 1; k >= 0; k--) {
+                int i = (START_FINISH_SEG + k) % SEG_COUNT;
+                int next = (i + 1) % SEG_COUNT;
+                float vNext = TARGET_SPEED[next];
+                float maxBrakeDecel = 9.2f;
+                float allowed = (float) Math.sqrt(vNext * vNext + 2f * maxBrakeDecel * SEG_LEN[i]);
+                if (allowed < TARGET_SPEED[i]) TARGET_SPEED[i] = allowed;
+            }
+        }
+
+        MIN_X = minX - 70f;
+        MAX_X = maxX + 70f;
+        MIN_Z = minZ - 70f;
+        MAX_Z = maxZ + 70f;
+
+        // Build 32 m spatial grid index
+        GRID_ORIGIN_X = MIN_X - CELL_SIZE;
+        GRID_ORIGIN_Z = MIN_Z - CELL_SIZE;
+        GRID_W = (int) Math.ceil((MAX_X - MIN_X + CELL_SIZE * 2f) / CELL_SIZE) + 1;
+        GRID_H = (int) Math.ceil((MAX_Z - MIN_Z + CELL_SIZE * 2f) / CELL_SIZE) + 1;
+        int cellTotal = GRID_W * GRID_H;
+        int[] counts = new int[cellTotal];
+        for (int i = 0; i < SEG_COUNT; i++) {
+            int next = (i + 1) % SEG_COUNT;
+            float reach = Math.max(LEFT_RUNOFF[i], RIGHT_RUNOFF[i]) + HALF_W[i] + 34f;
+            int x0 = clampCell((int) Math.floor((Math.min(PX[i], PX[next]) - reach - GRID_ORIGIN_X) / CELL_SIZE), GRID_W);
+            int x1 = clampCell((int) Math.floor((Math.max(PX[i], PX[next]) + reach - GRID_ORIGIN_X) / CELL_SIZE), GRID_W);
+            int z0 = clampCell((int) Math.floor((Math.min(PZ[i], PZ[next]) - reach - GRID_ORIGIN_Z) / CELL_SIZE), GRID_H);
+            int z1 = clampCell((int) Math.floor((Math.max(PZ[i], PZ[next]) + reach - GRID_ORIGIN_Z) / CELL_SIZE), GRID_H);
+            for (int gz = z0; gz <= z1; gz++) {
+                int row = gz * GRID_W;
+                for (int gx = x0; gx <= x1; gx++) counts[row + gx]++;
+            }
+        }
+        GRID_CELLS = new int[cellTotal][];
+        int[] fill = new int[cellTotal];
+        for (int c = 0; c < cellTotal; c++) {
+            GRID_CELLS[c] = counts[c] == 0 ? null : new int[counts[c]];
+        }
+        for (int i = 0; i < SEG_COUNT; i++) {
+            int next = (i + 1) % SEG_COUNT;
+            float reach = Math.max(LEFT_RUNOFF[i], RIGHT_RUNOFF[i]) + HALF_W[i] + 34f;
+            int x0 = clampCell((int) Math.floor((Math.min(PX[i], PX[next]) - reach - GRID_ORIGIN_X) / CELL_SIZE), GRID_W);
+            int x1 = clampCell((int) Math.floor((Math.max(PX[i], PX[next]) + reach - GRID_ORIGIN_X) / CELL_SIZE), GRID_W);
+            int z0 = clampCell((int) Math.floor((Math.min(PZ[i], PZ[next]) - reach - GRID_ORIGIN_Z) / CELL_SIZE), GRID_H);
+            int z1 = clampCell((int) Math.floor((Math.max(PZ[i], PZ[next]) + reach - GRID_ORIGIN_Z) / CELL_SIZE), GRID_H);
+            for (int gz = z0; gz <= z1; gz++) {
+                int row = gz * GRID_W;
+                for (int gx = x0; gx <= x1; gx++) {
+                    int cell = row + gx;
+                    GRID_CELLS[cell][fill[cell]++] = i;
+                }
+            }
+        }
+
+        // Build Pit Lane parallel to the Start/Finish straight on the inside (+X)
+        float[][] pitCtrl = {
+                {  9f * SCALE_XZ,  305f * SCALE_XZ, 32.0f },
+                { 18f * SCALE_XZ,  245f * SCALE_XZ, 32.2f },
+                { 21f * SCALE_XZ,  140f * SCALE_XZ, 32.5f },
+                { 21f * SCALE_XZ,    0f * SCALE_XZ, 33.0f },
+                { 21f * SCALE_XZ, -145f * SCALE_XZ, 34.0f },
+                { 18f * SCALE_XZ, -250f * SCALE_XZ, 34.7f },
+                {  9f * SCALE_XZ, -312f * SCALE_XZ, 35.0f },
+        };
+        int pitSub = 10;
+        int pitCount = (pitCtrl.length - 1) * pitSub + 1;
+        PIT_X = new float[pitCount];
+        PIT_Y = new float[pitCount];
+        PIT_Z = new float[pitCount];
+        PIT_TX = new float[pitCount];
+        PIT_TZ = new float[pitCount];
+        for (int i = 0; i < pitCount; i++) {
+            int seg = Math.min(i / pitSub, pitCtrl.length - 2);
+            float t = i == pitCount - 1 ? 1f : (i % pitSub) / (float) pitSub;
+            int pr = Math.max(0, seg - 1);
+            int nx = Math.min(pitCtrl.length - 1, seg + 2);
+            PIT_X[i] = catmull(pitCtrl[pr][0], pitCtrl[seg][0], pitCtrl[seg + 1][0], pitCtrl[nx][0], t);
+            PIT_Z[i] = catmull(pitCtrl[pr][1], pitCtrl[seg][1], pitCtrl[seg + 1][1], pitCtrl[nx][1], t);
+            PIT_Y[i] = catmull(pitCtrl[pr][2], pitCtrl[seg][2], pitCtrl[seg + 1][2], pitCtrl[nx][2], t);
+        }
+        for (int i = 0; i < pitCount; i++) {
+            int i0 = Math.max(0, i - 1);
+            int i1 = Math.min(pitCount - 1, i + 1);
+            float dx = PIT_X[i1] - PIT_X[i0];
+            float dz = PIT_Z[i1] - PIT_Z[i0];
+            float len = Math.max(0.01f, (float) Math.hypot(dx, dz));
+            PIT_TX[i] = dx / len;
+            PIT_TZ[i] = dz / len;
+        }
+
+        // Build named spawns from actual track coordinates
+        int arenaSeg = segmentAtDistance(LAP_LENGTH * 0.145f);
+        int dunlopSeg = segmentAtDistance(LAP_LENGTH * 0.435f);
+        int schumacherSeg = segmentAtDistance(LAP_LENGTH * 0.545f);
+        int ngkSeg = segmentAtDistance(LAP_LENGTH * 0.855f);
+        SPAWNS = new SpawnPoint[] {
+                new SpawnPoint("START GRID", "Pole position on the Nürburgring GP main straight",
+                        0f, 18f, 0f, LAP_LENGTH - 18f),
+                new SpawnPoint("PIT EXIT", "Pit lane exit merging toward Turn 1 Yokohama-S",
+                        PIT_X[pitCount - 16], PIT_Z[pitCount - 16],
+                        yawFromTangent(PIT_TX[pitCount - 16], PIT_TZ[pitCount - 16]),
+                        LAP_LENGTH * 0.04f),
+                new SpawnPoint("MERCEDES ARENA", "Technical stadium corners T2–T4",
+                        PX[arenaSeg], PZ[arenaSeg],
+                        yawFromTangent(TX[arenaSeg], TZ[arenaSeg]), CUM_S[arenaSeg]),
+                new SpawnPoint("DUNLOP HAIRPIN", "Steep downhill braking into the banked 180° hairpin",
+                        PX[dunlopSeg], PZ[dunlopSeg],
+                        yawFromTangent(TX[dunlopSeg], TZ[dunlopSeg]), CUM_S[dunlopSeg]),
+                new SpawnPoint("SCHUMACHER-S", "High-speed uphill left-right sweepers",
+                        PX[schumacherSeg], PZ[schumacherSeg],
+                        yawFromTangent(TX[schumacherSeg], TZ[schumacherSeg]), CUM_S[schumacherSeg]),
+                new SpawnPoint("NGK CHICANE", "Back straight flat-out into heavy braking chicane",
+                        PX[ngkSeg], PZ[ngkSeg],
+                        yawFromTangent(TX[ngkSeg], TZ[ngkSeg]), CUM_S[ngkSeg])
+        };
+
+        // Braking distance boards (150m, 100m, 50m) before major braking zones
+        float[] brakingTargets = {
+                segmentDistanceForControl(5),  // T1 Yokohama-S
+                segmentDistanceForControl(10), // T3 Arena
+                segmentDistanceForControl(20), // T7 Dunlop-Kehre
+                segmentDistanceForControl(28), // T10 RTL-Kurve
+                segmentDistanceForControl(34), // T12 NGK-Schikane
+                segmentDistanceForControl(37), // T14 Coca-Cola
+        };
+        float[] boardSides = { -1f, -1f, -1f, -1f, 1f, -1f }; // outside of corner
+        BRAKE_BOARDS = new BrakeBoard[brakingTargets.length * 3];
+        int bIdx = 0;
+        int[] dists = { 150, 100, 50 };
+        for (int z = 0; z < brakingTargets.length; z++) {
+            for (int d = 0; d < 3; d++) {
+                float s = wrapDistance(brakingTargets[z] - dists[d]);
+                int seg = segmentAtDistance(s);
+                float side = boardSides[z];
+                float off = HALF_W[seg] + 3.8f;
+                float bx = PX[seg] + NX[seg] * side * off;
+                float bz = PZ[seg] + NZ[seg] * side * off;
+                float by = PY[seg] - side * off * (float) Math.sin(BANKING[seg]) * 0.4f;
+                BRAKE_BOARDS[bIdx++] = new BrakeBoard(bx, by, bz,
+                        yawFromTangent(TX[seg], TZ[seg]), dists[d]);
+            }
+        }
+
+        // Key architectural landmarks around the GP track
+        int archSeg = segmentAtDistance(segmentDistanceForControl(18) + 45f);
+        int arenaStandSeg = segmentAtDistance(segmentDistanceForControl(11));
+        int dunlopStandSeg = segmentAtDistance(segmentDistanceForControl(21));
+        int ngkStandSeg = segmentAtDistance(segmentDistanceForControl(35));
+        LANDMARKS = new Landmark[] {
+                // Start/Finish overhead gantry spanning main straight
+                new Landmark(Landmark.GANTRY, 0f, PY[START_FINISH_SEG], 0f, 0f,
+                        19.5f, 3.4f, 6.8f),
+                // Main Pit Building (east side of pit lane)
+                new Landmark(Landmark.PIT_BUILDING, 38f * SCALE_XZ, 33.0f, 0f, 0f,
+                        18f, 230f, 11.5f),
+                // Race Control Tower beside pit building
+                new Landmark(Landmark.RACE_CONTROL, 36f * SCALE_XZ, 33.0f, -135f * SCALE_XZ, 0f,
+                        15f, 15f, 21f),
+                // Main Grandstand (west side of Start/Finish straight)
+                new Landmark(Landmark.GRANDSTAND, -26f * SCALE_XZ, 33.0f, -15f * SCALE_XZ, 0f,
+                        22f, 240f, 15f),
+                // T1 / Mercedes-Arena Grandstand
+                new Landmark(Landmark.GRANDSTAND,
+                        PX[arenaStandSeg] - NX[arenaStandSeg] * 34f,
+                        PY[arenaStandSeg] + 1.5f,
+                        PZ[arenaStandSeg] - NZ[arenaStandSeg] * 34f,
+                        yawFromTangent(TX[arenaStandSeg], TZ[arenaStandSeg]),
+                        18f, 110f, 13f),
+                // Dunlop Footbridge / Arch over downhill approach
+                new Landmark(Landmark.DUNLOP_ARCH,
+                        PX[archSeg], PY[archSeg], PZ[archSeg],
+                        yawFromTangent(TX[archSeg], TZ[archSeg]),
+                        21f, 4.2f, 7.6f),
+                // Dunlop Hairpin Grandstand (outside)
+                new Landmark(Landmark.GRANDSTAND,
+                        PX[dunlopStandSeg] - NX[dunlopStandSeg] * 42f,
+                        PY[dunlopStandSeg] + 2.5f,
+                        PZ[dunlopStandSeg] - NZ[dunlopStandSeg] * 42f,
+                        yawFromTangent(TX[dunlopStandSeg], TZ[dunlopStandSeg]),
+                        18f, 95f, 12f),
+                // NGK Chicane Grandstand
+                new Landmark(Landmark.GRANDSTAND,
+                        PX[ngkStandSeg] - NX[ngkStandSeg] * 36f,
+                        PY[ngkStandSeg] + 1.0f,
+                        PZ[ngkStandSeg] - NZ[ngkStandSeg] * 36f,
+                        yawFromTangent(TX[ngkStandSeg], TZ[ngkStandSeg]),
+                        16f, 88f, 11.5f)
+        };
+
+        // Procedural Eifel forest pine trees outside barriers & landmarks
+        Query treeQuery = new Query();
+        int maxTrees = 560;
+        float[] txArr = new float[maxTrees];
+        float[] tyArr = new float[maxTrees];
+        float[] tzArr = new float[maxTrees];
+        float[] thArr = new float[maxTrees];
+        int treeCount = 0;
+        for (int i = 0; i < 1600 && treeCount < maxTrees; i++) {
+            float rx = fract((float) Math.sin(i * 127.1f + 1.3f) * 43758.5453f);
+            float rz = fract((float) Math.sin(i * 269.5f + 7.7f) * 28461.1234f);
+            float x = MIN_X - 80f + rx * (MAX_X - MIN_X + 160f);
+            float z = MIN_Z - 80f + rz * (MAX_Z - MIN_Z + 160f);
+            query(x, z, treeQuery);
+            if (treeQuery.nearTrack) {
+                float barrier = treeQuery.signedOffset < 0f
+                        ? treeQuery.barrierLeft : treeQuery.barrierRight;
+                if (treeQuery.absOffset < barrier + 9f) continue;
+            }
+            if (pitDistance(x, z) < PIT_HALF_WIDTH + 14f) continue;
+            boolean hitsLandmark = false;
+            for (Landmark lm : LANDMARKS) {
+                float dx = x - lm.x, dz = z - lm.z;
+                float r = Math.max(lm.length, lm.width) * 0.62f + 10f;
+                if (dx * dx + dz * dz < r * r) {
+                    hitsLandmark = true;
+                    break;
+                }
+            }
+            if (hitsLandmark) continue;
+            txArr[treeCount] = x;
+            tzArr[treeCount] = z;
+            tyArr[treeCount] = terrainHeight(x, z);
+            thArr[treeCount] = 6.2f + fract((float) Math.sin(i * 41.7f) * 9123.3f) * 5.8f;
+            treeCount++;
+        }
+        TREE_X = new float[treeCount];
+        TREE_Y = new float[treeCount];
+        TREE_Z = new float[treeCount];
+        TREE_H = new float[treeCount];
+        System.arraycopy(txArr, 0, TREE_X, 0, treeCount);
+        System.arraycopy(tyArr, 0, TREE_Y, 0, treeCount);
+        System.arraycopy(tzArr, 0, TREE_Z, 0, treeCount);
+        System.arraycopy(thArr, 0, TREE_H, 0, treeCount);
+    }
+
+    private NurburgringGpTrack() { }
+
+    public static int segmentCount() { return SEG_COUNT; }
+    public static float segmentX(int i) { return PX[wrapSeg(i)]; }
+    public static float segmentY(int i) { return PY[wrapSeg(i)]; }
+    public static float segmentZ(int i) { return PZ[wrapSeg(i)]; }
+    public static float segmentTangentX(int i) { return TX[wrapSeg(i)]; }
+    public static float segmentTangentZ(int i) { return TZ[wrapSeg(i)]; }
+    public static float segmentNormalX(int i) { return NX[wrapSeg(i)]; }
+    public static float segmentNormalZ(int i) { return NZ[wrapSeg(i)]; }
+    public static float segmentHalfWidth(int i) { return HALF_W[wrapSeg(i)]; }
+    public static float segmentBanking(int i) { return BANKING[wrapSeg(i)]; }
+    public static float segmentLeftKerb(int i) { return LEFT_KERB[wrapSeg(i)]; }
+    public static float segmentRightKerb(int i) { return RIGHT_KERB[wrapSeg(i)]; }
+    public static float segmentLeftRunoff(int i) { return LEFT_RUNOFF[wrapSeg(i)]; }
+    public static float segmentRightRunoff(int i) { return RIGHT_RUNOFF[wrapSeg(i)]; }
+    public static boolean segmentLeftGravel(int i) { return LEFT_GRAVEL[wrapSeg(i)]; }
+    public static boolean segmentRightGravel(int i) { return RIGHT_GRAVEL[wrapSeg(i)]; }
+    public static float segmentDistance(int i) { return CUM_S[wrapSeg(i)]; }
+    public static float segmentRacingOffset(int i) { return RACING_OFFSET[wrapSeg(i)]; }
+    public static float segmentTargetSpeed(int i) { return TARGET_SPEED[wrapSeg(i)]; }
+    public static float segmentBarrierLeft(int i) { int w = wrapSeg(i); return HALF_W[w] + LEFT_RUNOFF[w]; }
+    public static float segmentBarrierRight(int i) { int w = wrapSeg(i); return HALF_W[w] + RIGHT_RUNOFF[w]; }
+
+    public static int pitPointCount() { return PIT_X.length; }
+    public static float pitPointX(int i) { return PIT_X[i]; }
+    public static float pitPointY(int i) { return PIT_Y[i]; }
+    public static float pitPointZ(int i) { return PIT_Z[i]; }
+    public static float pitTangentX(int i) { return PIT_TX[i]; }
+    public static float pitTangentZ(int i) { return PIT_TZ[i]; }
+
+    public static SpawnPoint spawn(int index) {
+        return SPAWNS[Math.max(0, Math.min(SPAWNS.length - 1, index))];
+    }
+
+    /** Returns F1/GT staggered 2-wide starting grid position for multiplayer/race starts. */
+    public static void gridSlotPose(int slotIndex, float[] outXZTYaw) {
+        int slot = Math.max(0, slotIndex);
+        float lane = (slot % 2 == 0) ? -3.0f : 3.0f;
+        float z = 18f + slot * 7.2f;
+        outXZTYaw[0] = lane;
+        outXZTYaw[1] = z;
+        outXZTYaw[2] = 0f; // facing North (-Z) toward Turn 1
+    }
+
+    /** Samples an arbitrary distance along the closed loop into world position, heading & speed. */
+    public static void sampleAlong(float distance, float lateralOffset, float[] outXZYYawSpeed) {
+        float s = wrapDistance(distance);
+        int seg = segmentAtDistance(s);
+        int next = (seg + 1) % SEG_COUNT;
+        float localS = s - CUM_S[seg];
+        if (localS < 0f) localS += LAP_LENGTH;
+        float t = clamp(localS / SEG_LEN[seg], 0f, 1f);
+        float cx = lerp(PX[seg], PX[next], t);
+        float cy = lerp(PY[seg], PY[next], t);
+        float cz = lerp(PZ[seg], PZ[next], t);
+        float tx = lerp(TX[seg], TX[next], t);
+        float tz = lerp(TZ[seg], TZ[next], t);
+        float tLen = Math.max(0.001f, (float) Math.hypot(tx, tz));
+        tx /= tLen;
+        tz /= tLen;
+        float nx = -tz, nz = tx;
+        float bank = lerp(BANKING[seg], BANKING[next], t);
+        outXZYYawSpeed[0] = cx + nx * lateralOffset;
+        outXZYYawSpeed[1] = cz + nz * lateralOffset;
+        outXZYYawSpeed[2] = cy - lateralOffset * (float) Math.sin(bank);
+        outXZYYawSpeed[3] = yawFromTangent(tx, tz);
+        outXZYYawSpeed[4] = lerp(TARGET_SPEED[seg], TARGET_SPEED[next], t);
+    }
+
+    public static float racingOffsetAtDistance(float distance) {
+        int seg = segmentAtDistance(wrapDistance(distance));
+        return RACING_OFFSET[seg];
+    }
+
+    public static float halfWidthAtDistance(float distance) {
+        int seg = segmentAtDistance(wrapDistance(distance));
+        return HALF_W[seg];
+    }
+
+    /** Fast O(1) spatial query for the nearest point on the GP circuit (or pit lane). */
+    public static void query(float x, float z, Query out) {
+        out.nearTrack = false;
+        out.onPitLane = false;
+        out.zone = ZONE_GRASS;
+        out.kerbFactor = 0f;
+        out.kerbRipple = 0f;
+
+        int gx = (int) Math.floor((x - GRID_ORIGIN_X) / CELL_SIZE);
+        int gz = (int) Math.floor((z - GRID_ORIGIN_Z) / CELL_SIZE);
+        int[] candidates = (gx >= 0 && gx < GRID_W && gz >= 0 && gz < GRID_H)
+                ? GRID_CELLS[gz * GRID_W + gx] : null;
+
+        float bestDist2 = MAX_QUERY_MARGIN * MAX_QUERY_MARGIN;
+        int bestSeg = -1;
+        float bestT = 0f;
+
+        if (candidates != null) {
+            for (int k = 0; k < candidates.length; k++) {
+                int i = candidates[k];
+                int next = (i + 1) % SEG_COUNT;
+                float dx = PX[next] - PX[i];
+                float dz = PZ[next] - PZ[i];
+                float len2 = dx * dx + dz * dz;
+                if (len2 < 0.0001f) continue;
+                float t = clamp(((x - PX[i]) * dx + (z - PZ[i]) * dz) / len2, 0f, 1f);
+                float ox = x - (PX[i] + dx * t);
+                float oz = z - (PZ[i] + dz * t);
+                float d2 = ox * ox + oz * oz;
+                if (d2 < bestDist2) {
+                    bestDist2 = d2;
+                    bestSeg = i;
+                    bestT = t;
+                }
+            }
+        }
+
+        if (bestSeg < 0) {
+            out.surfaceY = backgroundHills(x, z);
+            out.baseTrackY = out.surfaceY;
+            return;
+        }
+
+        int next = (bestSeg + 1) % SEG_COUNT;
+        float cx = lerp(PX[bestSeg], PX[next], bestT);
+        float cy = lerp(PY[bestSeg], PY[next], bestT);
+        float cz = lerp(PZ[bestSeg], PZ[next], bestT);
+        float tx = lerp(TX[bestSeg], TX[next], bestT);
+        float tz = lerp(TZ[bestSeg], TZ[next], bestT);
+        float tLen = Math.max(0.001f, (float) Math.hypot(tx, tz));
+        tx /= tLen;
+        tz /= tLen;
+        float nx = -tz, nz = tx;
+
+        float signedOffset = (x - cx) * nx + (z - cz) * nz;
+        float absOffset = Math.abs(signedOffset);
+        float halfW = lerp(HALF_W[bestSeg], HALF_W[next], bestT);
+        float bank = lerp(BANKING[bestSeg], BANKING[next], bestT);
+        float leftKerb = lerp(LEFT_KERB[bestSeg], LEFT_KERB[next], bestT);
+        float rightKerb = lerp(RIGHT_KERB[bestSeg], RIGHT_KERB[next], bestT);
+        float leftRun = lerp(LEFT_RUNOFF[bestSeg], LEFT_RUNOFF[next], bestT);
+        float rightRun = lerp(RIGHT_RUNOFF[bestSeg], RIGHT_RUNOFF[next], bestT);
+        float s = wrapDistance(CUM_S[bestSeg] + SEG_LEN[bestSeg] * bestT);
+
+        // Positive banking tilts right/inside down and left/outside up
+        float bankClamp = clamp(signedOffset, -(halfW + 3.5f), halfW + 3.5f);
+        float trackY = cy - bankClamp * (float) Math.sin(bank);
+
+        // Determine kerb height & zone
+        float activeKerb = signedOffset < 0f ? leftKerb : rightKerb;
+        float runoffDist = signedOffset < 0f ? leftRun : rightRun;
+        boolean hasGravel = signedOffset < 0f ? LEFT_GRAVEL[bestSeg] : RIGHT_GRAVEL[bestSeg];
+
+        int zone = ZONE_GRASS;
+        float kerbRipple = 0f;
+        float kerbHeight = 0f;
+
+        if (absOffset <= halfW) {
+            zone = ZONE_TRACK;
+        } else if (activeKerb > 0.35f && absOffset <= halfW + KERB_WIDTH) {
+            zone = ZONE_KERB;
+            float u = (absOffset - halfW) / KERB_WIDTH;
+            float wave = 0.5f + 0.5f * (float) Math.sin(s * (float) Math.PI * 2f / KERB_RIPPLE_PERIOD);
+            float profile = smoothstep(0f, 0.18f, u) * (1f - smoothstep(0.78f, 1.0f, u));
+            kerbRipple = profile * (0.45f + 0.55f * wave);
+            kerbHeight = profile * (0.028f + 0.036f * wave);
+        } else if (absOffset <= halfW + runoffDist) {
+            float pastEdge = absOffset - halfW;
+            if (hasGravel && pastEdge >= 3.2f && pastEdge <= runoffDist - 1.5f) {
+                zone = ZONE_GRAVEL;
+            } else if (pastEdge <= 4.2f) {
+                zone = ZONE_RUNOFF_ASPHALT;
+            } else {
+                zone = ZONE_GRASS;
+            }
+        }
+
+        // Smooth blend from track plateau into surrounding Eifel hills outside the barrier
+        float barrier = halfW + runoffDist;
+        float terrainY;
+        if (absOffset <= barrier + 2f) {
+            terrainY = trackY + kerbHeight;
+            // Subtle gravel trap depression
+            if (zone == ZONE_GRAVEL) {
+                float gWave = (float) Math.sin(s * 0.9f) * 0.015f;
+                terrainY -= 0.06f + gWave;
+            }
+        } else {
+            float blend = smoothstep(barrier + 2f, barrier + 34f, absOffset);
+            terrainY = lerp(trackY, backgroundHills(x, z), blend);
+        }
+
+        // Check pit lane override (parallel on +X side of Start/Finish straight)
+        float pitDist = pitSample(x, z, out);
+        if (pitDist <= PIT_HALF_WIDTH + 4.5f && absOffset > halfW + 1.0f) {
+            float pitY = out.baseTrackY;
+            if (pitDist <= PIT_HALF_WIDTH) {
+                out.onPitLane = true;
+                zone = ZONE_PIT_LANE;
+                terrainY = pitY;
+            } else {
+                float pb = smoothstep(PIT_HALF_WIDTH, PIT_HALF_WIDTH + 4.5f, pitDist);
+                terrainY = lerp(pitY, terrainY, pb);
+            }
+        }
+
+        out.nearTrack = true;
+        out.segmentIndex = bestSeg;
+        out.zone = zone;
+        out.sector = SECTOR_OF[bestSeg];
+        out.s = s;
+        out.signedOffset = signedOffset;
+        out.absOffset = absOffset;
+        out.halfWidth = halfW;
+        out.surfaceY = terrainY;
+        out.baseTrackY = trackY;
+        out.banking = bank;
+        out.kerbFactor = zone == ZONE_KERB ? activeKerb : 0f;
+        out.kerbRipple = kerbRipple;
+        out.centerX = cx;
+        out.centerZ = cz;
+        out.tangentX = tx;
+        out.tangentZ = tz;
+        out.normalX = nx;
+        out.normalZ = nz;
+        out.barrierLeft = halfW + leftRun;
+        out.barrierRight = halfW + rightRun;
+        out.leftRunoff = leftRun;
+        out.rightRunoff = rightRun;
+        out.leftGravel = LEFT_GRAVEL[bestSeg];
+        out.rightGravel = RIGHT_GRAVEL[bestSeg];
+        out.leftKerb = leftKerb;
+        out.rightKerb = rightKerb;
+        out.racingOffset = lerp(RACING_OFFSET[bestSeg], RACING_OFFSET[next], bestT);
+        out.targetSpeed = lerp(TARGET_SPEED[bestSeg], TARGET_SPEED[next], bestT);
+    }
+
+    private static float pitSample(float x, float z, Query out) {
+        if (x < 0f || x > 55f * SCALE_XZ || z < -340f * SCALE_XZ || z > 340f * SCALE_XZ) return Float.POSITIVE_INFINITY;
+        float best2 = Float.POSITIVE_INFINITY;
+        float bestY = 33f;
+        for (int i = 1; i < PIT_X.length; i++) {
+            float dx = PIT_X[i] - PIT_X[i - 1];
+            float dz = PIT_Z[i] - PIT_Z[i - 1];
+            float len2 = dx * dx + dz * dz;
+            if (len2 < 0.0001f) continue;
+            float t = clamp(((x - PIT_X[i - 1]) * dx + (z - PIT_Z[i - 1]) * dz) / len2, 0f, 1f);
+            float ox = x - (PIT_X[i - 1] + dx * t);
+            float oz = z - (PIT_Z[i - 1] + dz * t);
+            float d2 = ox * ox + oz * oz;
+            if (d2 < best2) {
+                best2 = d2;
+                bestY = lerp(PIT_Y[i - 1], PIT_Y[i], t);
+            }
+        }
+        out.baseTrackY = bestY;
+        return (float) Math.sqrt(best2);
+    }
+
+    private static float pitDistance(float x, float z) {
+        if (x < -10f || x > 65f * SCALE_XZ || z < -360f * SCALE_XZ || z > 360f * SCALE_XZ) return Float.POSITIVE_INFINITY;
+        float best2 = Float.POSITIVE_INFINITY;
+        for (int i = 1; i < PIT_X.length; i++) {
+            float dx = PIT_X[i] - PIT_X[i - 1];
+            float dz = PIT_Z[i] - PIT_Z[i - 1];
+            float len2 = dx * dx + dz * dz;
+            if (len2 < 0.0001f) continue;
+            float t = clamp(((x - PIT_X[i - 1]) * dx + (z - PIT_Z[i - 1]) * dz) / len2, 0f, 1f);
+            float ox = x - (PIT_X[i - 1] + dx * t);
+            float oz = z - (PIT_Z[i - 1] + dz * t);
+            best2 = Math.min(best2, ox * ox + oz * oz);
+        }
+        return (float) Math.sqrt(best2);
+    }
+
+    /** Terrain height anywhere in the Eifel hills / Nürburgring GP world. */
+    public static float terrainHeight(float x, float z) {
+        Query q = new Query();
+        query(x, z, q);
+        return q.surfaceY;
+    }
+
+    /** Allocation-free terrain height using caller's reusable Query. */
+    public static float terrainHeight(float x, float z, Query scratch) {
+        query(x, z, scratch);
+        return scratch.surfaceY;
+    }
+
+    /** Surface weights & dry grip for 120 Hz tire physics. */
+    public static void sampleSurface(float x, float z, RoadNetwork.SurfaceMix out, Query scratch) {
+        query(x, z, scratch);
+        if (!scratch.nearTrack) {
+            out.asphaltBlend = 0f;
+            out.gravelBlend = 0f;
+            out.grassBlend = 1f;
+            out.dryGrip = GRASS_GRIP;
+            out.onKerb = false;
+            out.kerbRipple = 0f;
+            out.inGravelTrap = false;
+            return;
+        }
+        out.onKerb = scratch.zone == ZONE_KERB;
+        out.kerbRipple = scratch.kerbRipple;
+        out.inGravelTrap = scratch.zone == ZONE_GRAVEL;
+
+        if (scratch.zone == ZONE_TRACK || scratch.zone == ZONE_PIT_LANE) {
+            out.asphaltBlend = 1f;
+            out.gravelBlend = 0f;
+            out.grassBlend = 0f;
+            out.dryGrip = RACING_ASPHALT_GRIP;
+        } else if (scratch.zone == ZONE_KERB) {
+            out.asphaltBlend = 0.85f;
+            out.gravelBlend = 0.15f;
+            out.grassBlend = 0f;
+            out.dryGrip = KERB_GRIP;
+        } else if (scratch.zone == ZONE_RUNOFF_ASPHALT) {
+            out.asphaltBlend = 0.92f;
+            out.gravelBlend = 0.08f;
+            out.grassBlend = 0f;
+            out.dryGrip = RUNOFF_GRIP;
+        } else if (scratch.zone == ZONE_GRAVEL) {
+            out.asphaltBlend = 0f;
+            out.gravelBlend = 1f;
+            out.grassBlend = 0f;
+            out.dryGrip = GRAVEL_TRAP_GRIP;
+        } else {
+            out.asphaltBlend = 0f;
+            out.gravelBlend = 0f;
+            out.grassBlend = 1f;
+            out.dryGrip = GRASS_GRIP;
+        }
+    }
+
+    /**
+     * Checks whether a point/vehicle at (x, z) with given radius penetrates the outer
+     * Armco/tire barrier or pit wall. Writes inward push normal (nx, nz) and penetration depth
+     * into {@code outNxNzPen} and returns true on contact.
+     */
+    public static boolean sampleBarrierCollision(float x, float z, float radius,
+                                                 Query scratch, float[] outNxNzPen) {
+        query(x, z, scratch);
+        if (!scratch.nearTrack) return false;
+
+        // Pit wall separating Start/Finish straight and pit lane
+        if (x > 6f && x < PIT_WALL_X + 10f && z > -250f * SCALE_XZ && z < 235f * SCALE_XZ) {
+            float wallX = PIT_WALL_X;
+            float dx = x - wallX;
+            float pen = (0.45f + radius) - Math.abs(dx);
+            if (pen > 0f) {
+                outNxNzPen[0] = dx >= 0f ? 1f : -1f;
+                outNxNzPen[1] = 0f;
+                outNxNzPen[2] = pen;
+                return true;
+            }
+        }
+        // Outer pit lane wall (on pit-building side)
+        if (scratch.onPitLane || (x > 22f * SCALE_XZ * 0.8f && x < 34f * SCALE_XZ && z > -280f * SCALE_XZ && z < 265f * SCALE_XZ)) {
+            float outerPitWallX = 26.2f * SCALE_XZ;
+            float pen = (x + radius) - outerPitWallX;
+            if (pen > 0f && x < outerPitWallX + 4f) {
+                outNxNzPen[0] = -1f;
+                outNxNzPen[1] = 0f;
+                outNxNzPen[2] = pen;
+                return true;
+            }
+            return false; // don't trigger main-straight right barrier while inside pit lane!
+        }
+
+        // Main track left & right Armco barriers (leave right side open along pit lane blend zone)
+        boolean inPitOpenZone = x > 0f && z > -315f * SCALE_XZ && z < 305f * SCALE_XZ;
+        float limit = scratch.signedOffset < 0f ? scratch.barrierLeft : scratch.barrierRight;
+        if (inPitOpenZone && scratch.signedOffset > 0f) return false;
+
+        float pen = (scratch.absOffset + radius) - limit;
+        if (pen > 0f && scratch.absOffset < limit + 6.5f) {
+            float inward = scratch.signedOffset < 0f ? 1f : -1f;
+            outNxNzPen[0] = scratch.normalX * inward;
+            outNxNzPen[1] = scratch.normalZ * inward;
+            outNxNzPen[2] = pen;
+            return true;
+        }
+        return false;
+    }
+
+    /** Rolling Eifel mountain hills surrounding the GP circuit. */
+    private static float backgroundHills(float x, float z) {
+        // Gentle macro slope matching the track's plateau (west ~33 m) down toward Dunlop (east ~-20 m)
+        float macro = 30f - clamp((x - 60f) / 760f, -0.35f, 1.15f) * 44f
+                + 8f * (float) Math.sin(z * 0.0032f);
+        float ridges = 9.5f * (float) Math.sin(x * 0.0065f + z * 0.0042f)
+                + 6.2f * (float) Math.cos(z * 0.0085f - x * 0.0038f)
+                + 2.4f * (float) Math.sin(x * 0.022f) * (float) Math.cos(z * 0.019f);
+        return macro + ridges;
+    }
+
+    public static float wrapDistance(float s) {
+        float r = s % LAP_LENGTH;
+        return r < 0f ? r + LAP_LENGTH : r;
+    }
+
+    public static int segmentAtDistance(float s) {
+        float wrapped = wrapDistance(s);
+        // Binary search on rotated CUM_S starting at START_FINISH_SEG
+        int lo = 0, hi = SEG_COUNT - 1;
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >>> 1;
+            int idx = (START_FINISH_SEG + mid) % SEG_COUNT;
+            if (CUM_S[idx] <= wrapped) lo = mid;
+            else hi = mid - 1;
+        }
+        return (START_FINISH_SEG + lo) % SEG_COUNT;
+    }
+
+    private static float segmentDistanceForControl(int controlIdx) {
+        return CUM_S[(controlIdx * SUBDIVISIONS) % SEG_COUNT];
+    }
+
+    public static float yawFromTangent(float tx, float tz) {
+        // Vehicle nose points toward (+sin(yaw), -cos(yaw)) at angle yaw.
+        return (float) Math.atan2(tx, -tz);
+    }
+
+    private static int wrapSeg(int i) {
+        int m = i % SEG_COUNT;
+        return m < 0 ? m + SEG_COUNT : m;
+    }
+
+    private static int clampCell(int v, int max) {
+        return Math.max(0, Math.min(max - 1, v));
+    }
+
+    private static float catmull(float p0, float p1, float p2, float p3, float t) {
+        float t2 = t * t, t3 = t2 * t;
+        return 0.5f * ((2f * p1) + (-p0 + p2) * t
+                + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2
+                + (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
+    }
+
+    private static float lerp(float a, float b, float t) {
+        return a + (b - a) * t;
+    }
+
+    private static float smoothstep(float a, float b, float value) {
+        float t = clamp((value - a) / (b - a), 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
+
+    private static float clamp(float value, float low, float high) {
+        return Math.max(low, Math.min(high, value));
+    }
+
+    private static float fract(float v) {
+        return v - (float) Math.floor(v);
+    }
+}

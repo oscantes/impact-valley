@@ -46,6 +46,7 @@ public final class GameController implements HudOverlay.Actions {
         default void onControlModeChanged(int mode) { }
         default boolean onGamepadQuickChat(int button) { return false; }
         default void onMultiplayerRequested() { }
+        default void onHostMapChanged(int mapId) { }
     }
 
     private static final float FIXED_STEP = 1f / 60f;
@@ -142,6 +143,11 @@ public final class GameController implements HudOverlay.Actions {
     private int lastAudioAfterfireCounter = -1;
     private int lastHapticGear = Integer.MIN_VALUE;
     private int activeSpawnIndex;
+    private int driveStartedMapId = RoadNetwork.MAP_IMPACT_VALLEY;
+    private int impactValleyTrafficDensity = Simulation.TRAFFIC_DENSITY_NORMAL;
+    private int impactValleyTrafficMode = Simulation.TRAFFIC_MODE_STANDARD;
+    private int circuitTrafficDensity = Simulation.TRAFFIC_DENSITY_OFF;
+    private int circuitTrafficMode = Simulation.TRAFFIC_MODE_STANDARD;
     private long trafficSeedSerial;
 
     public GameController(GlApi gl, AudioOutput audio, PreferenceStore preferences,
@@ -194,6 +200,16 @@ public final class GameController implements HudOverlay.Actions {
                     preferences.getFloat("challenge_score_" + i, 0f),
                     preferences.getFloat("challenge_time_" + i,
                             Float.POSITIVE_INFINITY));
+        }
+        for (int v = 0; v < 3; v++) {
+            simulation.lapTimer.restoreBestLap(v,
+                    preferences.getFloat("best_lap_ngp_v" + v, Float.POSITIVE_INFINITY));
+        }
+        int savedMap = preferences.getInt("active_map", RoadNetwork.MAP_IMPACT_VALLEY);
+        RoadNetwork.setActiveMap(savedMap);
+        driveStartedMapId = RoadNetwork.activeMap();
+        if (RoadNetwork.isCircuitMap()) {
+            simulation.configureTraffic(circuitTrafficDensity, circuitTrafficMode, nextTrafficSeed());
         }
         overlay.setSettings(
                 preferences.getInt("quality", 2),
@@ -865,8 +881,15 @@ public final class GameController implements HudOverlay.Actions {
                                 challenges.bestTime(challenges.selected));
                         preferences.flush();
                     }
+                    if (simulation.lapTimer.consumeBestLapDirty()) {
+                        int vt = car.vehicleType;
+                        preferences.putFloat("best_lap_ngp_v" + vt,
+                                simulation.lapTimer.bestLapForVehicle(vt));
+                        preferences.flush();
+                    }
                     if (audio != null) {
                         audio.setSurface(Simulation.offroadBlend(car.x, car.z));
+                        audio.setKerbRumble(car.kerbRumble);
                         audio.setWeather(simulation.weather.rainIntensity(),
                                 simulation.weather.asphaltWetness());
                         audio.setTurboLevel(car.upgradeTurbo);
@@ -1191,6 +1214,8 @@ public final class GameController implements HudOverlay.Actions {
             overlay.closeGarage();
         } else if (overlay.isOnSettings()) {
             overlay.closeSettings();
+        } else if (overlay.isOnTrafficMenu()) {
+            overlay.closeTrafficMenu();
         } else if (overlay.isOnMap()) {
             onMapClosed();
         } else if (overlay.isOnChallenges()) {
@@ -1208,10 +1233,15 @@ public final class GameController implements HudOverlay.Actions {
     private void startDrive(int spawnIndex) {
         handlingSession = null;
         overlay.setHandlingSession(null);
+        driveStartedMapId = RoadNetwork.activeMap();
         activeSpawnIndex = clampInt(spawnIndex, 0, HudOverlay.mapSpawnCount() - 1);
         synchronized (simulation) {
             replay.clear();
             rewindBuffer.clear();
+            int wantDensity = RoadNetwork.isCircuitMap() ? circuitTrafficDensity : impactValleyTrafficDensity;
+            int wantMode = RoadNetwork.isCircuitMap() ? circuitTrafficMode : impactValleyTrafficMode;
+            simulation.trafficDensity = wantDensity;
+            simulation.trafficMode = wantMode;
             simulation.reset();
             vehicleSetup.apply(simulation.car);
             positionAtSpawn(activeSpawnIndex);
@@ -1233,8 +1263,74 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     @Override
+    public void onMapSelected(int mapId) {
+        selectWorldMap(mapId, true);
+    }
+
+    private void selectWorldMap(int mapId, boolean notifyHost) {
+        int clamped = mapId == RoadNetwork.MAP_NURBURGRING_GP
+                ? RoadNetwork.MAP_NURBURGRING_GP : RoadNetwork.MAP_IMPACT_VALLEY;
+        if (RoadNetwork.activeMap() == clamped) return;
+        RoadNetwork.setActiveMap(clamped);
+        preferences.putInt("active_map", clamped);
+        preferences.flush();
+        navigator.clear();
+        overlay.resetSelectedMapSpawn();
+        synchronized (simulation) {
+            int wantDensity = RoadNetwork.isCircuitMap() ? circuitTrafficDensity : impactValleyTrafficDensity;
+            int wantMode = RoadNetwork.isCircuitMap() ? circuitTrafficMode : impactValleyTrafficMode;
+            simulation.trafficDensity = wantDensity;
+            simulation.trafficMode = wantMode;
+        }
+        if (notifyHost) host.onHostMapChanged(clamped);
+        host.requestOverlayRedraw();
+    }
+
+    @Override
+    public void onTrafficDensityChanged(int density) {
+        int clamped = clampInt(density, Simulation.TRAFFIC_DENSITY_OFF, Simulation.TRAFFIC_DENSITY_HEAVY);
+        if (RoadNetwork.isCircuitMap()) circuitTrafficDensity = clamped;
+        else impactValleyTrafficDensity = clamped;
+        synchronized (simulation) {
+            int mode = RoadNetwork.isCircuitMap() ? circuitTrafficMode : impactValleyTrafficMode;
+            simulation.configureTraffic(clamped, mode, nextTrafficSeed());
+        }
+        host.requestOverlayRedraw();
+    }
+
+    @Override
+    public void onTrafficModeChanged(int mode) {
+        int clamped = mode == Simulation.TRAFFIC_MODE_FAST
+                ? Simulation.TRAFFIC_MODE_FAST : Simulation.TRAFFIC_MODE_STANDARD;
+        if (RoadNetwork.isCircuitMap()) circuitTrafficMode = clamped;
+        else impactValleyTrafficMode = clamped;
+        synchronized (simulation) {
+            int density = RoadNetwork.isCircuitMap() ? circuitTrafficDensity : impactValleyTrafficDensity;
+            simulation.configureTraffic(density, clamped, nextTrafficSeed());
+        }
+        host.requestOverlayRedraw();
+    }
+
+    @Override
+    public void onTrafficRespawnRequested() {
+        synchronized (simulation) {
+            int density = RoadNetwork.isCircuitMap() ? circuitTrafficDensity : impactValleyTrafficDensity;
+            int mode = RoadNetwork.isCircuitMap() ? circuitTrafficMode : impactValleyTrafficMode;
+            if (density <= Simulation.TRAFFIC_DENSITY_OFF) {
+                density = Simulation.TRAFFIC_DENSITY_NORMAL;
+                if (RoadNetwork.isCircuitMap()) circuitTrafficDensity = density;
+                else impactValleyTrafficDensity = density;
+            }
+            simulation.configureTraffic(density, mode, nextTrafficSeed());
+        }
+        host.requestOverlayRedraw();
+    }
+
+    @Override
     public void onChallengeSelected(int challengeIndex) {
         if (challengeIndex < 0 || challengeIndex >= CrashChallenges.count()) return;
+        selectWorldMap(RoadNetwork.MAP_IMPACT_VALLEY, true);
+        driveStartedMapId = RoadNetwork.MAP_IMPACT_VALLEY;
         handlingSession = null;
         overlay.setHandlingSession(null);
         synchronized (simulation) {
@@ -1262,6 +1358,8 @@ public final class GameController implements HudOverlay.Actions {
     @Override
     public void onHandlingSelected(int mode) {
         if (mode < HandlingTestArea.DRAG || mode > HandlingTestArea.SLALOM) return;
+        selectWorldMap(RoadNetwork.MAP_IMPACT_VALLEY, true);
+        driveStartedMapId = RoadNetwork.MAP_IMPACT_VALLEY;
         handlingSession = new HandlingTestArea.Session(mode);
         overlay.setHandlingSession(handlingSession);
         recordedAcceleration = recordedBraking = -1f;
@@ -1394,6 +1492,10 @@ public final class GameController implements HudOverlay.Actions {
     }
     @Override public void onMapClosed() {
         boolean returningToDrive = overlay.isMapReturnToDrive();
+        if (returningToDrive && RoadNetwork.activeMap() != driveStartedMapId) {
+            startDrive(0);
+            return;
+        }
         overlay.closeMap();
         if (returningToDrive) {
             accumulator = 0f;
@@ -2152,23 +2254,54 @@ public final class GameController implements HudOverlay.Actions {
 
     /** Enters free drive configured for a multiplayer room (staggered spawn offset by slot). */
     public void enterMultiplayerRoom(int slotIndex, boolean suppressTraffic) {
+        enterMultiplayerRoom(slotIndex, suppressTraffic, RoadNetwork.activeMap());
+    }
+
+    /** Enters a multiplayer room synced to the host's active map with staggered grid spawn. */
+    public void enterMultiplayerRoom(int slotIndex, boolean suppressTraffic, int mapId) {
+        boolean mapChanged = RoadNetwork.activeMap() != mapId;
+        selectWorldMap(mapId, false);
         synchronized (simulation) {
             simulation.setMultiplayerTrafficSuppressed(suppressTraffic);
         }
-        if (!overlay.isDriving()) {
+        if (!overlay.isDriving() || mapChanged) {
             startDrive(0);
-            if (slotIndex > 0) {
-                synchronized (simulation) {
-                    int lane = slotIndex % 2 == 1 ? 1 : -1;
-                    int row = (slotIndex + 1) / 2;
-                    float x = lane * 3.6f;
-                    float z = 15f + row * 7.5f;
-                    positionAtWorld(x, z, 0f);
-                }
-                renderer.exitFreeCamera();
-        renderer.resetVisualPose();
+            positionForMultiplayerSlot(slotIndex);
+        }
+    }
+
+    /** Applies a host-initiated map switch to all connected multiplayer peers. */
+    public void applyMultiplayerMap(int mapId, int slotIndex) {
+        int clamped = mapId == RoadNetwork.MAP_NURBURGRING_GP
+                ? RoadNetwork.MAP_NURBURGRING_GP : RoadNetwork.MAP_IMPACT_VALLEY;
+        boolean mapChanged = RoadNetwork.activeMap() != clamped;
+        selectWorldMap(clamped, false);
+        if (mapChanged || overlay.isDriving() || overlay.isPaused()) {
+            synchronized (simulation) {
+                simulation.clearRemotePlayers();
+            }
+            startDrive(0);
+            positionForMultiplayerSlot(slotIndex);
+        }
+    }
+
+    private void positionForMultiplayerSlot(int slotIndex) {
+        if (slotIndex <= 0 && !RoadNetwork.isCircuitMap()) return;
+        synchronized (simulation) {
+            if (RoadNetwork.isCircuitMap()) {
+                float[] gridPose = new float[3];
+                NurburgringGpTrack.gridSlotPose(slotIndex, gridPose);
+                positionAtWorld(gridPose[0], gridPose[1], gridPose[2]);
+            } else {
+                int lane = slotIndex % 2 == 1 ? 1 : -1;
+                int row = (slotIndex + 1) / 2;
+                float x = lane * 3.6f;
+                float z = 15f + row * 7.5f;
+                positionAtWorld(x, z, 0f);
             }
         }
+        renderer.exitFreeCamera();
+        renderer.resetVisualPose();
     }
 
     /** Leaves a multiplayer room, clearing remote cars and restoring local AI traffic. */

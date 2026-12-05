@@ -21,6 +21,7 @@
   var localName = loadSavedName();
   var localSlot = 0;
   var suppressTraffic = true;
+  var currentMapId = 0; // 0 = Impact Valley, 1 = Nürburgring GP
 
   // Host tracks guest connections: Map<peerId, { conn, id, name, slot }>
   var guests = new Map();
@@ -33,7 +34,7 @@
   var rxBuffer = new Float32Array(STATE_LEN);
   var rxBufferLegacy = new Float32Array(16);
 
-  var QUICK_CALLOUTS = [
+  var QUICK_CALLOUTS_VALLEY = [
     '3-honk roll race!',
     'Meet at Downtown',
     'Drag Strip?',
@@ -43,6 +44,31 @@
     'My bad!',
     'GG!'
   ];
+  var QUICK_CALLOUTS_CIRCUIT = [
+    'Rolling start!',
+    'Grid start!',
+    'Clean lap!',
+    'Nice overtake!',
+    'Watch out!',
+    'Pit stop!',
+    'My bad!',
+    'GG!'
+  ];
+  function activeQuickCallouts() {
+    return currentMapId === 1 ? QUICK_CALLOUTS_CIRCUIT : QUICK_CALLOUTS_VALLEY;
+  }
+  function mapNameFor(id) {
+    return id === 1 ? 'N\u00dcRBURGRING GP' : 'IMPACT VALLEY';
+  }
+  function rebuildQuickWheelLabels() {
+    var grid = document.getElementById('mp-qw-grid');
+    if (!grid) return;
+    var list = activeQuickCallouts();
+    var btns = grid.querySelectorAll('.mp-qw-btn');
+    for (var i = 0; i < btns.length && i < list.length; i++) {
+      if (btns[i].lastChild) btns[i].lastChild.textContent = list[i];
+    }
+  }
   var quickWheelOpen = false;
   var quickWheelIndex = 0;
   var chatBarOpen = false;
@@ -108,6 +134,9 @@
     var roleDisplay = document.getElementById('mp-role-pill');
     var trafficRow = document.getElementById('mp-traffic-row');
     var trafficCheckbox = document.getElementById('mp-traffic-toggle');
+    var mapRow = document.getElementById('mp-map-row');
+    var mapSelect = document.getElementById('mp-map-select');
+    var mapBadge = document.getElementById('mp-map-badge');
     var rosterEl = document.getElementById('mp-roster');
 
     if (document.body) {
@@ -123,6 +152,10 @@
     if (roleDisplay) roleDisplay.textContent = isHost ? 'HOST' : 'GUEST';
     if (trafficRow) trafficRow.style.display = isHost ? 'flex' : 'none';
     if (trafficCheckbox) trafficCheckbox.checked = !suppressTraffic;
+    if (mapRow) mapRow.style.display = isHost ? 'flex' : 'none';
+    if (mapSelect) mapSelect.value = String(currentMapId);
+    if (mapBadge) mapBadge.textContent = mapNameFor(currentMapId);
+    rebuildQuickWheelLabels();
 
     if (rosterEl) {
       rosterEl.innerHTML = '';
@@ -202,7 +235,7 @@
 
   function broadcastRoster() {
     var list = buildHostRoster();
-    broadcastFromHost({ t: 'roster', peers: list, trafficOff: suppressTraffic }, null);
+    broadcastFromHost({ t: 'roster', peers: list, trafficOff: suppressTraffic, mapId: currentMapId }, null);
     updateUi();
   }
 
@@ -398,7 +431,7 @@
       setStatus('Room ' + code + ' live! Share the code or link with friends.', false);
       updateUi();
       if (callbacks && callbacks.onEnter) {
-        callbacks.onEnter(0, suppressTraffic);
+        callbacks.onEnter(0, suppressTraffic, currentMapId);
       }
       closeModal();
     });
@@ -423,6 +456,7 @@
             slot: slot,
             room: roomCode,
             trafficOff: suppressTraffic,
+            mapId: currentMapId,
             peers: list
           });
         } catch (_) {}
@@ -546,11 +580,12 @@
           roomCode = msg.room || code;
           localSlot = msg.slot || 1;
           suppressTraffic = Boolean(msg.trafficOff);
+          currentMapId = (msg.mapId === 1) ? 1 : 0;
           roster = Array.isArray(msg.peers) ? msg.peers : [];
-          setStatus('Joined room ' + roomCode + '!', false);
+          setStatus('Joined room ' + roomCode + ' on ' + mapNameFor(currentMapId) + '!', false);
           updateUi();
           if (callbacks && callbacks.onEnter) {
-            callbacks.onEnter(localSlot, suppressTraffic);
+            callbacks.onEnter(localSlot, suppressTraffic, currentMapId);
           }
           closeModal();
         } else if (msg.t === 'roster') {
@@ -559,7 +594,20 @@
             suppressTraffic = msg.trafficOff;
             if (callbacks && callbacks.onTraffic) callbacks.onTraffic(suppressTraffic);
           }
+          if (typeof msg.mapId === 'number' && msg.mapId !== currentMapId) {
+            currentMapId = msg.mapId === 1 ? 1 : 0;
+            appendChatLine('', 'Host switched map to ' + mapNameFor(currentMapId), false, false, true);
+            if (callbacks && callbacks.onMapChange) callbacks.onMapChange(currentMapId, localSlot);
+          }
           updateUi();
+        } else if (msg.t === 'map' && typeof msg.mapId === 'number') {
+          var nextMap = msg.mapId === 1 ? 1 : 0;
+          if (nextMap !== currentMapId) {
+            currentMapId = nextMap;
+            updateUi();
+            appendChatLine('', 'Host switched map to ' + mapNameFor(currentMapId), false, false, true);
+            if (callbacks && callbacks.onMapChange) callbacks.onMapChange(currentMapId, localSlot);
+          }
         } else if (msg.t === 's' && Array.isArray(msg.d)) {
           handleIncomingState(msg.slot, msg.id, msg.name, msg.d);
         } else if (msg.t === 'left') {
@@ -606,7 +654,19 @@
   window.__ivmMpStatusText = function () {
     if (!connected) return '';
     var count = Math.max(1, roster.length);
-    return 'ROOM ' + roomCode + '  \u2022  ' + count + (count === 1 ? ' DRIVER' : ' DRIVERS');
+    return 'ROOM ' + roomCode + '  \u2022  ' + mapNameFor(currentMapId) + '  \u2022  '
+      + count + (count === 1 ? ' DRIVER' : ' DRIVERS');
+  };
+  window.__ivmMpSetMap = function (mapId) {
+    var nextMap = mapId === 1 ? 1 : 0;
+    var changed = nextMap !== currentMapId;
+    currentMapId = nextMap;
+    updateUi();
+    if (changed && connected && isHost) {
+      broadcastFromHost({ t: 'map', mapId: currentMapId }, null);
+      broadcastRoster();
+      appendChatLine('', 'Switched room map to ' + mapNameFor(currentMapId), false, false, true);
+    }
   };
 
   window.__ivmMpSendState = function (float32Arr) {
@@ -644,7 +704,7 @@
       return false;
     }
     if (button === 0) {
-      sendChatMessage(QUICK_CALLOUTS[quickWheelIndex], true);
+      sendChatMessage(activeQuickCallouts()[quickWheelIndex], true);
       closeQuickWheel();
       return true;
     }
@@ -687,6 +747,7 @@
     var copyBtn = document.getElementById('mp-copy-btn');
     var leaveBtn = document.getElementById('mp-leave-btn');
     var trafficCheckbox = document.getElementById('mp-traffic-toggle');
+    var mapSelect = document.getElementById('mp-map-select');
     var quickToggleBtn = document.getElementById('mp-quick-toggle-btn');
     var chatToggleBtn = document.getElementById('mp-chat-toggle-btn');
     var chatInput = document.getElementById('mp-chat-input');
@@ -694,15 +755,16 @@
     var qwGrid = document.getElementById('mp-qw-grid');
 
     if (qwGrid && qwGrid.children.length === 0) {
-      for (var q = 0; q < QUICK_CALLOUTS.length; q++) {
+      var initialCallouts = activeQuickCallouts();
+      for (var q = 0; q < initialCallouts.length; q++) {
         (function (idx) {
           var btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'mp-qw-btn';
           btn.innerHTML = '<span class="mp-qw-num">' + (idx + 1) + '</span><span></span>';
-          btn.lastChild.textContent = QUICK_CALLOUTS[idx];
+          btn.lastChild.textContent = initialCallouts[idx];
           btn.addEventListener('click', function () {
-            sendChatMessage(QUICK_CALLOUTS[idx], true);
+            sendChatMessage(activeQuickCallouts()[idx], true);
             closeQuickWheel();
           });
           qwGrid.appendChild(btn);
@@ -767,7 +829,7 @@
           ev.preventDefault();
           ev.stopImmediatePropagation();
           var idx = parseInt(ev.key, 10) - 1;
-          sendChatMessage(QUICK_CALLOUTS[idx], true);
+          sendChatMessage(activeQuickCallouts()[idx], true);
           closeQuickWheel();
         }
       }
@@ -817,6 +879,20 @@
         suppressTraffic = !trafficCheckbox.checked;
         if (callbacks && callbacks.onTraffic) callbacks.onTraffic(suppressTraffic);
         broadcastRoster();
+      });
+    }
+    if (mapSelect) {
+      mapSelect.addEventListener('change', function () {
+        if (!isHost) return;
+        var nextMap = parseInt(mapSelect.value, 10) === 1 ? 1 : 0;
+        if (nextMap === currentMapId) return;
+        currentMapId = nextMap;
+        updateUi();
+        broadcastFromHost({ t: 'map', mapId: currentMapId }, null);
+        broadcastRoster();
+        appendChatLine('', 'Switched room map to ' + mapNameFor(currentMapId), false, false, true);
+        if (callbacks && callbacks.onMapChange) callbacks.onMapChange(currentMapId, localSlot);
+        closeModal();
       });
     }
 

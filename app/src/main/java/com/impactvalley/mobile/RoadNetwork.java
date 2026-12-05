@@ -11,6 +11,30 @@ package com.impactvalley.mobile;
  * separate from terrain so cars on the highway can pass underneath.</p>
  */
 public final class RoadNetwork {
+    public static final int MAP_IMPACT_VALLEY = 0;
+    public static final int MAP_NURBURGRING_GP = 1;
+    public static final int MAP_COUNT = 2;
+
+    private static volatile int activeMap = MAP_IMPACT_VALLEY;
+
+    public static int activeMap() { return activeMap; }
+
+    public static boolean isCircuitMap() { return activeMap == MAP_NURBURGRING_GP; }
+
+    public static void setActiveMap(int mapId) {
+        activeMap = (mapId == MAP_NURBURGRING_GP) ? MAP_NURBURGRING_GP : MAP_IMPACT_VALLEY;
+    }
+
+    public static String mapName(int mapId) {
+        return mapId == MAP_NURBURGRING_GP ? "NÜRBURGRING GP" : "IMPACT VALLEY";
+    }
+
+    public static String mapSubtitle(int mapId) {
+        return mapId == MAP_NURBURGRING_GP
+                ? "5.15 km FIA GP Circuit • 15 Turns • 55 m Elevation"
+                : "Open Valley • Highway • Downtown City • Proving Ground";
+    }
+
     public static final int HIGHWAY = 0;
     public static final int FACILITY_CROSS = 1;
     public static final int WEST_SPUR = 2;
@@ -33,6 +57,7 @@ public final class RoadNetwork {
     public static final int TEST_SKIDPAD = 19;
     public static final int CITY_STREET = 20;
     public static final int CITY_BOULEVARD = 21;
+    public static final int RACE_CIRCUIT = 22;
 
     public static final int SURFACE_ASPHALT = 0;
     public static final int SURFACE_GRAVEL = 1;
@@ -205,6 +230,7 @@ public final class RoadNetwork {
         public float tangentX, tangentZ;
         public float signedOffset;
         public float distanceAlong;
+        final NurburgringGpTrack.Query circuitQuery = new NurburgringGpTrack.Query();
     }
 
     /** Reusable road-material weights for continuous shoulder traction. */
@@ -213,6 +239,10 @@ public final class RoadNetwork {
         public float gravelBlend;
         public float grassBlend;
         public float dryGrip;
+        public boolean onKerb;
+        public float kerbRipple;
+        public boolean inGravelTrap;
+        final NurburgringGpTrack.Query circuitQuery = new NurburgringGpTrack.Query();
     }
 
     private static final class Route {
@@ -380,6 +410,7 @@ public final class RoadNetwork {
      * The last part of either ramp joins terrain at road level.
      */
     public static float bridgeDeckHeight(float x, float z) {
+        if (activeMap == MAP_NURBURGRING_GP) return Float.NaN;
         if (Math.abs(z - BRIDGE_Z) > BRIDGE_HALF_WIDTH ||
                 Math.abs(x) >= BRIDGE_RAMP_OUTER_X) return Float.NaN;
         float across = Math.abs(x);
@@ -390,6 +421,9 @@ public final class RoadNetwork {
 
     /** Ground beneath roads and the bridge; used by the streamed terrain mesh. */
     public static float terrainHeight(float x, float z) {
+        if (activeMap == MAP_NURBURGRING_GP) {
+            return NurburgringGpTrack.terrainHeight(x, z);
+        }
         float pavedEdge = Math.abs(x) - highwayHalfWidth(z);
         if (pavedEdge <= 0f) return 0f;
         pavedEdge = Math.min(pavedEdge,
@@ -418,6 +452,20 @@ public final class RoadNetwork {
 
     /** Selects elevated bridge or ground using the vehicle's current world Y. */
     public static float drivingSurfaceHeight(float x, float z, float vehicleY) {
+        if (activeMap == MAP_NURBURGRING_GP) {
+            return NurburgringGpTrack.terrainHeight(x, z);
+        }
+        float deck = bridgeDeckHeight(x, z);
+        return !Float.isNaN(deck) && vehicleY > deck - .6f
+                ? deck : terrainHeight(x, z);
+    }
+
+    /** Allocation-free driving height for hot 120 Hz physics loops. */
+    public static float drivingSurfaceHeight(float x, float z, float vehicleY,
+                                             NurburgringGpTrack.Query scratch) {
+        if (activeMap == MAP_NURBURGRING_GP) {
+            return NurburgringGpTrack.terrainHeight(x, z, scratch);
+        }
         float deck = bridgeDeckHeight(x, z);
         return !Float.isNaN(deck) && vehicleY > deck - .6f
                 ? deck : terrainHeight(x, z);
@@ -425,6 +473,13 @@ public final class RoadNetwork {
 
     /** Signed distance to the nearest road edge, negative inside its surface. */
     public static float roadEdgeDistance(float x, float z) {
+        if (activeMap == MAP_NURBURGRING_GP) {
+            NurburgringGpTrack.Query q = new NurburgringGpTrack.Query();
+            NurburgringGpTrack.query(x, z, q);
+            if (!q.nearTrack) return 60f;
+            if (q.onPitLane) return -2f;
+            return q.absOffset - q.halfWidth;
+        }
         float best = Math.min(Math.abs(x) - highwayHalfWidth(z),
                 rectangleDistance(x, z, REST_X, REST_Z, REST_HALF_X, REST_HALF_Z));
         best = Math.min(best, skidpadEdgeDistance(x, z));
@@ -435,6 +490,16 @@ public final class RoadNetwork {
 
     /** Ground pavement coverage including a narrow edge fade, suitable for terrain colour. */
     public static float asphaltBlend(float x, float z) {
+        if (activeMap == MAP_NURBURGRING_GP) {
+            NurburgringGpTrack.Query q = new NurburgringGpTrack.Query();
+            NurburgringGpTrack.query(x, z, q);
+            if (!q.nearTrack) return 0f;
+            if (q.zone == NurburgringGpTrack.ZONE_TRACK
+                    || q.zone == NurburgringGpTrack.ZONE_PIT_LANE
+                    || q.zone == NurburgringGpTrack.ZONE_RUNOFF_ASPHALT) return 1f;
+            if (q.zone == NurburgringGpTrack.ZONE_KERB) return 0.85f;
+            return 0f;
+        }
         float edge = Math.abs(x) - highwayHalfWidth(z);
         // A tire already inside the highway cannot become more than fully paved.
         if (edge <= 0f) return 1f;
@@ -465,6 +530,11 @@ public final class RoadNetwork {
 
     /** Gravel coverage, independent of asphalt for material blending. */
     public static float gravelBlend(float x, float z) {
+        if (activeMap == MAP_NURBURGRING_GP) {
+            NurburgringGpTrack.Query q = new NurburgringGpTrack.Query();
+            NurburgringGpTrack.query(x, z, q);
+            return q.nearTrack && q.zone == NurburgringGpTrack.ZONE_GRAVEL ? 1f : 0f;
+        }
         float asphalt = asphaltBlend(x, z);
         return asphalt == 1f ? 0f
                 : gravelBlendWithoutAsphalt(x, z) * (1f - asphalt);
@@ -481,6 +551,11 @@ public final class RoadNetwork {
     }
 
     public static float surfaceGrip(float x, float z, float vehicleY) {
+        if (activeMap == MAP_NURBURGRING_GP) {
+            SurfaceMix mix = new SurfaceMix();
+            NurburgringGpTrack.sampleSurface(x, z, mix, mix.circuitQuery);
+            return mix.dryGrip;
+        }
         float asphalt = asphaltBlend(x, z, vehicleY);
         float gravel = asphalt == 1f ? 0f
                 : gravelBlendWithoutAsphalt(x, z) * (1f - asphalt);
@@ -496,6 +571,13 @@ public final class RoadNetwork {
     /** Samples all material fractions once at the vehicle's driving level. */
     public static void sampleSurface(float x, float z, float vehicleY, SurfaceMix out) {
         if (out == null) throw new NullPointerException("out");
+        if (activeMap == MAP_NURBURGRING_GP) {
+            NurburgringGpTrack.sampleSurface(x, z, out, out.circuitQuery);
+            return;
+        }
+        out.onKerb = false;
+        out.kerbRipple = 0f;
+        out.inGravelTrap = false;
         out.asphaltBlend = asphaltBlend(x, z, vehicleY);
         out.gravelBlend = out.asphaltBlend == 1f ? 0f
                 : gravelBlendWithoutAsphalt(x, z) * (1f - out.asphaltBlend);
@@ -519,6 +601,55 @@ public final class RoadNetwork {
      */
     public static void sample(float x, float z, float vehicleY, Sample out) {
         if (out == null) throw new NullPointerException("out");
+        if (activeMap == MAP_NURBURGRING_GP) {
+            NurburgringGpTrack.Query q = out.circuitQuery;
+            NurburgringGpTrack.query(x, z, q);
+            out.height = q.surfaceY;
+            if (!q.nearTrack) {
+                out.kind = OFFROAD;
+                out.surface = SURFACE_GRASS;
+                out.lanes = 0;
+                out.edgeDistance = 50f;
+                out.centerX = x;
+                out.centerZ = z;
+                out.tangentX = 0f;
+                out.tangentZ = -1f;
+                out.signedOffset = 0f;
+                out.distanceAlong = 0f;
+                out.asphaltBlend = 0f;
+                out.grip = NurburgringGpTrack.GRASS_GRIP;
+                out.offroadBlend = 1f;
+                return;
+            }
+            out.kind = (q.zone == NurburgringGpTrack.ZONE_TRACK
+                    || q.zone == NurburgringGpTrack.ZONE_KERB
+                    || q.zone == NurburgringGpTrack.ZONE_PIT_LANE
+                    || q.zone == NurburgringGpTrack.ZONE_RUNOFF_ASPHALT)
+                    ? RACE_CIRCUIT : OFFROAD;
+            out.surface = q.zone == NurburgringGpTrack.ZONE_GRAVEL ? SURFACE_GRAVEL
+                    : (out.kind == RACE_CIRCUIT ? SURFACE_ASPHALT : SURFACE_GRASS);
+            out.lanes = 2;
+            out.edgeDistance = q.onPitLane ? -2f : q.absOffset - q.halfWidth;
+            out.centerX = q.centerX;
+            out.centerZ = q.centerZ;
+            out.tangentX = q.tangentX;
+            out.tangentZ = q.tangentZ;
+            out.signedOffset = q.signedOffset;
+            out.distanceAlong = q.s;
+            out.asphaltBlend = (q.zone == NurburgringGpTrack.ZONE_TRACK
+                    || q.zone == NurburgringGpTrack.ZONE_PIT_LANE
+                    || q.zone == NurburgringGpTrack.ZONE_RUNOFF_ASPHALT) ? 1f
+                    : (q.zone == NurburgringGpTrack.ZONE_KERB ? 0.85f : 0f);
+            out.grip = q.zone == NurburgringGpTrack.ZONE_TRACK || q.zone == NurburgringGpTrack.ZONE_PIT_LANE
+                    ? NurburgringGpTrack.RACING_ASPHALT_GRIP
+                    : (q.zone == NurburgringGpTrack.ZONE_KERB ? NurburgringGpTrack.KERB_GRIP
+                    : (q.zone == NurburgringGpTrack.ZONE_RUNOFF_ASPHALT ? NurburgringGpTrack.RUNOFF_GRIP
+                    : (q.zone == NurburgringGpTrack.ZONE_GRAVEL ? NurburgringGpTrack.GRAVEL_TRAP_GRIP
+                    : NurburgringGpTrack.GRASS_GRIP)));
+            out.offroadBlend = clamp((NurburgringGpTrack.RACING_ASPHALT_GRIP - out.grip)
+                    / (NurburgringGpTrack.RACING_ASPHALT_GRIP - NurburgringGpTrack.GRASS_GRIP), 0f, 1f);
+            return;
+        }
         out.kind = HIGHWAY;
         out.surface = SURFACE_ASPHALT;
         out.lanes = highwayLaneCount(z);
@@ -627,6 +758,16 @@ public final class RoadNetwork {
     }
 
     public static int roadKind(float x, float z, float vehicleY) {
+        if (activeMap == MAP_NURBURGRING_GP) {
+            NurburgringGpTrack.Query q = new NurburgringGpTrack.Query();
+            NurburgringGpTrack.query(x, z, q);
+            if (!q.nearTrack) return OFFROAD;
+            return (q.zone == NurburgringGpTrack.ZONE_TRACK
+                    || q.zone == NurburgringGpTrack.ZONE_KERB
+                    || q.zone == NurburgringGpTrack.ZONE_PIT_LANE
+                    || q.zone == NurburgringGpTrack.ZONE_RUNOFF_ASPHALT)
+                    ? RACE_CIRCUIT : OFFROAD;
+        }
         float deck = bridgeDeckHeight(x, z);
         if (!Float.isNaN(deck) && vehicleY > deck - .6f) return COUNTY_BRIDGE;
         if (Math.abs(x) <= highwayHalfWidth(z)) return HIGHWAY;
@@ -650,6 +791,7 @@ public final class RoadNetwork {
 
     /** Marking classification can drive road overlays without texture assets. */
     public static int markingAt(float x, float z, float vehicleY) {
+        if (activeMap == MAP_NURBURGRING_GP) return MARK_NONE;
         float deck = bridgeDeckHeight(x, z);
         if (!Float.isNaN(deck) && vehicleY > deck - .6f)
             return centerAndEdgeMarking(BRIDGE_Z - z, BRIDGE_HALF_WIDTH, x + 220f, false);

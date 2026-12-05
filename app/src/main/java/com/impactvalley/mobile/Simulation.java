@@ -344,6 +344,8 @@ public final class Simulation {
         public boolean parkingBrakeLatched;
         /** Live intervention flags for HUD and dashboard assist indicators. */
         public boolean absActive, tractionControlActive, stabilityControlActive;
+        /** 0..1 intensity of tire rumble over circuit kerbs for synchronized audio. */
+        public float kerbRumble;
         /** 0 intact to 1 failed. */
         public final float[] wheelDamage = new float[4];
         /** 1 intact to 0 destroyed. */
@@ -459,8 +461,11 @@ public final class Simulation {
         public float x, y, z, yaw, speedKmh, damage, wheelSpin;
         /** Pre-step pose from the latest fixed physics tick for smooth display interpolation. */
         public float renderPrevX, renderPrevY, renderPrevZ, renderPrevYaw, renderPrevWheelSpin;
+        public float pitch, roll, renderPrevPitch, renderPrevRoll;
         public boolean renderPrevValid;
         public int paintIndex;
+        /** Optional body type override (0=sedan, 1=pickup, 2=coupe; -1 = derive from paintIndex). */
+        public int vehicleTypeOverride = -1;
         public boolean active = true;
         /** Updated at the physics rate, so brake lamps do not depend on display refresh. */
         public boolean brakeLight;
@@ -473,6 +478,7 @@ public final class Simulation {
         private float previousX, previousY, previousZ;
         private float debrisImpactCooldown;
         private float localSpeedFactor = 1f;
+        private float circuitS, circuitLaneOffset, circuitTargetLane, circuitPace, circuitPassTimer;
         private final int route;
         private final float startX, startZ, startYaw;
         private final int startWaypoint;
@@ -500,8 +506,12 @@ public final class Simulation {
             debrisImpactCooldown = 0f;
             localSpeedFactor = 1f;
             paintIndex = startPaintIndex;
+            vehicleTypeOverride = -1;
             yaw = startYaw;
+            pitch = roll = 0f;
             vx = vz = speedKmh = damage = wheelSpin = 0f;
+            circuitS = circuitLaneOffset = circuitTargetLane = circuitPassTimer = 0f;
+            circuitPace = 0.85f;
             brakeLight = false;
             racer = false;
             racing = false;
@@ -516,6 +526,8 @@ public final class Simulation {
             renderPrevY = y;
             renderPrevZ = z;
             renderPrevYaw = yaw;
+            renderPrevPitch = pitch;
+            renderPrevRoll = roll;
             renderPrevWheelSpin = wheelSpin;
             renderPrevValid = true;
         }
@@ -525,6 +537,8 @@ public final class Simulation {
             renderPrevY = y;
             renderPrevZ = z;
             renderPrevYaw = yaw;
+            renderPrevPitch = pitch;
+            renderPrevRoll = roll;
             renderPrevWheelSpin = wheelSpin;
             renderPrevValid = false;
         }
@@ -644,11 +658,26 @@ public final class Simulation {
         return result.toArray(new Obstacle[0]);
     }
 
+    public static final int TRAFFIC_DENSITY_OFF = 0;
+    public static final int TRAFFIC_DENSITY_LIGHT = 1;
+    public static final int TRAFFIC_DENSITY_NORMAL = 2;
+    public static final int TRAFFIC_DENSITY_HEAVY = 3;
+
+    public static final int TRAFFIC_MODE_STANDARD = 0; // Impact Valley: Normal | NGP: Track Day
+    public static final int TRAFFIC_MODE_FAST = 1;     // Impact Valley: Fast   | NGP: Race Pace
+
     public final Car car = new Car();
     public final WeatherSystem weather = new WeatherSystem(0x51A7E2026L);
+    public final LapTimer lapTimer = new LapTimer();
     public final TrafficCar[] trafficCars = makeTrafficCars();
     public final RemotePlayer[] remotePlayers = makeRemotePlayers();
     public boolean multiplayerTrafficSuppressed;
+    public int trafficDensity = TRAFFIC_DENSITY_NORMAL;
+    public int trafficMode = TRAFFIC_MODE_STANDARD;
+    private long lastTrafficSeed;
+    private final NurburgringGpTrack.Query simTrackQuery = new NurburgringGpTrack.Query();
+    private final float[] circuitSample = new float[5];
+    private final float[] barrierHit = new float[3];
 
     /** Latest player-to-remote impact pulse for low-latency P2P crash feedback. */
     public static final class RemoteBump {
@@ -721,7 +750,50 @@ public final class Simulation {
         if (suppressed) {
             for (TrafficCar traffic : trafficCars) traffic.active = false;
         } else {
-            for (TrafficCar traffic : trafficCars) traffic.reset();
+            applyTrafficConfiguration(lastTrafficSeed);
+        }
+    }
+
+    /** Returns how many AI vehicles are active for the current map and density preset. */
+    public int activeTrafficTargetCount() {
+        if (multiplayerTrafficSuppressed || trafficDensity <= TRAFFIC_DENSITY_OFF) return 0;
+        if (RoadNetwork.isCircuitMap()) {
+            if (trafficDensity == TRAFFIC_DENSITY_LIGHT) return 4;
+            if (trafficDensity == TRAFFIC_DENSITY_NORMAL) return 8;
+            return 14;
+        }
+        if (trafficDensity == TRAFFIC_DENSITY_LIGHT) return 8;
+        return trafficCars.length;
+    }
+
+    /** Counts currently active AI traffic vehicles. */
+    public int activeTrafficCount() {
+        int count = 0;
+        for (TrafficCar traffic : trafficCars) {
+            if (traffic.active) count++;
+        }
+        return count;
+    }
+
+    /** Configures BeamNG-style traffic density & AI mode and respawns traffic cleanly. */
+    public void configureTraffic(int density, int mode, long seed) {
+        this.trafficDensity = Math.max(TRAFFIC_DENSITY_OFF, Math.min(TRAFFIC_DENSITY_HEAVY, density));
+        this.trafficMode = mode == TRAFFIC_MODE_FAST ? TRAFFIC_MODE_FAST : TRAFFIC_MODE_STANDARD;
+        if (seed != 0L) this.lastTrafficSeed = seed;
+        applyTrafficConfiguration(this.lastTrafficSeed);
+    }
+
+    /** Applies the current traffic density/mode on the active map. */
+    public void applyTrafficConfiguration(long seed) {
+        if (seed != 0L) lastTrafficSeed = seed;
+        if (multiplayerTrafficSuppressed || trafficDensity <= TRAFFIC_DENSITY_OFF) {
+            for (TrafficCar traffic : trafficCars) traffic.active = false;
+            return;
+        }
+        if (RoadNetwork.isCircuitMap()) {
+            spawnCircuitTraffic(lastTrafficSeed == 0L ? 0x51A7E2026L : lastTrafficSeed);
+        } else {
+            randomizeImpactValleyTraffic(lastTrafficSeed);
         }
     }
 
@@ -914,13 +986,20 @@ public final class Simulation {
         simulationSeconds = 0f;
         weather.reset();
         resetCarState();
+        lapTimer.setActive(RoadNetwork.isCircuitMap(), car.vehicleType);
         for (Obstacle obstacle : OBSTACLES) obstacle.reset();
-        for (TrafficCar traffic : trafficCars) {
-            traffic.reset();
-            if (multiplayerTrafficSuppressed) traffic.active = false;
+        if (RoadNetwork.isCircuitMap()) {
+            applyTrafficConfiguration(lastTrafficSeed);
+        } else {
+            int limit = activeTrafficTargetCount();
+            for (int i = 0; i < trafficCars.length; i++) {
+                TrafficCar traffic = trafficCars[i];
+                traffic.reset();
+                if (i >= limit) traffic.active = false;
+            }
+            trafficPlanner.setRandomSeed(0L);
+            trafficPlanner.resetAll();
         }
-        trafficPlanner.setRandomSeed(0L);
-        trafficPlanner.resetAll();
     }
 
     /** Resets only the player's car, keeping traffic, obstacles, weather, and clock intact. */
@@ -963,6 +1042,7 @@ public final class Simulation {
         car.shiftWarningSeconds = 0f;
         car.turboSpool = 0f;
         car.exhaustHeat = 0f;
+        car.kerbRumble = 0f;
         car.afterfireIntensity = 0f;
         car.afterfirePrevGear = 1;
         car.afterfirePrevThrottle = 0f;
@@ -1040,7 +1120,13 @@ public final class Simulation {
 
     /** Places fresh AI traffic around the selected free-drive start after a reset. */
     public void randomizeTraffic(long seed) {
-        if (multiplayerTrafficSuppressed) {
+        lastTrafficSeed = seed;
+        applyTrafficConfiguration(seed);
+    }
+
+    private void randomizeImpactValleyTraffic(long seed) {
+        int limit = activeTrafficTargetCount();
+        if (limit <= 0) {
             for (TrafficCar traffic : trafficCars) traffic.active = false;
             return;
         }
@@ -1049,34 +1135,105 @@ public final class Simulation {
                 REST_ROUTE, NORTH_FRONTAGE_ROUTE);
         trafficPlanner.setRandomSeed(seed == 0L ? 0x9E3779B97F4A7C15L : seed);
         trafficPlanner.resetAll();
+        float modeSpeedBoost = trafficMode == TRAFFIC_MODE_FAST ? 1.18f : 1f;
         for (int i = 0; i < trafficCars.length; i++) {
             TrafficCar traffic = trafficCars[i];
             TrafficSpawnPlanner.Spawn spawn = spawns[i];
             traffic.reset();
+            if (i >= limit) {
+                traffic.active = false;
+                continue;
+            }
             traffic.x = traffic.previousX = spawn.x;
             traffic.z = traffic.previousZ = spawn.z;
             traffic.y = traffic.previousY = terrainHeight(spawn.x, spawn.z) + 1.075f;
             traffic.yaw = spawn.yaw;
             traffic.waypoint = spawn.waypoint;
             traffic.paintIndex = spawn.paintIndex;
-            traffic.racer = spawn.racer;
+            boolean isRacer = spawn.racer || (trafficMode == TRAFFIC_MODE_FAST && (i % 2 == 0));
+            traffic.racer = isRacer;
             traffic.racing = false;
             if (i < 20) {
                 TrafficPlanner.Vehicle planned = trafficPlanner.vehicles[i];
                 trafficPlanner.configurePersonality(i, spawn.preferredLane,
-                        spawn.driverStyle, spawn.speedFactor,
-                        spawn.racer, spawn.paintIndex);
+                        spawn.driverStyle, spawn.speedFactor * modeSpeedBoost,
+                        isRacer, spawn.paintIndex);
                 planned.x = spawn.x;
                 planned.z = spawn.z;
                 planned.yaw = spawn.yaw;
                 planned.targetLaneX = spawn.x;
-                trafficPlanner.setInitialSpeed(i, spawn.initialSpeed);
+                trafficPlanner.setInitialSpeed(i, spawn.initialSpeed * modeSpeedBoost);
                 traffic.vx = planned.vx;
                 traffic.vz = planned.vz;
                 traffic.speedKmh = planned.speedKmh;
             } else {
-                traffic.localSpeedFactor = spawn.speedFactor;
+                traffic.localSpeedFactor = spawn.speedFactor * modeSpeedBoost;
             }
+        }
+    }
+
+    /** Spawns Track Day or Race Pace AI vehicles distributed cleanly around Nürburgring GP. */
+    private void spawnCircuitTraffic(long seed) {
+        int targetCount = activeTrafficTargetCount();
+        for (TrafficCar traffic : trafficCars) traffic.active = false;
+        if (targetCount <= 0) return;
+
+        NurburgringGpTrack.query(car.x, car.z, simTrackQuery);
+        float playerS = simTrackQuery.nearTrack ? simTrackQuery.s : 0f;
+        float lapLen = NurburgringGpTrack.LAP_LENGTH;
+        long rng = seed ^ 0x4A3C19F2E7B105D3L;
+        boolean racePace = trafficMode == TRAFFIC_MODE_FAST;
+
+        float spacing = (lapLen - 180f) / Math.max(1, targetCount);
+        for (int i = 0; i < targetCount && i < trafficCars.length; i++) {
+            rng = rng * 6364136223846793005L + 1442695040888963407L;
+            float r0 = ((int) (rng >>> 40) & 0xFFFF) / 65535f;
+            float r1 = ((int) (rng >>> 24) & 0xFFFF) / 65535f;
+            float r2 = ((int) (rng >>> 8) & 0xFFFF) / 65535f;
+
+            TrafficCar traffic = trafficCars[i];
+            traffic.reset();
+            float s = NurburgringGpTrack.wrapDistance(
+                    playerS + 95f + i * spacing + (r0 - 0.5f) * Math.min(48f, spacing * 0.4f));
+            float deltaToPlayer = Math.abs(s - playerS);
+            if (deltaToPlayer > lapLen * 0.5f) deltaToPlayer = lapLen - deltaToPlayer;
+            if (deltaToPlayer < 45f) s = NurburgringGpTrack.wrapDistance(playerS + 65f + i * 24f);
+
+            float laneOff = (r1 - 0.5f) * 5.2f;
+            float racingOff = NurburgringGpTrack.racingOffsetAtDistance(s);
+            float halfW = NurburgringGpTrack.halfWidthAtDistance(s);
+            float startOff = clamp(racingOff * 0.55f + laneOff * 0.45f, -(halfW - 2.1f), halfW - 2.1f);
+            NurburgringGpTrack.sampleAlong(s, startOff, circuitSample);
+
+            traffic.circuitS = s;
+            traffic.circuitLaneOffset = startOff;
+            traffic.circuitTargetLane = (r1 - 0.5f) * 3.8f;
+            int typeRoll = Math.floorMod((int) (r2 * 100f) + i * 3, 10);
+            int bodyType = racePace
+                    ? (typeRoll < 7 ? 2 : 0)
+                    : (typeRoll < 5 ? 2 : (typeRoll < 8 ? 0 : 1));
+            traffic.vehicleTypeOverride = bodyType;
+            traffic.paintIndex = Math.floorMod((int) (r0 * 15f) + i * 2, 15);
+            float basePace = racePace
+                    ? (0.94f + 0.16f * r2)
+                    : (bodyType == 2 ? 0.84f + 0.14f * r2
+                    : (bodyType == 0 ? 0.74f + 0.12f * r2 : 0.66f + 0.10f * r2));
+            traffic.circuitPace = basePace;
+            traffic.racer = racePace || bodyType == 2;
+            traffic.racing = racePace;
+
+            traffic.x = traffic.previousX = circuitSample[0];
+            traffic.z = traffic.previousZ = circuitSample[1];
+            traffic.y = traffic.previousY = circuitSample[2] + 1.075f;
+            traffic.yaw = circuitSample[3];
+            float initSpeed = circuitSample[4] * basePace * 0.85f;
+            float fwdX = (float) Math.sin(traffic.yaw);
+            float fwdZ = -(float) Math.cos(traffic.yaw);
+            traffic.vx = fwdX * initSpeed;
+            traffic.vz = fwdZ * initSpeed;
+            traffic.speedKmh = initSpeed * 3.6f;
+            traffic.active = true;
+            traffic.invalidateRenderPrev();
         }
     }
 
@@ -1407,7 +1564,7 @@ public final class Simulation {
             float pitchedZ = rolledY * sinPitch + lz * cosPitch;
             float wx = car.x + c * rolledX - s * pitchedZ;
             float wz = car.z + s * rolledX + c * pitchedZ;
-            float ground = RoadNetwork.drivingSurfaceHeight(wx, wz, car.y);
+            float ground = RoadNetwork.drivingSurfaceHeight(wx, wz, car.y, simTrackQuery);
             wheelContactX[i] = wx;
             wheelContactZ[i] = wz;
             wheelHubClearance[i] = car.y + pitchedY - ground - .395f;
@@ -1425,6 +1582,31 @@ public final class Simulation {
         SuspensionModel.step(car.struts, dt, spec.mass, spec.spring,
                 spec.damper, car.upgradeSuspension, arbBalance);
 
+        // Apply true surface-normal slope & corner banking gravity force from the 4 wheel heights.
+        // Zero on flat roads; produces realistic hill climb load, downhill braking pull, and banked corner hold.
+        float groundedNormalSum = 0f;
+        for (int i = 0; i < 4; i++) {
+            if (!car.detachedParts[i + 2].active && car.struts.normalForceN[i] > 0f) {
+                groundedNormalSum += car.struts.normalForceN[i];
+            }
+        }
+        if (groundedNormalSum > 100f) {
+            float frontH = 0.5f * (car.struts.roadHeightM[0] + car.struts.roadHeightM[1]);
+            float rearH = 0.5f * (car.struts.roadHeightM[2] + car.struts.roadHeightM[3]);
+            float rightH = 0.5f * (car.struts.roadHeightM[1] + car.struts.roadHeightM[3]);
+            float leftH = 0.5f * (car.struts.roadHeightM[0] + car.struts.roadHeightM[2]);
+            float slopeFwd = clamp((frontH - rearH) / 2.93f, -0.35f, 0.35f);
+            float slopeRight = clamp((rightH - leftH) / 1.76f, -0.35f, 0.35f);
+            if (Math.abs(slopeFwd) > 0.002f || Math.abs(slopeRight) > 0.002f) {
+                float slopeFwdForce = -groundedNormalSum * slopeFwd;
+                float slopeRightForce = -groundedNormalSum * slopeRight;
+                forceX += slopeFwdForce * fwdX + slopeRightForce * rightX;
+                forceZ += slopeFwdForce * fwdZ + slopeRightForce * rightZ;
+            }
+        }
+
+        float kerbPeak = 0f;
+        int wheelsOnTrackOrKerb = 0;
         for (int i = 0; i < 4; i++) {
             float damage = car.wheelDamage[i];
             float lx = WHEEL_X[i] - Math.signum(WHEEL_X[i]) * damage * .08f;
@@ -1480,6 +1662,8 @@ public final class Simulation {
                 float longitudinalSpeed = vf * steerC + vr * steerS;
                 float lateralSpeed = vr * steerC - vf * steerS;
                 RoadNetwork.sampleSurface(wx, wz, car.y, wheelSurface);
+                if (wheelSurface.onKerb) kerbPeak = Math.max(kerbPeak, wheelSurface.kerbRipple);
+                if (wheelSurface.asphaltBlend >= 0.7f || wheelSurface.onKerb) wheelsOnTrackOrKerb++;
                 float roadGrip = wheelSurface.dryGrip;
                 float grip = roadGrip * spec.tireGrip
                         * TireModel.gripMultiplier(car.tires, i, car.upgradeTires)
@@ -1573,6 +1757,10 @@ public final class Simulation {
                                 RoadNetwork.SURFACE_GRAVEL)
                         + wheelSurface.grassBlend * weather.rollingResistanceMultiplier(
                                 RoadNetwork.SURFACE_GRASS));
+                if (wheelSurface.inGravelTrap && Math.abs(longitudinalSpeed) > 0.4f) {
+                    rollingResistance -= Math.signum(longitudinalSpeed) * normal
+                            * (0.24f + 0.012f * Math.abs(longitudinalSpeed));
+                }
                 float remainingLongitudinalGrip = (float) Math.sqrt(Math.max(0f,
                         maxTireForce * maxTireForce - lateralForce * lateralForce));
                 if (car.parkingBrakeLatched && i >= 2 && Math.abs(longitudinalSpeed) < 1.5f) {
@@ -1626,6 +1814,8 @@ public final class Simulation {
             }
             car.wheelSpin[i] += car.powertrain.wheelRadians[i] * dt;
         }
+        float targetKerbRumble = kerbPeak * smoothstep(2.0f, 12.0f, speed);
+        car.kerbRumble += (targetKerbRumble - car.kerbRumble) * Math.min(1f, dt * 18f);
         BrakeModel.finishStep(car.brakes, dt, bodyFwdSpeed,
                 weather.rainIntensity(), brakeUpgrade);
         PowertrainModel.finishWheelStep(car.powertrain, dt, driveInput,
@@ -1664,22 +1854,38 @@ public final class Simulation {
         car.debrisImpactCooldown = Math.max(0f, car.debrisImpactCooldown - dt);
 
         collideBodyWithGround(dt);
-        collideBridgeUnderside();
-        for (Obstacle obstacle : OBSTACLES) {
-            moveObstacle(obstacle, dt);
-            collideObstacle(obstacle);
+        if (RoadNetwork.isCircuitMap()) {
+            collideCircuitBarriers();
+            NurburgringGpTrack.query(car.x, car.z, simTrackQuery);
+            if (simTrackQuery.nearTrack) {
+                boolean onValidSurface = wheelsOnTrackOrKerb > 0
+                        || simTrackQuery.zone == NurburgringGpTrack.ZONE_TRACK
+                        || simTrackQuery.zone == NurburgringGpTrack.ZONE_KERB;
+                lapTimer.setVehicleType(car.vehicleType);
+                lapTimer.step(dt, simTrackQuery.s, onValidSurface, simTrackQuery.onPitLane, speed);
+            }
+        } else {
+            collideBridgeUnderside();
+            for (Obstacle obstacle : OBSTACLES) {
+                moveObstacle(obstacle, dt);
+                collideObstacle(obstacle);
+            }
+            collideMovableObstaclePairs();
         }
-        collideMovableObstaclePairs();
-        if (!multiplayerTrafficSuppressed) {
+        if (!multiplayerTrafficSuppressed && trafficDensity > TRAFFIC_DENSITY_OFF) {
             for (TrafficCar traffic : trafficCars) {
                 traffic.previousX = traffic.x;
                 traffic.previousY = traffic.y;
                 traffic.previousZ = traffic.z;
                 traffic.debrisImpactCooldown = Math.max(0f, traffic.debrisImpactCooldown - dt);
             }
-            updateHighwayTraffic(dt);
-            for (TrafficCar traffic : trafficCars) {
-                if (traffic.route == 1 || traffic.route >= 3) updateLocalTraffic(traffic, dt);
+            if (RoadNetwork.isCircuitMap()) {
+                updateCircuitTraffic(dt);
+            } else {
+                updateHighwayTraffic(dt);
+                for (TrafficCar traffic : trafficCars) {
+                    if (traffic.route == 1 || traffic.route >= 3) updateLocalTraffic(traffic, dt);
+                }
             }
             for (TrafficCar traffic : trafficCars) collideTraffic(traffic);
             for (int i = 0; i < trafficCars.length; i++) {
@@ -2065,6 +2271,21 @@ public final class Simulation {
     /** Sweeps loose parts against fixed scenery so thin rails cannot be crossed in one step. */
     private void collideDetachedWithStatic(DetachedPart part, int slot,
                                            float oldX, float oldY, float oldZ, float dt) {
+        if (RoadNetwork.isCircuitMap()) {
+            if (NurburgringGpTrack.sampleBarrierCollision(part.x, part.z, 0.45f, simTrackQuery, barrierHit)) {
+                float nx = barrierHit[0], nz = barrierHit[1], pen = barrierHit[2];
+                part.x += nx * (pen + 0.01f);
+                part.z += nz * (pen + 0.01f);
+                float vn = part.vx * nx + part.vz * nz;
+                if (vn < 0f) {
+                    part.vx -= nx * vn * 1.45f;
+                    part.vz -= nz * vn * 1.45f;
+                    part.vx *= 0.84f;
+                    part.vz *= 0.84f;
+                }
+            }
+            return;
+        }
         boolean wheel = slot >= PART_FRONT_LEFT_WHEEL && slot <= PART_REAR_RIGHT_WHEEL;
         float localHalfX = detachedHalfX(slot, car.vehicleType);
         float localHalfZ = detachedHalfZ(slot, car.vehicleType);
@@ -2194,6 +2415,7 @@ public final class Simulation {
     /** Loose parts sweep relative to each moving facility prop before floor contact. */
     private void collideDetachedWithMovable(DetachedPart part, int slot,
                                             float oldX, float oldY, float oldZ) {
+        if (RoadNetwork.isCircuitMap()) return;
         boolean wheel = slot >= PART_FRONT_LEFT_WHEEL && slot <= PART_REAR_RIGHT_WHEEL;
         float halfX = detachedHalfX(slot, car.vehicleType);
         float halfZ = detachedHalfZ(slot, car.vehicleType);
@@ -2770,6 +2992,209 @@ public final class Simulation {
             addDamage(hitLX, hitLY, hitLZ, 0f, 1f, 0f, depth, incoming);
             if (hitLY > 0.3f) car.glassDamage = clamp(car.glassDamage + incoming * 0.085f, 0f, 1f);
             car.bodyImpactCooldown = 0.22f;
+        }
+    }
+
+    /** Smooth analytical collision against Nürburgring GP Armco barriers and pit walls. */
+    private void collideCircuitBarriers() {
+        VehicleSpec spec = vehicleSpec();
+        float c = (float) Math.cos(car.yaw), s = (float) Math.sin(car.yaw);
+        float maxPen = 0f;
+        float hitNX = 0f, hitNZ = 0f, hitLX = 0f, hitLZ = 0f;
+
+        // Check all 4 body corners so corner strikes rotate and deform the right panel
+        for (int ci = 0; ci < 4; ci++) {
+            float lx = (ci & 1) == 0 ? -0.94f : 0.94f;
+            float lz = ci < 2 ? -spec.bodyFrontZ * 0.92f : spec.bodyRearZ * 0.92f;
+            float wx = car.x + c * lx - s * lz;
+            float wz = car.z + s * lx + c * lz;
+            if (NurburgringGpTrack.sampleBarrierCollision(wx, wz, 0.25f, simTrackQuery, barrierHit)) {
+                if (barrierHit[2] > maxPen) {
+                    maxPen = barrierHit[2];
+                    hitNX = barrierHit[0];
+                    hitNZ = barrierHit[1];
+                    hitLX = lx;
+                    hitLZ = lz;
+                }
+            }
+        }
+        if (maxPen <= 0f) return;
+
+        car.x += hitNX * (maxPen + 0.008f);
+        car.z += hitNZ * (maxPen + 0.008f);
+
+        float rx = c * hitLX - s * hitLZ;
+        float rz = s * hitLX + c * hitLZ;
+        float ptVx = car.vx - car.yawRate * rz;
+        float ptVz = car.vz + car.yawRate * rx;
+        float vn = ptVx * hitNX + ptVz * hitNZ;
+        if (vn < 0f) {
+            float impact = -vn;
+            float bounce = impact > 10f ? 0.22f : 0.30f;
+            float cross = rx * hitNZ - rz * hitNX;
+            float invEffMass = 1f / spec.mass + (cross * cross) / spec.yawInertia;
+            float impulse = (1f + bounce) * impact / invEffMass;
+            car.vx += hitNX * impulse / spec.mass;
+            car.vz += hitNZ * impulse / spec.mass;
+            car.yawRate += cross * impulse / spec.yawInertia;
+
+            // Tangential rail scrape friction
+            float tx = -hitNZ, tz = hitNX;
+            float vt = car.vx * tx + car.vz * tz;
+            float scrape = Math.min(Math.abs(vt), impact * 0.24f);
+            car.vx -= Math.signum(vt) * tx * scrape;
+            car.vz -= Math.signum(vt) * tz * scrape;
+
+            if (impact > 2.4f && car.bodyImpactCooldown <= 0f) {
+                float localNX = c * hitNX + s * hitNZ;
+                float localNZ = -s * hitNX + c * hitNZ;
+                float depth = clamp((impact - 2.0f) * 0.032f, 0.03f, 0.44f);
+                addDamage(hitLX, -0.05f, hitLZ, localNX, 0f, localNZ, depth, impact);
+                car.bodyImpactCooldown = 0.16f;
+            }
+        }
+    }
+
+    /** Steps Track Day / Race Pace AI cars lapping the Nürburgring GP circuit. */
+    private void updateCircuitTraffic(float dt) {
+        float wetness = weather.asphaltWetness();
+        float wetFactor = 1f - 0.18f * wetness;
+        float lapLen = NurburgringGpTrack.LAP_LENGTH;
+        boolean racePace = trafficMode == TRAFFIC_MODE_FAST;
+        float accelCap = racePace ? 9.6f : 7.2f;
+        float brakeCap = (racePace ? 15.5f : 12.2f) * wetFactor;
+
+        for (int i = 0; i < trafficCars.length; i++) {
+            TrafficCar traffic = trafficCars[i];
+            if (!traffic.active) continue;
+            float prevSpeedKmh = traffic.speedKmh;
+            float prevX = traffic.x, prevZ = traffic.z;
+
+            // Keep circuitS synced to actual car position (recovers smoothly after bumps!)
+            NurburgringGpTrack.query(traffic.x, traffic.z, simTrackQuery);
+            if (simTrackQuery.nearTrack) {
+                traffic.circuitS = simTrackQuery.s;
+                traffic.circuitLaneOffset = simTrackQuery.signedOffset;
+            }
+
+            float curSpeed = Math.max(0f, (float) Math.hypot(traffic.vx, traffic.vz));
+            float lookahead = clamp(18f + curSpeed * 0.65f, 16f, 52f);
+            float sampleS = NurburgringGpTrack.wrapDistance(traffic.circuitS + lookahead);
+            float halfW = NurburgringGpTrack.halfWidthAtDistance(sampleS);
+            float racingOff = NurburgringGpTrack.racingOffsetAtDistance(sampleS);
+
+            // Base desired lateral offset blends racing line with individual driver lane
+            float lineWeight = racePace ? 0.85f : 0.62f;
+            float desiredOff = racingOff * lineWeight + traffic.circuitTargetLane * (1f - lineWeight);
+
+            // Check ahead for slower cars or the player to overtake smoothly or brake
+            float speedLimit = 999f;
+            float aheadLimit = clamp(24f + curSpeed * 1.4f, 24f, 72f);
+            float passBias = 0f;
+            for (int j = -1; j < trafficCars.length; j++) {
+                float ox, oz, ovx, ovz;
+                if (j < 0) {
+                    ox = car.x; oz = car.z; ovx = car.vx; ovz = car.vz;
+                } else {
+                    if (j == i || !trafficCars[j].active) continue;
+                    ox = trafficCars[j].x; oz = trafficCars[j].z;
+                    ovx = trafficCars[j].vx; ovz = trafficCars[j].vz;
+                }
+                float dx = ox - traffic.x, dz = oz - traffic.z;
+                if (dx * dx + dz * dz > aheadLimit * aheadLimit) continue;
+                float fX = (float) Math.sin(traffic.yaw), fZ = -(float) Math.cos(traffic.yaw);
+                float rX = -fZ, rZ = fX;
+                float ahead = dx * fX + dz * fZ;
+                float side = dx * rX + dz * rZ;
+                if (ahead > 2.5f && ahead < aheadLimit && Math.abs(side) < 3.6f) {
+                    float otherFwd = Math.max(0f, ovx * fX + ovz * fZ);
+                    if (Math.abs(side) < 2.35f) {
+                        // Overtake to whichever side has more room on track
+                        float leftRoom = (halfW - 2.0f) + traffic.circuitLaneOffset;
+                        float rightRoom = (halfW - 2.0f) - traffic.circuitLaneOffset;
+                        if (side >= 0f && leftRoom > 2.8f) passBias = -3.0f;
+                        else if (side < 0f && rightRoom > 2.8f) passBias = 3.0f;
+                        else passBias = leftRoom > rightRoom ? -3.0f : 3.0f;
+                        if (ahead < 18f) {
+                            float follow = Math.max(0f, otherFwd + (ahead - 8.5f) * 1.4f);
+                            speedLimit = Math.min(speedLimit, follow);
+                        }
+                    }
+                }
+            }
+            if (passBias != 0f) {
+                desiredOff = clamp(traffic.circuitLaneOffset + passBias,
+                        -(halfW - 2.0f), halfW - 2.0f);
+                traffic.circuitPassTimer = 1.4f;
+            } else if (traffic.circuitPassTimer > 0f) {
+                traffic.circuitPassTimer = Math.max(0f, traffic.circuitPassTimer - dt);
+                desiredOff = clamp(traffic.circuitLaneOffset, -(halfW - 2.0f), halfW - 2.0f);
+            } else {
+                desiredOff = clamp(desiredOff, -(halfW - 2.0f), halfW - 2.0f);
+            }
+
+            NurburgringGpTrack.sampleAlong(sampleS, desiredOff, circuitSample);
+            float tx = circuitSample[0] - traffic.x;
+            float tz = circuitSample[1] - traffic.z;
+            float wantedYaw = (float) Math.atan2(tx, -tz);
+            float yawErr = wrapAngle(wantedYaw - traffic.yaw);
+            traffic.yaw = wrapAngle(traffic.yaw + clamp(yawErr * 4.2f, -2.6f, 2.6f) * dt);
+
+            float fwdX = (float) Math.sin(traffic.yaw);
+            float fwdZ = -(float) Math.cos(traffic.yaw);
+
+            // Corner target speed (check both current segment and lookahead segment)
+            float cornerTarget = Math.min(
+                    simTrackQuery.nearTrack ? simTrackQuery.targetSpeed : 32f,
+                    circuitSample[4]);
+            float desiredSpeed = cornerTarget * traffic.circuitPace * wetFactor
+                    * (1f - 0.52f * traffic.damage);
+            if (Math.abs(yawErr) > 0.35f) desiredSpeed *= 0.72f;
+            desiredSpeed = Math.min(desiredSpeed, speedLimit);
+            desiredSpeed = clamp(desiredSpeed, 5f, racePace ? 68f : 56f);
+
+            float fwdSpeed = traffic.vx * fwdX + traffic.vz * fwdZ;
+            float stepV = clamp(desiredSpeed - fwdSpeed, -brakeCap * dt, accelCap * dt);
+            float nextSpeed = Math.max(0f, fwdSpeed + stepV);
+            traffic.vx += clamp(nextSpeed * fwdX - traffic.vx, -16f * dt, 16f * dt);
+            traffic.vz += clamp(nextSpeed * fwdZ - traffic.vz, -16f * dt, 16f * dt);
+            traffic.x += traffic.vx * dt;
+            traffic.z += traffic.vz * dt;
+
+            // Keep AI inside barriers if bumped wide
+            if (NurburgringGpTrack.sampleBarrierCollision(traffic.x, traffic.z, 1.05f, simTrackQuery, barrierHit)) {
+                traffic.x += barrierHit[0] * (barrierHit[2] + 0.02f);
+                traffic.z += barrierHit[1] * (barrierHit[2] + 0.02f);
+                float vn = traffic.vx * barrierHit[0] + traffic.vz * barrierHit[1];
+                if (vn < 0f) {
+                    traffic.vx -= barrierHit[0] * vn * 1.25f;
+                    traffic.vz -= barrierHit[1] * vn * 1.25f;
+                }
+            }
+
+            // 3D elevation, pitch & banking roll on the circuit
+            NurburgringGpTrack.query(traffic.x, traffic.z, simTrackQuery);
+            traffic.y = simTrackQuery.surfaceY + 1.075f;
+            float hAhead = NurburgringGpTrack.terrainHeight(
+                    traffic.x + fwdX * 1.8f, traffic.z + fwdZ * 1.8f, simTrackQuery);
+            float hBehind = NurburgringGpTrack.terrainHeight(
+                    traffic.x - fwdX * 1.8f, traffic.z - fwdZ * 1.8f, simTrackQuery);
+            float targetPitch = clamp((float) Math.atan2(hAhead - hBehind, 3.6f), -0.25f, 0.25f);
+            float rX = -fwdZ, rZ = fwdX;
+            float hRight = NurburgringGpTrack.terrainHeight(
+                    traffic.x + rX * 0.9f, traffic.z + rZ * 0.9f, simTrackQuery);
+            float hLeft = NurburgringGpTrack.terrainHeight(
+                    traffic.x - rX * 0.9f, traffic.z - rZ * 0.9f, simTrackQuery);
+            float targetRoll = clamp((float) Math.atan2(hLeft - hRight, 1.8f), -0.22f, 0.22f);
+            traffic.pitch += (targetPitch - traffic.pitch) * Math.min(1f, dt * 12f);
+            traffic.roll += (targetRoll - traffic.roll) * Math.min(1f, dt * 12f);
+
+            float signedFwd = traffic.vx * fwdX + traffic.vz * fwdZ;
+            traffic.wheelSpin += signedFwd / WHEEL_RADIUS * dt;
+            traffic.speedKmh = signedFwd * 3.6f;
+            traffic.circuitS = NurburgringGpTrack.wrapDistance(
+                    simTrackQuery.nearTrack ? simTrackQuery.s : traffic.circuitS + signedFwd * dt);
+            traffic.updateBrakeLight(prevSpeedKmh, prevX, prevZ, dt);
         }
     }
 

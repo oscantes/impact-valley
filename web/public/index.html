@@ -639,7 +639,7 @@
       <div id="mp-room-view" style="display:none;">
         <div class="mp-room-banner">
           <div>
-            <div style="font-size:10px;letter-spacing:0.1em;color:#90abb5;">ROOM CODE</div>
+            <div style="font-size:10px;letter-spacing:0.1em;color:#90abb5;">ROOM CODE  •  <span id="mp-map-badge" style="color:#2dd8de;">IMPACT VALLEY</span></div>
             <div id="mp-room-code-text" class="mp-room-code">----</div>
           </div>
           <span id="mp-role-pill" class="mp-pill">HOST</span>
@@ -649,6 +649,14 @@
           <button id="mp-copy-btn" class="mp-btn primary" type="button">COPY INVITE LINK</button>
           <button id="mp-leave-btn" class="mp-btn danger" type="button" style="flex:0 0 110px;">LEAVE</button>
         </div>
+
+        <label id="mp-map-row" class="mp-toggle">
+          <span>Room Map</span>
+          <select id="mp-map-select" style="background:#0a1c26;color:#ecf7f9;border:1px solid rgba(45,216,222,0.5);border-radius:7px;padding:4px 8px;font-size:12px;font-weight:700;">
+            <option value="0">Impact Valley</option>
+            <option value="1">Nürburgring GP</option>
+          </select>
+        </label>
 
         <label id="mp-traffic-row" class="mp-toggle">
           <span>Local AI Traffic in Room</span>

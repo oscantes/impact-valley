@@ -149,6 +149,7 @@ public final class GameRenderer {
     private final Mesh[][] wheelUpgradeTrim = new Mesh[3][6], cabinStructure = new Mesh[3][6];
     private int vehicleType = -1;
     private int terrainQuality = -1;
+    private int loadedMapId = -1;
     private int highwayDetailsTileZ = Integer.MIN_VALUE;
     private int highwayDetailsQuality = -1;
     private Mesh frontBumper, rearBumper, glassCracks;
@@ -487,7 +488,9 @@ public final class GameRenderer {
         highwayDetailsQuality = -1;
         highwayDetailTiles = new Mesh[0];
         highwayDetailTileZs = new int[0];
-        details = buildDetails().upload(gl, false);
+        loadedMapId = RoadNetwork.activeMap();
+        details = (RoadNetwork.isCircuitMap()
+                ? buildNurburgringGpDetails() : buildDetails()).upload(gl, false);
         buildCityChunks();
         Builder[] shellBuilders = {buildBody(), buildPickupBody(), buildCoupeBody()};
         for (int type = 0; type < shellBuilders.length; type++) {
@@ -712,6 +715,11 @@ public final class GameRenderer {
                 npc.z = actorInterpPose[2];
                 npc.yaw = actorInterpPose[3];
                 npc.wheelSpin = actorInterpPose[4];
+                if (!poseReset && npc.prevValid) {
+                    float t = clamp(snapshotInterpolation, 0f, 1f);
+                    npc.pitch = npc.prevPitch + CameraPoseModel.shortestAngle(npc.prevPitch, npc.pitch) * t;
+                    npc.roll = npc.prevRoll + CameraPoseModel.shortestAngle(npc.prevRoll, npc.roll) * t;
+                }
             }
             for (RemoteSnapshot remote : remotes) {
                 if (!remote.active) continue;
@@ -744,6 +752,7 @@ public final class GameRenderer {
                 focusZ = freeRig.z;
             }
         }
+        syncLoadedMap();
         streamTerrain(focusX, focusZ);
         buildCarModel();
         if (!snapshotIsReplay) updateEffects(dt);
@@ -773,6 +782,7 @@ public final class GameRenderer {
         gl.glUniform1f(uAlpha, 1f);
         gl.glUniform3f(uCamera, camera[0], camera[1], camera[2]);
         float baseFog = quality <= 0 ? 105f : quality >= 2 ? 190f : 145f;
+        if (RoadNetwork.isCircuitMap()) baseFog *= 1.45f;
         float visibility = clamp(weatherVisibility / 4300f, 0f, 1f);
         gl.glUniform1f(uFog, baseFog * (.54f + .46f * visibility)
                 * (1f - .23f * weatherRain));
@@ -797,10 +807,14 @@ public final class GameRenderer {
             if (terrainTileVisible(terrainTileXs[i], terrainTileZs[i]))
                 draw(terrainTiles[i], model, 1f, 1f, 1f);
         }
-        for (Mesh detailTile : highwayDetailTiles)
-            draw(detailTile, model, 1f, 1f, 1f);
+        if (!RoadNetwork.isCircuitMap()) {
+            for (Mesh detailTile : highwayDetailTiles)
+                draw(detailTile, model, 1f, 1f, 1f);
+        }
         draw(details, model, 1f, 1f, 1f);
-        drawCityChunks(model, focusX, focusZ, 860f);
+        if (!RoadNetwork.isCircuitMap()) {
+            drawCityChunks(model, focusX, focusZ, 860f);
+        }
         drawEffects(skidMesh);
         if (navMesh != null && navMesh.count > 0) {
             gl.glDepthMask(false);
@@ -809,7 +823,7 @@ public final class GameRenderer {
             gl.glUniform1f(uLight, weatherLight);
             gl.glDepthMask(true);
         }
-        for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
+        if (!RoadNetwork.isCircuitMap()) for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
             Simulation.Obstacle obstacle = Simulation.OBSTACLES[i];
             if (!obstacleActive[i]) continue;
             Mesh prop = obstacle.kind == Simulation.Obstacle.CRATE ? crate :
@@ -1153,13 +1167,16 @@ public final class GameRenderer {
                 Simulation.TrafficCar source = simulation.trafficCars[i];
                 TrafficSnapshot destination = traffic[i];
                 destination.x = source.x; destination.y = source.y; destination.z = source.z;
-                destination.yaw = source.yaw; destination.speedKmh = source.speedKmh;
+                destination.yaw = source.yaw; destination.pitch = source.pitch; destination.roll = source.roll;
+                destination.speedKmh = source.speedKmh;
                 destination.wheelSpin = source.wheelSpin; destination.paintIndex = source.paintIndex;
+                destination.vehicleTypeOverride = source.vehicleTypeOverride;
                 destination.damage = source.damage; destination.active = source.active;
                 destination.brakeLight = source.brakeLight;
                 destination.racing = source.racing;
                 destination.prevX = source.renderPrevX; destination.prevY = source.renderPrevY;
                 destination.prevZ = source.renderPrevZ; destination.prevYaw = source.renderPrevYaw;
+                destination.prevPitch = source.renderPrevPitch; destination.prevRoll = source.renderPrevRoll;
                 destination.prevWheelSpin = source.renderPrevWheelSpin;
                 destination.prevValid = source.renderPrevValid;
             }
@@ -1559,8 +1576,12 @@ public final class GameRenderer {
             Mat4.setIdentityM(trafficModel, 0);
             Mat4.translateM(trafficModel, 0, npc.x, npc.y, npc.z);
             Mat4.rotateM(trafficModel, 0, -npc.yaw * DEG, 0, 1, 0);
+            if (Math.abs(npc.pitch) > 0.001f) Mat4.rotateM(trafficModel, 0, npc.pitch * DEG, 1, 0, 0);
+            if (Math.abs(npc.roll) > 0.001f) Mat4.rotateM(trafficModel, 0, -npc.roll * DEG, 0, 0, 1);
             Mat4.translateM(trafficModel, 0, 0f, -1.075f, 0f);
-            int npcType = Math.floorMod(npc.paintIndex, trafficBodies.length);
+            int npcType = npc.vehicleTypeOverride >= 0
+                    ? Math.max(0, Math.min(trafficBodies.length - 1, npc.vehicleTypeOverride))
+                    : Math.floorMod(npc.paintIndex, trafficBodies.length);
             int paint = PALETTE[Math.floorMod(npc.paintIndex, PALETTE.length)];
             float weathered = 1f - .12f * clamp(npc.damage, 0f, 1f);
             draw(trafficBodies[npcType], trafficModel,
@@ -1867,9 +1888,9 @@ public final class GameRenderer {
 
     private static boolean outsideTerrainPlane(float a, float b, float c, float d,
                                                float x, float z) {
-        // Tiles extend 48 m from centre. RoadNetwork's bounded hills and ramp
-        // stay within -4..28 m; extra horizontal padding protects edge views.
-        float radius = 50f * (Math.abs(a) + Math.abs(c)) + 16f * Math.abs(b);
+        // Tiles extend 48 m from centre. Nürburgring GP spans -35..+60 m vertically.
+        float yHalf = RoadNetwork.isCircuitMap() ? 58f : 16f;
+        float radius = 50f * (Math.abs(a) + Math.abs(c)) + yHalf * Math.abs(b);
         return a * x + b * 12f + c * z + d < -radius;
     }
 
@@ -3268,13 +3289,17 @@ public final class GameRenderer {
                 draw(terrainTiles[i], model, 1f, 1f, 1f);
             }
         }
-        for (Mesh detailTile : highwayDetailTiles) {
-            draw(detailTile, model, 1f, 1f, 1f);
+        if (!RoadNetwork.isCircuitMap()) {
+            for (Mesh detailTile : highwayDetailTiles) {
+                draw(detailTile, model, 1f, 1f, 1f);
+            }
         }
         draw(details, model, 1f, 1f, 1f);
-        drawCityChunks(model, carX, carZ, 520f);
+        if (!RoadNetwork.isCircuitMap()) {
+            drawCityChunks(model, carX, carZ, 520f);
+        }
 
-        for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
+        if (!RoadNetwork.isCircuitMap()) for (int i = 0; i < Simulation.OBSTACLES.length; i++) {
             Simulation.Obstacle obstacle = Simulation.OBSTACLES[i];
             if (!obstacleActive[i]) continue;
             float dx = obstacleX[i] - carX, dz = obstacleZ[i] - carZ;
@@ -3502,9 +3527,10 @@ public final class GameRenderer {
 
     /** Immutable for the GL frame after copying mutable physics fields under the sim lock. */
     private static final class TrafficSnapshot {
-        float x, y, z, yaw, speedKmh, wheelSpin, damage;
-        float prevX, prevY, prevZ, prevYaw, prevWheelSpin;
+        float x, y, z, yaw, pitch, roll, speedKmh, wheelSpin, damage;
+        float prevX, prevY, prevZ, prevYaw, prevPitch, prevRoll, prevWheelSpin;
         int paintIndex;
+        int vehicleTypeOverride = -1;
         boolean active, brakeLight, racing, prevValid;
     }
 
@@ -3900,6 +3926,27 @@ public final class GameRenderer {
             quad(p(xl,yt,zn),p(xr,yt,zn),p(xr,yt,zf),p(xl,yt,zf),color,1,gloss);
             quad(p(xl,yb,zf),p(xr,yb,zf),p(xr,yb,zn),p(xl,yb,zn),color,1,gloss);
         }
+        void orientedBox(float cx, float cy, float cz, float yaw,
+                         float sx, float sy, float sz, int color, float gloss) {
+            float hx = sx * 0.5f, hy = sy * 0.5f, hz = sz * 0.5f;
+            float c = (float) Math.cos(yaw), s = (float) Math.sin(yaw);
+            float rx = c, rz = s;
+            float fx = -s, fz = c;
+            float[] p000 = p(cx - rx * hx - fx * hz, cy - hy, cz - rz * hx - fz * hz);
+            float[] p100 = p(cx + rx * hx - fx * hz, cy - hy, cz + rz * hx - fz * hz);
+            float[] p110 = p(cx + rx * hx - fx * hz, cy + hy, cz + rz * hx - fz * hz);
+            float[] p010 = p(cx - rx * hx - fx * hz, cy + hy, cz - rz * hx - fz * hz);
+            float[] p001 = p(cx - rx * hx + fx * hz, cy - hy, cz - rz * hx + fz * hz);
+            float[] p101 = p(cx + rx * hx + fx * hz, cy - hy, cz + rz * hx + fz * hz);
+            float[] p111 = p(cx + rx * hx + fx * hz, cy + hy, cz + rz * hx + fz * hz);
+            float[] p011 = p(cx - rx * hx + fx * hz, cy + hy, cz - rz * hx + fz * hz);
+            quad(p000, p100, p110, p010, color, 1f, gloss);
+            quad(p101, p001, p011, p111, color, 1f, gloss);
+            quad(p001, p000, p010, p011, color, 1f, gloss);
+            quad(p100, p101, p111, p110, color, 1f, gloss);
+            quad(p010, p110, p111, p011, color, 1f, gloss);
+            quad(p001, p101, p100, p000, color, 1f, gloss);
+        }
         void cylinder(float x, float y, float z, float radius, float length, int segments, int color, boolean xAxis, float gloss) {
             for (int i = 0; i < segments; i++) {
                 double a = 2 * Math.PI * i / segments, b = 2 * Math.PI * (i + 1) / segments;
@@ -3942,6 +3989,29 @@ public final class GameRenderer {
     private static float[] p(float x, float y, float z) { return new float[]{x, y, z}; }
 
     // A five-by-five tile cache follows the player. Only the entering row or
+    /** Rebuilds world meshes and invalidates streamed terrain tiles when switching maps. */
+    private void syncLoadedMap() {
+        int wanted = RoadNetwork.activeMap();
+        if (wanted == loadedMapId) return;
+        loadedMapId = wanted;
+        for (Mesh old : terrainTiles) if (old != null) old.dispose(gl);
+        terrainTiles = new Mesh[0];
+        terrainTileXs = terrainTileZs = new int[0];
+        terrainCenterTileX = terrainCenterTileZ = Integer.MIN_VALUE;
+        terrainQuality = -1;
+        for (Mesh old : highwayDetailTiles) if (old != null) old.dispose(gl);
+        highwayDetailTiles = new Mesh[0];
+        highwayDetailTileZs = new int[0];
+        highwayDetailsTileZ = Integer.MIN_VALUE;
+        highwayDetailsQuality = -1;
+        if (details != null) details.dispose(gl);
+        details = (RoadNetwork.isCircuitMap()
+                ? buildNurburgringGpDetails() : buildDetails()).upload(gl, false);
+        for (SkidSegment skid : skidSegments) skid.born = -1000f;
+        for (Particle particle : particles) particle.life = 0f;
+        cameraReady = false;
+    }
+
     // column is rebuilt, so the highway can continue for kilometres with a
     // fixed draw distance and without allocating a giant world mesh.
     private void streamTerrain(float x, float z) {
@@ -3978,8 +4048,9 @@ public final class GameRenderer {
         terrainCenterTileX = centerX;
         terrainCenterTileZ = centerZ;
         terrainQuality = wantedQuality;
-        if (centerZ != highwayDetailsTileZ || highwayDetailTiles.length == 0
-                || wantedQuality != highwayDetailsQuality) {
+        if (!RoadNetwork.isCircuitMap()
+                && (centerZ != highwayDetailsTileZ || highwayDetailTiles.length == 0
+                || wantedQuality != highwayDetailsQuality)) {
             Mesh[] previousDetails = highwayDetailTiles;
             int[] previousDetailZs = highwayDetailTileZs;
             Mesh[] nextDetails = new Mesh[6];
@@ -4019,7 +4090,8 @@ public final class GameRenderer {
             float tileStartX = firstX + ix * step, tileStartZ = firstZ + iz * step;
             // The jump ramp has metre-scale edges. Match visible triangles more
             // closely to the analytic surface used by wheel contact there.
-            boolean ramp = tileStartX < -15f && tileStartX + step > -29f
+            boolean ramp = !RoadNetwork.isCircuitMap()
+                    && tileStartX < -15f && tileStartX + step > -29f
                     && tileStartZ < -30f && tileStartZ + step > -53f;
             int divisions = ramp ? (int) step : 1;
             float cell = step / divisions;
@@ -4042,6 +4114,20 @@ public final class GameRenderer {
     }
 
     private static int terrainColor(float x, float z, int qualityLevel) {
+        if (RoadNetwork.isCircuitMap()) {
+            NurburgringGpTrack.Query q = new NurburgringGpTrack.Query();
+            NurburgringGpTrack.query(x, z, q);
+            if (q.nearTrack) {
+                if (q.zone == NurburgringGpTrack.ZONE_TRACK || q.zone == NurburgringGpTrack.ZONE_PIT_LANE)
+                    return 0xFF303840;
+                if (q.zone == NurburgringGpTrack.ZONE_RUNOFF_ASPHALT)
+                    return 0xFF3E464E;
+                if (q.zone == NurburgringGpTrack.ZONE_GRAVEL)
+                    return 0xFFB8A27A;
+            }
+            float field = (float) (Math.sin(x * 0.028f + z * 0.019f) * Math.cos(z * 0.031f - x * 0.017f));
+            return blendTerrainColor(0xFF476D43, 0xFF60824E, field * 0.5f + 0.5f);
+        }
         if (RoadNetwork.asphaltBlend(x, z) > .52f) return 0xFF353E44;
         if (RoadNetwork.gravelBlend(x, z) > .52f) return 0xFF846D50;
         if (z < -36 && z > -90 && Math.abs(x) < 43) return 0xFF777F80;
@@ -5501,6 +5587,307 @@ public final class GameRenderer {
                 rock(b,x,y,z,w,h,d);
             }
         }
+        return b;
+    }
+
+    /** Builds the pure-procedural Nürburgring GP circuit: banked tarmac, 3D kerbs, barriers, landmarks & pines. */
+    private Builder buildNurburgringGpDetails() {
+        Builder b = new Builder();
+        int segCount = NurburgringGpTrack.segmentCount();
+        final int TARMAC = 0xFF323940;
+        final int RACING_LINE = 0xFF272D34;
+        final int RUNOFF_TARMAC = 0xFF3F474F;
+        final int WHITE_LINE = 0xFFEBEFE8;
+        final int KERB_RED = 0xFFC9302C;
+        final int KERB_WHITE = 0xFFECEFE9;
+        final int GRAVEL = 0xFFBBA47C;
+        final int ARMCO_RAIL = 0xFFB2BAC0;
+        final int ARMCO_POST = 0xFF6B747B;
+
+        for (int i = 0; i < segCount; i++) {
+            int j = (i + 1) % segCount;
+            float x0 = NurburgringGpTrack.segmentX(i), y0 = NurburgringGpTrack.segmentY(i), z0 = NurburgringGpTrack.segmentZ(i);
+            float x1 = NurburgringGpTrack.segmentX(j), y1 = NurburgringGpTrack.segmentY(j), z1 = NurburgringGpTrack.segmentZ(j);
+            float nx0 = NurburgringGpTrack.segmentNormalX(i), nz0 = NurburgringGpTrack.segmentNormalZ(i);
+            float nx1 = NurburgringGpTrack.segmentNormalX(j), nz1 = NurburgringGpTrack.segmentNormalZ(j);
+            float hw0 = NurburgringGpTrack.segmentHalfWidth(i), hw1 = NurburgringGpTrack.segmentHalfWidth(j);
+            float sb0 = (float) Math.sin(NurburgringGpTrack.segmentBanking(i));
+            float sb1 = (float) Math.sin(NurburgringGpTrack.segmentBanking(j));
+            float s0 = NurburgringGpTrack.segmentDistance(i);
+
+            // 1. Main banked racing asphalt ribbon (gloss < 0 enables GLSL asphalt grain + rain puddles)
+            float ly0 = y0 + hw0 * sb0 + 0.048f, ry0 = y0 - hw0 * sb0 + 0.048f;
+            float ly1 = y1 + hw1 * sb1 + 0.048f, ry1 = y1 - hw1 * sb1 + 0.048f;
+            b.quad(
+                    p(x0 - nx0 * hw0, ly0, z0 - nz0 * hw0),
+                    p(x1 - nx1 * hw1, ly1, z1 - nz1 * hw1),
+                    p(x1 + nx1 * hw1, ry1, z1 + nz1 * hw1),
+                    p(x0 + nx0 * hw0, ry0, z0 + nz0 * hw0),
+                    TARMAC, 1f, -0.048f);
+
+            // 2. Subtle rubbered-in racing line strip
+            float rl0 = NurburgringGpTrack.segmentRacingOffset(i);
+            float rl1 = NurburgringGpTrack.segmentRacingOffset(j);
+            float rlHalf = 1.65f;
+            float r0L = clamp(rl0 - rlHalf, -(hw0 - 0.6f), hw0 - 0.6f);
+            float r0R = clamp(rl0 + rlHalf, -(hw0 - 0.6f), hw0 - 0.6f);
+            float r1L = clamp(rl1 - rlHalf, -(hw1 - 0.6f), hw1 - 0.6f);
+            float r1R = clamp(rl1 + rlHalf, -(hw1 - 0.6f), hw1 - 0.6f);
+            b.quad(
+                    p(x0 + nx0 * r0L, y0 - r0L * sb0 + 0.058f, z0 + nz0 * r0L),
+                    p(x1 + nx1 * r1L, y1 - r1L * sb1 + 0.058f, z1 + nz1 * r1L),
+                    p(x1 + nx1 * r1R, y1 - r1R * sb1 + 0.058f, z1 + nz1 * r1R),
+                    p(x0 + nx0 * r0R, y0 - r0R * sb0 + 0.058f, z0 + nz0 * r0R),
+                    RACING_LINE, 1f, -0.055f);
+
+            // 3. Crisp white FIA track-limit edge lines
+            for (float side : new float[]{-1f, 1f}) {
+                float eIn0 = side * (hw0 - 0.34f), eOut0 = side * (hw0 - 0.12f);
+                float eIn1 = side * (hw1 - 0.34f), eOut1 = side * (hw1 - 0.12f);
+                b.quad(
+                        p(x0 + nx0 * eIn0, y0 - eIn0 * sb0 + 0.066f, z0 + nz0 * eIn0),
+                        p(x1 + nx1 * eIn1, y1 - eIn1 * sb1 + 0.066f, z1 + nz1 * eIn1),
+                        p(x1 + nx1 * eOut1, y1 - eOut1 * sb1 + 0.066f, z1 + nz1 * eOut1),
+                        p(x0 + nx0 * eOut0, y0 - eOut0 * sb0 + 0.066f, z0 + nz0 * eOut0),
+                        WHITE_LINE, 1f, 0.03f);
+            }
+
+            // 4. 3D Sculpted alternating Red & White Rumble Kerbs (subdivided for crisp stripes)
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
+                float side = sideIdx == 0 ? -1f : 1f;
+                float k0 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftKerb(i) : NurburgringGpTrack.segmentRightKerb(i);
+                float k1 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftKerb(j) : NurburgringGpTrack.segmentRightKerb(j);
+                if (k0 < 0.35f && k1 < 0.35f) continue;
+                int stripes = 3;
+                for (int st = 0; st < stripes; st++) {
+                    float t0 = st / (float) stripes, t1 = (st + 1) / (float) stripes;
+                    float sx0 = x0 + (x1 - x0) * t0, sy0 = y0 + (y1 - y0) * t0, sz0 = z0 + (z1 - z0) * t0;
+                    float sx1 = x0 + (x1 - x0) * t1, sy1 = y0 + (y1 - y0) * t1, sz1 = z0 + (z1 - z0) * t1;
+                    float snx0 = nx0 + (nx1 - nx0) * t0, snz0 = nz0 + (nz1 - nz0) * t0;
+                    float snx1 = nx0 + (nx1 - nx0) * t1, snz1 = nz0 + (nz1 - nz0) * t1;
+                    float shw0 = hw0 + (hw1 - hw0) * t0, shw1 = hw0 + (hw1 - hw0) * t1;
+                    float ssb0 = sb0 + (sb1 - sb0) * t0, ssb1 = sb0 + (sb1 - sb0) * t1;
+                    float offIn0 = side * (shw0 - 0.05f), offOut0 = side * (shw0 + NurburgringGpTrack.KERB_WIDTH);
+                    float offIn1 = side * (shw1 - 0.05f), offOut1 = side * (shw1 + NurburgringGpTrack.KERB_WIDTH);
+                    boolean red = (((int) Math.floor((s0 + st * 2.0f) / 1.95f)) & 1) == 0;
+                    int kCol = red ? KERB_RED : KERB_WHITE;
+                    float yIn0 = sy0 - offIn0 * ssb0 + 0.062f;
+                    float yOut0 = sy0 - offOut0 * ssb0 + 0.115f;
+                    float yIn1 = sy1 - offIn1 * ssb1 + 0.062f;
+                    float yOut1 = sy1 - offOut1 * ssb1 + 0.115f;
+                    if (side > 0f) {
+                        b.quad(
+                                p(sx0 + snx0 * offIn0, yIn0, sz0 + snz0 * offIn0),
+                                p(sx1 + snx1 * offIn1, yIn1, sz1 + snz1 * offIn1),
+                                p(sx1 + snx1 * offOut1, yOut1, sz1 + snz1 * offOut1),
+                                p(sx0 + snx0 * offOut0, yOut0, sz0 + snz0 * offOut0),
+                                kCol, 1f, 0.04f);
+                    } else {
+                        b.quad(
+                                p(sx0 + snx0 * offOut0, yOut0, sz0 + snz0 * offOut0),
+                                p(sx1 + snx1 * offOut1, yOut1, sz1 + snz1 * offOut1),
+                                p(sx1 + snx1 * offIn1, yIn1, sz1 + snz1 * offIn1),
+                                p(sx0 + snx0 * offIn0, yIn0, sz0 + snz0 * offIn0),
+                                kCol, 1f, 0.04f);
+                    }
+                }
+            }
+
+            // 5. Runoff aprons, gravel traps & Armco guardrails / tire barriers
+            boolean inPitOpen = x0 > -15f && x0 < 40f && z0 > -315f * NurburgringGpTrack.SCALE_XZ && z0 < 305f * NurburgringGpTrack.SCALE_XZ;
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
+                float side = sideIdx == 0 ? -1f : 1f;
+                if (inPitOpen && side > 0f) continue;
+                float r0 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftRunoff(i) : NurburgringGpTrack.segmentRightRunoff(i);
+                float r1 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftRunoff(j) : NurburgringGpTrack.segmentRightRunoff(j);
+                boolean gravel = sideIdx == 0 ? NurburgringGpTrack.segmentLeftGravel(i) : NurburgringGpTrack.segmentRightGravel(i);
+
+                // Paved safety apron immediately outside track/kerb
+                float apIn0 = side * (hw0 + 0.9f), apOut0 = side * (hw0 + Math.min(4.2f, r0));
+                float apIn1 = side * (hw1 + 0.9f), apOut1 = side * (hw1 + Math.min(4.2f, r1));
+                float ay0 = y0 - clamp(apIn0, -(hw0 + 3.5f), hw0 + 3.5f) * sb0 + 0.036f;
+                float ay1 = y1 - clamp(apIn1, -(hw1 + 3.5f), hw1 + 3.5f) * sb1 + 0.036f;
+                b.quad(
+                        p(x0 + nx0 * apIn0, ay0, z0 + nz0 * apIn0),
+                        p(x1 + nx1 * apIn1, ay1, z1 + nz1 * apIn1),
+                        p(x1 + nx1 * apOut1, ay1, z1 + nz1 * apOut1),
+                        p(x0 + nx0 * apOut0, ay0, z0 + nz0 * apOut0),
+                        RUNOFF_TARMAC, 1f, -0.02f);
+
+                // Gravel trap strip on heavy braking outsides
+                if (gravel && r0 > 6f) {
+                    float gIn0 = side * (hw0 + 3.6f), gOut0 = side * (hw0 + r0 - 1.2f);
+                    float gIn1 = side * (hw1 + 3.6f), gOut1 = side * (hw1 + r1 - 1.2f);
+                    b.quad(
+                            p(x0 + nx0 * gIn0, ay0 - 0.02f, z0 + nz0 * gIn0),
+                            p(x1 + nx1 * gIn1, ay1 - 0.02f, z1 + nz1 * gIn1),
+                            p(x1 + nx1 * gOut1, ay1 - 0.02f, z1 + nz1 * gOut1),
+                            p(x0 + nx0 * gOut0, ay0 - 0.02f, z0 + nz0 * gOut0),
+                            GRAVEL, 1f, 0.02f);
+                }
+
+                // Continuous Armco guardrail at barrier edge
+                float bOff0 = side * (hw0 + r0);
+                float bOff1 = side * (hw1 + r1);
+                float bx0 = x0 + nx0 * bOff0, bz0 = z0 + nz0 * bOff0;
+                float bx1 = x1 + nx1 * bOff1, bz1 = z1 + nz1 * bOff1;
+                float by0 = y0 - clamp(bOff0, -(hw0 + 3.5f), hw0 + 3.5f) * sb0;
+                float by1 = y1 - clamp(bOff1, -(hw1 + 3.5f), hw1 + 3.5f) * sb1;
+
+                // Steel W-beam ribbon (double-sided vertical rail)
+                b.quad(p(bx0, by0 + 0.36f, bz0), p(bx1, by1 + 0.36f, bz1),
+                        p(bx1, by1 + 0.88f, bz1), p(bx0, by0 + 0.88f, bz0), ARMCO_RAIL, 1f, 0.55f);
+                b.quad(p(bx1, by1 + 0.36f, bz1), p(bx0, by0 + 0.36f, bz0),
+                        p(bx0, by0 + 0.88f, bz0), p(bx1, by1 + 0.88f, bz1), ARMCO_RAIL, 1f, 0.55f);
+                // Guardrail post every segment
+                b.box(bx0, by0 + 0.48f, bz0, 0.16f, 0.96f, 0.16f, ARMCO_POST, 0.35f);
+
+                // Red & white tire barrier blocks in front of gravel-trap walls
+                if (gravel && (i % 2 == 0)) {
+                    float tOff = side * (hw0 + r0 - 0.95f);
+                    float tx = x0 + nx0 * tOff, tz = z0 + nz0 * tOff;
+                    int tireCol = ((i / 2) & 1) == 0 ? 0xFFC5322C : 0xFFE8ECE7;
+                    float segYaw = NurburgringGpTrack.yawFromTangent(
+                            NurburgringGpTrack.segmentTangentX(i), NurburgringGpTrack.segmentTangentZ(i));
+                    b.orientedBox(tx, by0 + 0.44f, tz, segYaw, 0.95f, 0.88f, 3.8f, tireCol, 0.08f);
+                }
+            }
+        }
+
+        // 6. Start/Finish Checkered Line & 10 Staggered Starting Grid Boxes
+        float sfY = NurburgringGpTrack.segmentY(NurburgringGpTrack.START_FINISH_SEG) + 0.078f;
+        for (int col = 0; col < 10; col++) {
+            for (int row = 0; row < 2; row++) {
+                float cx = -7.0f + col * 1.4f + 0.7f;
+                float cz = -0.8f + row * 1.4f;
+                int sqCol = ((col + row) & 1) == 0 ? WHITE_LINE : 0xFF1A1E22;
+                b.box(cx, sfY, cz, 1.38f, 0.02f, 1.38f, sqCol, 0.04f);
+            }
+        }
+        float[] gridPose = new float[3];
+        for (int slot = 0; slot < 10; slot++) {
+            NurburgringGpTrack.gridSlotPose(slot, gridPose);
+            float gx = gridPose[0], gz = gridPose[1];
+            float gy = NurburgringGpTrack.terrainHeight(gx, gz) + 0.072f;
+            b.box(gx, gy, gz - 2.6f, 2.4f, 0.02f, 0.18f, WHITE_LINE, 0.03f);
+            b.box(gx - 1.15f, gy, gz - 1.6f, 0.16f, 0.02f, 2.0f, WHITE_LINE, 0.03f);
+            b.box(gx + 1.15f, gy, gz - 1.6f, 0.16f, 0.02f, 2.0f, WHITE_LINE, 0.03f);
+        }
+
+        // 7. Pit Lane Asphalt Ribbon, Pit Wall & Pit Boxes
+        int pitCount = NurburgringGpTrack.pitPointCount();
+        float pitHw = NurburgringGpTrack.PIT_HALF_WIDTH;
+        for (int i = 0; i < pitCount - 1; i++) {
+            float x0 = NurburgringGpTrack.pitPointX(i), y0 = NurburgringGpTrack.pitPointY(i), z0 = NurburgringGpTrack.pitPointZ(i);
+            float x1 = NurburgringGpTrack.pitPointX(i + 1), y1 = NurburgringGpTrack.pitPointY(i + 1), z1 = NurburgringGpTrack.pitPointZ(i + 1);
+            float nx0 = -NurburgringGpTrack.pitTangentZ(i), nz0 = NurburgringGpTrack.pitTangentX(i);
+            float nx1 = -NurburgringGpTrack.pitTangentZ(i + 1), nz1 = NurburgringGpTrack.pitTangentX(i + 1);
+            b.quad(
+                    p(x0 - nx0 * pitHw, y0 + 0.042f, z0 - nz0 * pitHw),
+                    p(x1 - nx1 * pitHw, y1 + 0.042f, z1 - nz1 * pitHw),
+                    p(x1 + nx1 * pitHw, y1 + 0.042f, z1 + nz1 * pitHw),
+                    p(x0 + nx0 * pitHw, y0 + 0.042f, z0 + nz0 * pitHw),
+                    0xFF3A424A, 1f, -0.04f);
+        }
+        // Concrete Pit Wall separating main straight & pit lane + pit box stripes
+        float pitWallX = NurburgringGpTrack.PIT_WALL_X;
+        int pitMinZ = Math.round(-250f * NurburgringGpTrack.SCALE_XZ);
+        int pitMaxZ = Math.round(235f * NurburgringGpTrack.SCALE_XZ);
+        for (int z = pitMinZ; z <= pitMaxZ; z += 14) {
+            float wy = NurburgringGpTrack.terrainHeight(pitWallX, z);
+            b.box(pitWallX, wy + 0.62f, z, 0.72f, 1.24f, 13.9f, 0xFFC8CED1, 0.08f);
+            b.box(pitWallX - 0.38f, wy + 0.85f, z, 0.06f, 0.24f, 13.9f, 0xFFC9302C, 0.12f);
+            if ((z % 28) == 0) {
+                b.box(pitWallX, wy + 2.0f, z, 0.12f, 1.6f, 0.12f, 0xFF6B747B, 0.4f);
+            }
+        }
+        float pitBoxX = 21f * NurburgringGpTrack.SCALE_XZ + 2.5f;
+        for (int z = -170; z <= 170; z += 22) {
+            float py = NurburgringGpTrack.terrainHeight(pitBoxX, z) + 0.065f;
+            b.box(pitBoxX, py, z, 3.6f, 0.02f, 0.22f, WHITE_LINE, 0.03f);
+            b.box(pitBoxX, py, z + 10f, 3.6f, 0.02f, 0.22f, WHITE_LINE, 0.03f);
+            b.box(pitBoxX - 1.8f, py, z + 5f, 0.18f, 0.02f, 10f, 0xFFE6B64A, 0.04f);
+        }
+
+        // 8. Braking Distance Boards (150m / 100m / 50m)
+        for (NurburgringGpTrack.BrakeBoard board : NurburgringGpTrack.BRAKE_BOARDS) {
+            float by = board.y;
+            b.orientedBox(board.x, by + 0.95f, board.z, board.yaw, 1.65f, 0.95f, 0.12f, 0xFFF2F4F0, 0.08f);
+            b.orientedBox(board.x, by + 0.42f, board.z, board.yaw, 0.12f, 0.84f, 0.12f, 0xFF565E64, 0.35f);
+            int stripes = board.meters >= 150 ? 3 : (board.meters >= 100 ? 2 : 1);
+            int stripeCol = board.meters == 50 ? 0xFFC9302C : 0xFF1A2026;
+            for (int st = 0; st < stripes; st++) {
+                float off = (st - (stripes - 1) * 0.5f) * 0.42f;
+                float c = (float) Math.cos(board.yaw), s = (float) Math.sin(board.yaw);
+                b.orientedBox(board.x + c * off, by + 0.95f, board.z + s * off,
+                        board.yaw, 0.20f, 0.72f, 0.16f, stripeCol, 0.06f);
+            }
+        }
+
+        // 9. Iconic GP Landmarks (Gantry, Pit Building, Race Control, Grandstands, Dunlop Arch)
+        for (NurburgringGpTrack.Landmark lm : NurburgringGpTrack.LANDMARKS) {
+            if (lm.kind == NurburgringGpTrack.Landmark.GANTRY) {
+                float span = lm.length * 0.5f;
+                b.orientedBox(lm.x - span, lm.y + lm.height * 0.5f, lm.z, lm.yaw, 0.85f, lm.height, 1.1f, 0xFF5A646C, 0.45f);
+                b.orientedBox(lm.x + span, lm.y + lm.height * 0.5f, lm.z, lm.yaw, 0.85f, lm.height, 1.1f, 0xFF5A646C, 0.45f);
+                b.orientedBox(lm.x, lm.y + lm.height, lm.z, lm.yaw, lm.length + 1.4f, 1.8f, lm.width, 0xFF232C34, 0.25f);
+                b.orientedBox(lm.x, lm.y + lm.height + 0.95f, lm.z, lm.yaw, lm.length + 1.6f, 0.32f, lm.width + 0.15f, 0xFFC9302C, 0.18f);
+                // Five F1/GT starting light pods across the bridge
+                for (int pod = -2; pod <= 2; pod++) {
+                    b.orientedBox(lm.x + pod * 2.3f, lm.y + lm.height - 1.15f, lm.z + 1.55f,
+                            lm.yaw, 0.85f, 0.65f, 0.35f, 0xFF14181C, 0.2f);
+                    b.orientedBox(lm.x + pod * 2.3f, lm.y + lm.height - 1.15f, lm.z + 1.74f,
+                            lm.yaw, 0.55f, 0.28f, 0.06f, 0xFFFF3A30, 1.8f);
+                }
+            } else if (lm.kind == NurburgringGpTrack.Landmark.DUNLOP_ARCH) {
+                float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
+                float span = lm.length * 0.5f;
+                b.orientedBox(lm.x - c * span, lm.y + lm.height * 0.5f, lm.z - s * span, lm.yaw, 1.4f, lm.height, lm.width, 0xFF2A3138, 0.3f);
+                b.orientedBox(lm.x + c * span, lm.y + lm.height * 0.5f, lm.z + s * span, lm.yaw, 1.4f, lm.height, lm.width, 0xFF2A3138, 0.3f);
+                b.orientedBox(lm.x, lm.y + lm.height + 0.8f, lm.z, lm.yaw, lm.length + 2.2f, 2.6f, lm.width, 0xFFE8BE2A, 0.22f);
+                b.orientedBox(lm.x, lm.y + lm.height + 0.8f, lm.z, lm.yaw, lm.length * 0.65f, 1.2f, lm.width + 0.12f, 0xFF1E242A, 0.16f);
+            } else if (lm.kind == NurburgringGpTrack.Landmark.PIT_BUILDING) {
+                b.box(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.length, lm.height, lm.width, 0xFFD2D7DA, 0.14f);
+                b.box(lm.x, lm.y + lm.height + 0.4f, lm.z, lm.length + 2.2f, 0.8f, lm.width + 2f, 0xFF3D474F, 0.35f);
+                b.box(lm.x - lm.length * 0.5f - 0.1f, lm.y + 6.4f, lm.z, 0.25f, 2.2f, lm.width - 4f, 0xFF284C5E, 0.55f);
+                b.box(lm.x - lm.length * 0.5f - 0.15f, lm.y + 9.2f, lm.z, 0.22f, 0.85f, lm.width - 2f, 0xFFC9302C, 0.18f);
+                for (float gz = -lm.width * 0.44f; gz <= lm.width * 0.44f; gz += 14f) {
+                    b.box(lm.x - lm.length * 0.5f - 0.08f, lm.y + 2.1f, lm.z + gz, 0.18f, 4.1f, 9.2f, 0xFF1F262C, 0.2f);
+                }
+            } else if (lm.kind == NurburgringGpTrack.Landmark.RACE_CONTROL) {
+                b.box(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.length, lm.height, lm.width, 0xFFC2C9CD, 0.16f);
+                b.box(lm.x, lm.y + lm.height * 0.78f, lm.z, lm.length + 0.6f, 4.2f, lm.width + 0.6f, 0xFF203A4A, 0.65f);
+                b.box(lm.x, lm.y + lm.height + 0.45f, lm.z, lm.length + 1.6f, 0.9f, lm.width + 1.6f, 0xFF2E373E, 0.35f);
+            } else if (lm.kind == NurburgringGpTrack.Landmark.GRANDSTAND) {
+                float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
+                // Tiered concrete seating steps + colorful spectator rows + cantilevered roof
+                int tiers = 5;
+                for (int t = 0; t < tiers; t++) {
+                    float stepOff = (t - tiers * 0.5f) * (lm.length / tiers);
+                    float tierH = 1.6f + t * 1.9f;
+                    int seatCol = (t % 2 == 0) ? 0xFFC73A32 : 0xFF335B74;
+                    b.orientedBox(lm.x - c * stepOff, lm.y + tierH * 0.5f, lm.z - s * stepOff,
+                            lm.yaw, lm.length / tiers + 0.4f, tierH, lm.width, 0xFF8C949A, 0.10f);
+                    b.orientedBox(lm.x - c * stepOff, lm.y + tierH + 0.25f, lm.z - s * stepOff,
+                            lm.yaw, lm.length / tiers * 0.75f, 0.5f, lm.width - 2f, seatCol, 0.08f);
+                }
+                // Cantilevered steel roof canopy over the grandstand
+                b.orientedBox(lm.x, lm.y + lm.height, lm.z, lm.yaw, lm.length + 2.5f, 0.55f, lm.width + 2f, 0xFFD9DFE3, 0.32f);
+            }
+        }
+
+        // 10. Surrounding Eifel Mountain Pine Forest
+        for (int i = 0; i < NurburgringGpTrack.TREE_X.length; i++) {
+            float x = NurburgringGpTrack.TREE_X[i];
+            float y = NurburgringGpTrack.TREE_Y[i];
+            float z = NurburgringGpTrack.TREE_Z[i];
+            float h = NurburgringGpTrack.TREE_H[i];
+            b.cylinder(x, y + h * 0.16f, z, 0.22f, h * 0.34f, 5, 0xFF56422F, false, 0.05f);
+            cone(b, x, y + h * 0.36f, z, h * 0.28f, h * 0.42f, 0xFF2A4D38, 6);
+            cone(b, x, y + h * 0.58f, z, h * 0.22f, h * 0.40f, 0xFF345E42, 6);
+            cone(b, x, y + h * 0.78f, z, h * 0.15f, h * 0.34f, 0xFF426F4C, 6);
+        }
+
         return b;
     }
 

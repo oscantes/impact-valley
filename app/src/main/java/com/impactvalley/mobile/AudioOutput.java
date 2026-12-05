@@ -14,6 +14,7 @@ public interface AudioOutput {
     void setUiClicksEnabled(boolean enabled);
     void playUiClick();
     void setSurface(float offroadBlend);
+    default void setKerbRumble(float rumble) { }
     void setWeather(float precipitation, float pavementWetness);
     void setVehicleType(int type);
     void setCockpit(boolean inside);

@@ -33,6 +33,7 @@ public final class VehicleSoundSynth {
         public float tireSlip;
         public float turboSpool;
         public float offroad;
+        public float kerbRumble;
         public float rainIntensity;
         public float roadWetness;
         public float volume = 0.8f;
@@ -90,7 +91,8 @@ public final class VehicleSoundSynth {
     private float bankPhase, resonancePhase, intakeThroatPhase;
     private float smoothRpm = 900f, smoothSpeed, smoothThrottle, smoothHandbrake;
     private float smoothBrake, smoothTireSlip, smoothCabin;
-    private float smoothSpool, smoothOffroad, smoothVolume = 0.8f, smoothSfxVolume = 1f;
+    private float smoothSpool, smoothOffroad, smoothKerb, smoothVolume = 0.8f, smoothSfxVolume = 1f;
+    private float kerbPhase;
     private float smoothExternalEngine, smoothExternalTurbo, smoothExternalTires;
     private float smoothRain, smoothWetRoad;
     private float exhaustLowPass, intakeFastLowPass, intakeSlowLowPass;
@@ -274,6 +276,7 @@ public final class VehicleSoundSynth {
         int requestedTurboLevel = Math.max(0, Math.min(5, state.turboLevel));
         float requestedSpool = requestedTurboLevel > 0 ? unit(state.turboSpool) : 0f;
         float requestedOffroad = unit(state.offroad);
+        float requestedKerb = unit(state.kerbRumble);
         float requestedRain = unit(state.rainIntensity);
         float requestedWetRoad = unit(state.roadWetness);
         int requestedGear = state.gear;
@@ -392,6 +395,7 @@ public final class VehicleSoundSynth {
             smoothTireSlip += (requestedTireSlip - smoothTireSlip) * 0.0011f;
             smoothSpool += (requestedSpool - smoothSpool) * 0.00015f;
             smoothOffroad += (requestedOffroad - smoothOffroad) * 0.00012f;
+            smoothKerb += (requestedKerb - smoothKerb) * 0.0022f;
             smoothRain += (requestedRain - smoothRain) * 0.0003f;
             smoothWetRoad += (requestedWetRoad - smoothWetRoad) * 0.00016f;
             smoothVolume += (requestedVolume - smoothVolume) * 0.001f;
@@ -605,6 +609,15 @@ public final class VehicleSoundSynth {
                 float grain = Math.max(0f, (float) Math.sin(grainPhase));
                 tires += smoothOffroad * rolling * tireScale
                         * (0.052f * gravelLowPass + 0.035f * noise * grain);
+            }
+            if (smoothKerb > 0.002f && rolling > 0.001f) {
+                float speedMps = Math.max(2f, smoothSpeed / 3.6f);
+                float kerbHz = Math.max(4f, Math.min(65f, speedMps / 1.55f));
+                kerbPhase = wrapPhase(kerbPhase + TWO_PI * kerbHz / SAMPLE_RATE);
+                float thump = (float) Math.sin(kerbPhase)
+                        + 0.45f * (float) Math.sin(kerbPhase * 2f)
+                        + 0.22f * (float) Math.sin(kerbPhase * 3f);
+                tires += smoothKerb * rolling * (0.095f * thump + 0.025f * tireLowPass);
             }
             // A damp road continues to throw water after the shower has passed.
             // The texture follows road speed and fades when driving onto dirt.

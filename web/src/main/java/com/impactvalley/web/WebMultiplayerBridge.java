@@ -1,6 +1,7 @@
 package com.impactvalley.web;
 
 import com.impactvalley.mobile.GameController;
+import com.impactvalley.mobile.RoadNetwork;
 import com.impactvalley.mobile.Simulation;
 import org.teavm.jso.JSBody;
 import org.teavm.jso.JSFunctor;
@@ -27,17 +28,24 @@ public final class WebMultiplayerBridge {
                 this::onRoomEntered,
                 this::onRoomLeft,
                 this::onTrafficOptionChanged,
+                this::onMapChanged,
                 this::onRemoteState,
                 this::onRemoteLeft,
                 this::onRemoteBump,
                 this::onWeatherSync,
                 this::onTeleportRequest,
                 this::onRemoteChat);
+        jsSetMap(RoadNetwork.activeMap());
         syncOverlayStatus();
     }
 
     public void openModal() {
+        jsSetMap(RoadNetwork.activeMap());
         jsOpenModal();
+    }
+
+    public void notifyLocalMapChanged(int mapId) {
+        jsSetMap(mapId);
     }
 
     private void syncOverlayStatus() {
@@ -107,9 +115,9 @@ public final class WebMultiplayerBridge {
         }
     }
 
-    private void onRoomEntered(int slotIndex, boolean suppressTraffic) {
+    private void onRoomEntered(int slotIndex, boolean suppressTraffic, int mapId) {
         syncOverlayStatus();
-        controller.enterMultiplayerRoom(slotIndex, suppressTraffic);
+        controller.enterMultiplayerRoom(slotIndex, suppressTraffic, mapId);
     }
 
     private void onRoomLeft() {
@@ -119,6 +127,11 @@ public final class WebMultiplayerBridge {
 
     private void onTrafficOptionChanged(boolean suppressTraffic) {
         controller.setMultiplayerTrafficSuppressed(suppressTraffic);
+    }
+
+    private void onMapChanged(int mapId, int slotIndex) {
+        syncOverlayStatus();
+        controller.applyMultiplayerMap(mapId, slotIndex);
     }
 
     private void onRemoteState(int slot, String peerId, String name, Float32Array pkt) {
@@ -179,9 +192,10 @@ public final class WebMultiplayerBridge {
         controller.setRemotePlayerChatBubble(slot, text);
     }
 
-    @JSFunctor interface EnterCallback extends JSObject { void run(int slot, boolean suppressTraffic); }
+    @JSFunctor interface EnterCallback extends JSObject { void run(int slot, boolean suppressTraffic, int mapId); }
     @JSFunctor interface VoidCallback extends JSObject { void run(); }
     @JSFunctor interface BoolCallback extends JSObject { void run(boolean value); }
+    @JSFunctor interface MapChangeCallback extends JSObject { void run(int mapId, int slot); }
     @JSFunctor interface RemoteStateCallback extends JSObject {
         void run(int slot, String peerId, String name, Float32Array pkt);
     }
@@ -192,16 +206,17 @@ public final class WebMultiplayerBridge {
         void run(int slot, String name, String text, boolean isQuick);
     }
 
-    @JSBody(params = {"onEnter", "onLeave", "onTraffic", "onRemote", "onRemoteLeft",
+    @JSBody(params = {"onEnter", "onLeave", "onTraffic", "onMapChange", "onRemote", "onRemoteLeft",
                       "onBump", "onWeather", "onTeleport", "onChat"},
             script = "if (window.__ivmMpBind) window.__ivmMpBind({"
-                    + "onEnter: onEnter, onLeave: onLeave, onTraffic: onTraffic,"
+                    + "onEnter: onEnter, onLeave: onLeave, onTraffic: onTraffic, onMapChange: onMapChange,"
                     + "onRemote: onRemote, onRemoteLeft: onRemoteLeft,"
                     + "onBump: onBump, onWeather: onWeather, onTeleport: onTeleport, onChat: onChat"
                     + "});")
     private static native void jsBind(EnterCallback onEnter,
                                       VoidCallback onLeave,
                                       BoolCallback onTraffic,
+                                      MapChangeCallback onMapChange,
                                       RemoteStateCallback onRemote,
                                       IntCallback onRemoteLeft,
                                       BumpCallback onBump,
@@ -236,4 +251,8 @@ public final class WebMultiplayerBridge {
     @JSBody(params = {"sec"},
             script = "if (window.__ivmMpSendWeather) window.__ivmMpSendWeather(sec);")
     private static native void jsSendWeather(double sec);
+
+    @JSBody(params = {"mapId"},
+            script = "if (window.__ivmMpSetMap) window.__ivmMpSetMap(mapId);")
+    private static native void jsSetMap(int mapId);
 }
