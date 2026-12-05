@@ -1156,9 +1156,10 @@ public final class HudOverlay {
         return LOCAL_MAP_TOP + LOCAL_MAP_HEADER_H + localMapViewH() + LOCAL_MAP_FOOTER_H;
     }
     private static final float MINIMAP_BASE_SCALE = 1.24f;
-    private static final float MINIMAP_HIGH_SPEED_SCALE = 0.88f;
-    private static final float MINIMAP_ZOOM_SPEED_START_KMH = 25f;
-    private static final float MINIMAP_ZOOM_SPEED_RANGE_KMH = 160f;
+    private static final float MINIMAP_HIGH_SPEED_SCALE = 0.84f;
+    private static final float MINIMAP_ZOOM_OUT_SPEED_KMH = 45f;
+    private static final float MINIMAP_ZOOM_IN_SPEED_KMH = 25f;
+    private boolean minimapZoomedOut;
 
     /** Shared virtual mirror NDC rect [left, bottom, right, top] matching the HUD bezel. */
     static boolean computeVirtualMirrorNdc(int viewW, int viewH,
@@ -4006,12 +4007,14 @@ public final class HudOverlay {
         }
     }
 
-    private static float targetMinimapScale(float speedKmh) {
+    private float targetMinimapScale(float speedKmh) {
         float speed = Float.isFinite(speedKmh) ? Math.abs(speedKmh) : 0f;
-        float t = clamp((speed - MINIMAP_ZOOM_SPEED_START_KMH) / MINIMAP_ZOOM_SPEED_RANGE_KMH,
-                0f, 1f);
-        float smooth = t * t * (3f - 2f * t);
-        return MINIMAP_BASE_SCALE + (MINIMAP_HIGH_SPEED_SCALE - MINIMAP_BASE_SCALE) * smooth;
+        if (!minimapZoomedOut && speed >= MINIMAP_ZOOM_OUT_SPEED_KMH) {
+            minimapZoomedOut = true;
+        } else if (minimapZoomedOut && speed <= MINIMAP_ZOOM_IN_SPEED_KMH) {
+            minimapZoomedOut = false;
+        }
+        return minimapZoomedOut ? MINIMAP_HIGH_SPEED_SCALE : MINIMAP_BASE_SCALE;
     }
 
     private float updateMinimapScale(float speedKmh) {
