@@ -1,0 +1,2106 @@
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+
+/**
+ * Offline GLB/glTF 2.0 (including EXT_meshopt_compression + KHR_mesh_quantization)
+ * -> Impact Valley Flexbody (.ivmesh) processor & studio thumbnail renderer.
+ */
+public final class CarAssetTool {
+    private static final int MAGIC = 0x314D5649; // "IVM1"
+
+    static final int SEC_BODY_PAINT = 0;
+    static final int SEC_TRIM = 1;
+    static final int SEC_GLASS = 2;
+    static final int SEC_HEADLIGHTS = 3;
+    static final int SEC_BRAKELIGHTS = 4;
+    static final int SEC_WHEEL = 5;
+    static final int SEC_INTERIOR = 6;
+    static final int SECTION_COUNT = 7;
+
+    static final byte REG_FIXED = -1;
+    static final byte REG_HOOD = 0;
+    static final byte REG_TRUNK = 1;
+    static final byte REG_LEFT_DOOR = 2;
+    static final byte REG_RIGHT_DOOR = 3;
+    static final byte REG_FRONT_BUMPER = 4;
+    static final byte REG_REAR_BUMPER = 5;
+
+    static final class Tri {
+        float x0, y0, z0, nx0, ny0, nz0;
+        float x1, y1, z1, nx1, ny1, nz1;
+        float x2, y2, z2, nx2, ny2, nz2;
+        float r, g, b, a, gloss;
+        int section;
+        byte region;
+        String meshName;
+        String matName;
+
+        Tri copy() {
+            Tri t = new Tri();
+            t.x0 = x0; t.y0 = y0; t.z0 = z0; t.nx0 = nx0; t.ny0 = ny0; t.nz0 = nz0;
+            t.x1 = x1; t.y1 = y1; t.z1 = z1; t.nx1 = nx1; t.ny1 = ny1; t.nz1 = nz1;
+            t.x2 = x2; t.y2 = y2; t.z2 = z2; t.nx2 = nx2; t.ny2 = ny2; t.nz2 = nz2;
+            t.r = r; t.g = g; t.b = b; t.a = a; t.gloss = gloss;
+            t.section = section; t.region = region; t.meshName = meshName; t.matName = matName;
+            return t;
+        }
+    }
+
+    static final class CarConfig {
+        final String id;
+        final float targetLength;
+        final float yawDeg;
+        final float pitchDeg;
+        final int maxTris;
+        final float paintR, paintG, paintB;
+        final String[] dropMeshKeywords;
+        final String[] dropMatKeywords;
+        final String[] paintMatKeywords;
+        final String[] glassMatKeywords;
+        final String[] wheelKeywords;
+        final String[] wheelAnchorExclude;
+        final String[] headlightKeywords;
+        final String[] taillightKeywords;
+        final String[] interiorKeywords;
+        final boolean autoDetectPaintByDominance;
+        final boolean isPickupOrSuv;
+        final boolean isLowCoupeOrSupercar;
+
+        CarConfig(String id, float targetLength, float yawDeg, float pitchDeg,
+                  int maxTris, int thumbPaintRgb,
+                  String[] dropMeshKeywords, String[] dropMatKeywords,
+                  String[] paintMatKeywords, String[] glassMatKeywords,
+                  String[] wheelKeywords, String[] wheelAnchorExclude,
+                  String[] headlightKeywords, String[] taillightKeywords,
+                  String[] interiorKeywords,
+                  boolean autoDetectPaintByDominance, boolean isPickupOrSuv, boolean isLowCoupeOrSupercar) {
+            this.id = id;
+            this.targetLength = targetLength;
+            this.yawDeg = yawDeg;
+            this.pitchDeg = pitchDeg;
+            this.maxTris = maxTris;
+            this.paintR = ((thumbPaintRgb >> 16) & 255) / 255f;
+            this.paintG = ((thumbPaintRgb >> 8) & 255) / 255f;
+            this.paintB = (thumbPaintRgb & 255) / 255f;
+            this.dropMeshKeywords = dropMeshKeywords;
+            this.dropMatKeywords = dropMatKeywords;
+            this.paintMatKeywords = paintMatKeywords;
+            this.glassMatKeywords = glassMatKeywords;
+            this.wheelKeywords = wheelKeywords;
+            this.wheelAnchorExclude = wheelAnchorExclude;
+            this.headlightKeywords = headlightKeywords;
+            this.taillightKeywords = taillightKeywords;
+            this.interiorKeywords = interiorKeywords;
+            this.autoDetectPaintByDominance = autoDetectPaintByDominance;
+            this.isPickupOrSuv = isPickupOrSuv;
+            this.isLowCoupeOrSupercar = isLowCoupeOrSupercar;
+        }
+    }
+
+    private static final Map<String, CarConfig> CONFIGS = new LinkedHashMap<>();
+    static {
+        // 0: Valley 100 Sedan (Audi 100 C4 by Nieve5677, CC-BY 4.0)
+        CONFIGS.put("audi100", new CarConfig(
+                "audi100", 4.78f, 180f, 0f, 12500, 0x208E99,
+                new String[]{"badge", "logo", "emblem", "plate", "shadow", "plane"},
+                new String[]{"badge", "logo", "emblem", "plate"},
+                new String[]{"palettematerial003"},
+                new String[]{"palettematerial004", "palettematerial005", "glass", "window"},
+                new String[]{"wheel", "tire", "tyre", "rim"},
+                new String[]{"caliper", "brake", "disc"},
+                new String[]{"headlight"},
+                new String[]{"taillight", "tailight", "brake"},
+                new String[]{"interior", "seat", "dash"},
+                false, false, false));
+
+        // 1: Ridgeline 4x4 (Lada Niva 4x4 SUV by Ivaskiv Grigory, CC-BY 4.0)
+        CONFIGS.put("niva", new CarConfig(
+                "niva", 4.18f, 180f, 0f, 12500, 0x3A6E4E,
+                new String[]{"badge", "logo", "emblem", "plate", "shadow", "plane"},
+                new String[]{"badge", "logo", "emblem", "plate"},
+                new String[]{"nivamat"},
+                new String[]{"glass", "window"},
+                new String[]{"tiremat", "wheel", "tire", "tyre", "rim"},
+                new String[]{"caliper", "brake", "disc"},
+                new String[]{"headlight"},
+                new String[]{"taillight", "tailight", "stop"},
+                new String[]{"interior", "seat", "dash", "salon"},
+                false, true, false));
+
+        // 2: Vortex M4 Coupe (BMW M4 Competition by SRT Performance, CC-BY 4.0)
+        CONFIGS.put("bmw_m4", new CarConfig(
+                "bmw_m4", 4.76f, 180f, 0f, 17500, 0xB82934,
+                new String[]{"logo", "emblem", "badge", "plate"},
+                new String[]{"logo", "badge", "plate", "emblem"},
+                new String[]{"white41", "zx1", "livery1", "body151", "paint", "carpaint"},
+                new String[]{"glass", "window"},
+                new String[]{"m8rim", "wheel", "tire", "tyre", "rim"},
+                new String[]{"caliper", "brake", "disc"},
+                new String[]{"headlight", "led11"},
+                new String[]{"redlight", "taillight"},
+                new String[]{"interior", "dash", "seat", "steer", "engine51"},
+                false, false, true));
+
+        // 3: Stern 300 Classic (Mercedes-Benz 300D W123 by lazercar, CC-BY 4.0)
+        CONFIGS.put("w123", new CarConfig(
+                "w123", 4.74f, 180f, 0f, 12500, 0xC6963E,
+                new String[]{"logo", "emblem", "star", "plate"},
+                new String[]{"license_plate", "logo", "emblem"},
+                new String[]{"body"},
+                new String[]{"window", "glass"},
+                new String[]{"tire", "wheel", "rim"},
+                new String[]{"caliper", "brake", "disc"},
+                new String[]{"headlight"},
+                new String[]{"tailight", "taillight"},
+                new String[]{"interior"},
+                false, false, false));
+
+        // 4: Koral 45 Hot Hatch (Yugo Koral 45 by Tomislav Tomljenovic, CC-BY 4.0)
+        CONFIGS.put("yugo", new CarConfig(
+                "yugo", 3.92f, 180f, 0f, 12500, 0xC9472B,
+                new String[]{"logo", "emblem", "badge", "plate"},
+                new String[]{"logo", "emblem", "badge", "plate"},
+                new String[]{"karoserija", "body", "paint"},
+                new String[]{"prozori", "glass", "window"},
+                new String[]{"gume", "wheel", "tire", "tyre", "rim"},
+                new String[]{"caliper", "brake", "disc"},
+                new String[]{"headlight", "far"},
+                new String[]{"taillight", "stop"},
+                new String[]{"unutrasnjost", "interior", "seat", "dash"},
+                false, false, false));
+
+        // 5: Apex GT Supercar (Khronos Car Concept by DGG & Eric Chadwick, CC-BY 4.0)
+        CONFIGS.put("carconcept", new CarConfig(
+                "carconcept", 4.62f, 180f, 0f, 16500, 0x2462B8,
+                new String[]{"license", "logo", "badge", "emblem", "khronos", "caliper", "brakedisc", "rotor", "brake"},
+                new String[]{"license", "logo", "badge", "brake", "disc"},
+                new String[]{"paint 1", "paint 2", "panel sides"},
+                new String[]{"glass", "windshield"},
+                new String[]{"rim1", "rim2", "wheel", "tire", "rim", "mat_2"},
+                new String[]{"caliper", "brake", "disc", "hub"},
+                new String[]{"headlight", "frontlight", "lamp_f"},
+                new String[]{"taillight", "rearlight", "brakelight"},
+                new String[]{"interior", "dash", "seat", "floormat", "pedal", "cage", "hardware", "mechanical"},
+                false, false, true));
+
+        // Bonus candidate: Retro 965 Classic (Car Scene by toivo, CC-BY 4.0)
+        CONFIGS.put("swastyy", new CarConfig(
+                "swastyy", 3.96f, 180f, 0f, 13000, 0xC95B3C,
+                new String[]{"chest", "shadow", "lantern", "logo", "number_plate", "wheel_004", "wheel_005"},
+                new String[]{"chest", "shadow", "lantern", "number"},
+                new String[]{"body"},
+                new String[]{"glass"},
+                new String[]{"wheel_00", "wheel_01", "wheel_02", "wheel_03", "wheels"},
+                new String[]{"caliper", "brake"},
+                new String[]{"lights_00", "lights_01"},
+                new String[]{"lights_02", "lights_03", "lights_04", "lights_05"},
+                new String[]{"interior"},
+                false, false, false));
+
+        // Bonus candidate: Volga 2107 Rally (Lada 2107 by Aslan, CC-BY 4.0)
+        CONFIGS.put("lada2107", new CarConfig(
+                "lada2107", 4.30f, 180f, 0f, 12000, 0xB8C4CF,
+                new String[]{"logo", "emblem", "plate"},
+                new String[]{"logo_lock", "logo", "plate"},
+                new String[]{"palettematerial001", "body", "paint", "material.039"},
+                new String[]{"glass", "f_glass", "rear_glass", "window"},
+                new String[]{"kama", "wheel", "tire"},
+                new String[]{"caliper", "brake"},
+                new String[]{"f_turn", "headlight"},
+                new String[]{"tail", "rear_light"},
+                new String[]{"interior", "door_plating"},
+                true, false, false));
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length < 2) {
+            System.err.println("Usage: inspect <file> | convert <configId> <input> <outIvmesh> <outThumbPng> [yawOverrideDeg]");
+            System.exit(1);
+        }
+        if ("inspect".equals(args[0])) {
+            inspectModel(Paths.get(args[1]));
+        } else if ("convert".equals(args[0])) {
+            CarConfig cfg = CONFIGS.get(args[1]);
+            if (cfg == null) throw new IllegalArgumentException("Unknown config: " + args[1]);
+            float yaw = args.length >= 6 ? Float.parseFloat(args[5]) : cfg.yawDeg;
+            convertModel(cfg, Paths.get(args[2]), Paths.get(args[3]), Paths.get(args[4]), yaw);
+        }
+    }
+
+    // =========================================================================
+    // GLB / glTF 2.0 + EXT_meshopt_compression Loader
+    // =========================================================================
+
+    static final class GltfData {
+        Map<String, Object> root;
+        byte[] binChunk;
+        Path baseDir;
+        Map<Integer, BufferedImage> imageCache = new HashMap<>();
+        Map<Integer, byte[]> decodedBvCache = new HashMap<>();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static GltfData loadGltf(Path path) throws Exception {
+        GltfData data = new GltfData();
+        data.baseDir = path.toAbsolutePath().getParent();
+        byte[] all = Files.readAllBytes(path);
+        if (all.length >= 20 && all[0] == 'g' && all[1] == 'l' && all[2] == 'T' && all[3] == 'F') {
+            ByteBuffer bb = ByteBuffer.wrap(all).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 12;
+            String jsonStr = null;
+            while (pos + 8 <= all.length) {
+                int chunkLen = bb.getInt(pos);
+                int chunkType = bb.getInt(pos + 4);
+                pos += 8;
+                if (chunkType == 0x4E4F534A) jsonStr = new String(all, pos, chunkLen, StandardCharsets.UTF_8);
+                else if (chunkType == 0x004E4942) data.binChunk = Arrays.copyOfRange(all, pos, Math.min(all.length, pos + chunkLen));
+                pos += chunkLen;
+            }
+            if (jsonStr == null) throw new IOException("No JSON chunk in GLB");
+            data.root = (Map<String, Object>) JsonParser.parse(jsonStr);
+        } else {
+            data.root = (Map<String, Object>) JsonParser.parse(new String(all, StandardCharsets.UTF_8));
+            List<Object> buffers = list(data.root, "buffers");
+            if (buffers != null && !buffers.isEmpty()) {
+                String uri = str(map(buffers.get(0)), "uri");
+                if (uri != null) {
+                    if (uri.startsWith("data:")) data.binChunk = Base64.getDecoder().decode(uri.substring(uri.indexOf(',') + 1));
+                    else data.binChunk = Files.readAllBytes(data.baseDir.resolve(uri));
+                }
+            }
+        }
+        return data;
+    }
+
+    private static byte[] getBufferViewBytes(GltfData g, int bvIdx) {
+        byte[] cached = g.decodedBvCache.get(bvIdx);
+        if (cached != null) return cached;
+        List<Object> bvs = list(g.root, "bufferViews");
+        Map<String, Object> bv = map(bvs.get(bvIdx));
+        Map<String, Object> exts = map(bv.get("extensions"));
+        Map<String, Object> mopt = exts == null ? null : map(exts.get("EXT_meshopt_compression"));
+        byte[] out;
+        if (mopt != null) {
+            int srcOff = mopt.containsKey("byteOffset") ? numInt(mopt.get("byteOffset")) : 0;
+            int srcLen = numInt(mopt.get("byteLength"));
+            int stride = numInt(mopt.get("byteStride"));
+            int count = numInt(mopt.get("count"));
+            String mode = str(mopt, "mode");
+            String filter = str(mopt, "filter");
+            out = new byte[count * stride];
+            if ("TRIANGLES".equals(mode)) {
+                int rc = MeshoptDecoder.decodeIndexBuffer(out, count, stride, g.binChunk, srcOff, srcLen);
+                if (rc != 0) throw new RuntimeException("Meshopt index decode failed: " + rc + " bv=" + bvIdx);
+            } else if ("ATTRIBUTES".equals(mode)) {
+                int rc = MeshoptDecoder.decodeVertexBuffer(out, count, stride, g.binChunk, srcOff, srcLen);
+                if (rc != 0) throw new RuntimeException("Meshopt vertex decode failed: " + rc + " bv=" + bvIdx);
+                if ("OCTAHEDRAL".equals(filter)) {
+                    MeshoptDecoder.decodeFilterOct(out, count, stride);
+                } else if ("QUATERNION".equals(filter)) {
+                    // unused for static car meshes
+                } else if ("EXPONENTIAL".equals(filter)) {
+                    // unused
+                }
+            } else {
+                // INDICES mode fallback
+                int rc = MeshoptDecoder.decodeIndexSequence(out, count, stride, g.binChunk, srcOff, srcLen);
+                if (rc != 0) throw new RuntimeException("Meshopt seq decode failed: " + rc);
+            }
+        } else {
+            int offset = bv.containsKey("byteOffset") ? numInt(bv.get("byteOffset")) : 0;
+            int len = numInt(bv.get("byteLength"));
+            out = Arrays.copyOfRange(g.binChunk, offset, Math.min(g.binChunk.length, offset + len));
+        }
+        g.decodedBvCache.put(bvIdx, out);
+        return out;
+    }
+
+    private static BufferedImage loadGltfImage(GltfData g, int imageIndex) {
+        if (g.imageCache.containsKey(imageIndex)) return g.imageCache.get(imageIndex);
+        BufferedImage img = null;
+        try {
+            List<Object> images = list(g.root, "images");
+            if (images != null && imageIndex >= 0 && imageIndex < images.size()) {
+                Map<String, Object> im = map(images.get(imageIndex));
+                String uri = str(im, "uri");
+                if (uri != null && !uri.isEmpty()) {
+                    if (uri.startsWith("data:")) {
+                        byte[] raw = Base64.getDecoder().decode(uri.substring(uri.indexOf(',') + 1));
+                        img = ImageIO.read(new ByteArrayInputStream(raw));
+                    } else {
+                        Path p = g.baseDir.resolve(uri);
+                        if (Files.exists(p)) img = ImageIO.read(p.toFile());
+                    }
+                } else if (im.containsKey("bufferView")) {
+                    byte[] raw = getBufferViewBytes(g, numInt(im.get("bufferView")));
+                    img = ImageIO.read(new ByteArrayInputStream(raw));
+                }
+            }
+        } catch (Exception ignored) {}
+        g.imageCache.put(imageIndex, img);
+        return img;
+    }
+
+    private static float[] readAccessorFloats(GltfData g, int accIdx) {
+        List<Object> accs = list(g.root, "accessors");
+        List<Object> bvs = list(g.root, "bufferViews");
+        Map<String, Object> acc = map(accs.get(accIdx));
+        int count = numInt(acc.get("count"));
+        String type = str(acc, "type");
+        int compCount = switch (type) {
+            case "SCALAR" -> 1;
+            case "VEC2" -> 2;
+            case "VEC3" -> 3;
+            case "VEC4" -> 4;
+            default -> 1;
+        };
+        int compType = numInt(acc.get("componentType"));
+        boolean normalized = Boolean.TRUE.equals(acc.get("normalized"));
+        float[] out = new float[count * compCount];
+        if (!acc.containsKey("bufferView")) return out;
+        int bvIdx = numInt(acc.get("bufferView"));
+        Map<String, Object> bv = map(bvs.get(bvIdx));
+        byte[] bytes = getBufferViewBytes(g, bvIdx);
+        int accOff = acc.containsKey("byteOffset") ? numInt(acc.get("byteOffset")) : 0;
+        int compBytes = switch (compType) {
+            case 5120, 5121 -> 1;
+            case 5122, 5123 -> 2;
+            case 5125, 5126 -> 4;
+            default -> 4;
+        };
+        int stride = bv.containsKey("byteStride") ? numInt(bv.get("byteStride")) : compBytes * compCount;
+        // Also check meshopt stride if bv.byteStride wasn't set
+        if (!bv.containsKey("byteStride")) {
+            Map<String, Object> exts = map(bv.get("extensions"));
+            Map<String, Object> mopt = exts == null ? null : map(exts.get("EXT_meshopt_compression"));
+            if (mopt != null && mopt.containsKey("byteStride")) stride = numInt(mopt.get("byteStride"));
+        }
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < count; i++) {
+            int base = accOff + i * stride;
+            for (int c = 0; c < compCount; c++) {
+                int p = base + c * compBytes;
+                if (p + compBytes > bytes.length) continue;
+                float val;
+                if (compType == 5126) val = bb.getFloat(p);
+                else if (compType == 5121) { int u = bb.get(p) & 0xFF; val = normalized ? u / 255f : u; }
+                else if (compType == 5123) { int u = bb.getShort(p) & 0xFFFF; val = normalized ? u / 65535f : u; }
+                else if (compType == 5122) { short s = bb.getShort(p); val = normalized ? Math.max(-1f, s / 32767f) : s; }
+                else if (compType == 5120) { byte s = bb.get(p); val = normalized ? Math.max(-1f, s / 127f) : s; }
+                else if (compType == 5125) { val = (float) (bb.getInt(p) & 0xFFFFFFFFL); }
+                else val = 0f;
+                out[i * compCount + c] = val;
+            }
+        }
+        return out;
+    }
+
+    private static int[] readAccessorInts(GltfData g, int accIdx) {
+        List<Object> accs = list(g.root, "accessors");
+        List<Object> bvs = list(g.root, "bufferViews");
+        Map<String, Object> acc = map(accs.get(accIdx));
+        int count = numInt(acc.get("count"));
+        int compType = numInt(acc.get("componentType"));
+        int[] out = new int[count];
+        if (!acc.containsKey("bufferView")) return out;
+        int bvIdx = numInt(acc.get("bufferView"));
+        Map<String, Object> bv = map(bvs.get(bvIdx));
+        byte[] bytes = getBufferViewBytes(g, bvIdx);
+        int accOff = acc.containsKey("byteOffset") ? numInt(acc.get("byteOffset")) : 0;
+        int compBytes = compType == 5121 ? 1 : compType == 5123 ? 2 : 4;
+        int stride = bv.containsKey("byteStride") ? numInt(bv.get("byteStride")) : compBytes;
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < count; i++) {
+            int p = accOff + i * stride;
+            if (p + compBytes > bytes.length) continue;
+            if (compType == 5121) out[i] = bb.get(p) & 0xFF;
+            else if (compType == 5123) out[i] = bb.getShort(p) & 0xFFFF;
+            else out[i] = bb.getInt(p);
+        }
+        return out;
+    }
+
+    private static List<Tri> extractAllTriangles(GltfData g, CarConfig cfg) {
+        List<Tri> tris = new ArrayList<>();
+        List<Object> scenes = list(g.root, "scenes");
+        List<Object> nodes = list(g.root, "nodes");
+        if (nodes == null) return tris;
+        int sceneIdx = g.root.containsKey("scene") ? numInt(g.root.get("scene")) : 0;
+        List<Integer> roots = new ArrayList<>();
+        if (scenes != null && sceneIdx < scenes.size()) {
+            List<Object> rns = list(map(scenes.get(sceneIdx)), "nodes");
+            if (rns != null) for (Object o : rns) roots.add(numInt(o));
+        } else {
+            for (int i = 0; i < nodes.size(); i++) roots.add(i);
+        }
+        float[] ident = identity4();
+        for (int rootIdx : roots) traverseNode(g, cfg, rootIdx, ident, "", tris);
+        return tris;
+    }
+
+    private static void traverseNode(GltfData g, CarConfig cfg, int nodeIdx, float[] parentMat,
+                                     String parentPath, List<Tri> out) {
+        List<Object> nodes = list(g.root, "nodes");
+        Map<String, Object> node = map(nodes.get(nodeIdx));
+        String nName = str(node, "name");
+        String path = parentPath.isEmpty() ? (nName == null ? "" : nName) : (nName == null ? parentPath : parentPath + "/" + nName);
+        float[] world = mul4(parentMat, nodeMatrix(node));
+        if (node.containsKey("mesh")) extractMesh(g, cfg, numInt(node.get("mesh")), world, path, out);
+        List<Object> children = list(node, "children");
+        if (children != null) for (Object c : children) traverseNode(g, cfg, numInt(c), world, path, out);
+    }
+
+    private static void extractMesh(GltfData g, CarConfig cfg, int meshIdx, float[] worldMat,
+                                    String nodePath, List<Tri> out) {
+        List<Object> meshes = list(g.root, "meshes");
+        List<Object> materials = list(g.root, "materials");
+        List<Object> textures = list(g.root, "textures");
+        Map<String, Object> mesh = map(meshes.get(meshIdx));
+        String meshName = str(mesh, "name");
+        String fullMeshName = (meshName != null ? meshName : "") + " " + nodePath;
+        String lowerMesh = fullMeshName.toLowerCase(Locale.ROOT);
+        if (cfg != null && matchesAny(lowerMesh, cfg.dropMeshKeywords)) return;
+
+        float[] normalMat = normalMatrix3(worldMat);
+        boolean flipWinding = det3(worldMat) < 0f;
+
+        List<Object> prims = list(mesh, "primitives");
+        if (prims == null) return;
+        for (Object po : prims) {
+            Map<String, Object> prim = map(po);
+            int mode = prim.containsKey("mode") ? numInt(prim.get("mode")) : 4;
+            if (mode != 4) continue;
+
+            String matName = "";
+            float mr = 0.78f, mg = 0.78f, mb = 0.80f, ma = 1.0f;
+            float roughness = 0.45f, metallic = 0.1f;
+            BufferedImage baseTex = null;
+            boolean isEmissive = false;
+            boolean isBlend = false;
+
+            if (prim.containsKey("material") && materials != null) {
+                int mIdx = numInt(prim.get("material"));
+                if (mIdx >= 0 && mIdx < materials.size()) {
+                    Map<String, Object> mat = map(materials.get(mIdx));
+                    matName = str(mat, "name") != null ? str(mat, "name") : ("mat_" + mIdx);
+                    if (cfg != null && matchesAny(matName.toLowerCase(Locale.ROOT), cfg.dropMatKeywords)) continue;
+                    if ("BLEND".equals(str(mat, "alphaMode"))) isBlend = true;
+                    Map<String, Object> pbr = map(mat.get("pbrMetallicRoughness"));
+                    if (pbr != null) {
+                        List<Object> bcf = list(pbr, "baseColorFactor");
+                        if (bcf != null && bcf.size() >= 4) {
+                            mr = numFloat(bcf.get(0)); mg = numFloat(bcf.get(1));
+                            mb = numFloat(bcf.get(2)); ma = numFloat(bcf.get(3));
+                        }
+                        if (pbr.containsKey("roughnessFactor")) roughness = numFloat(pbr.get("roughnessFactor"));
+                        if (pbr.containsKey("metallicFactor")) metallic = numFloat(pbr.get("metallicFactor"));
+                        Map<String, Object> bct = map(pbr.get("baseColorTexture"));
+                        if (bct != null && bct.containsKey("index") && textures != null) {
+                            int tIdx = numInt(bct.get("index"));
+                            if (tIdx >= 0 && tIdx < textures.size()) {
+                                Map<String, Object> tex = map(textures.get(tIdx));
+                                if (tex.containsKey("source")) baseTex = loadGltfImage(g, numInt(tex.get("source")));
+                            }
+                        }
+                    }
+                    // Also handle KHR_materials_pbrSpecularGlossiness (used by w123.glb)
+                    Map<String, Object> matExts = map(mat.get("extensions"));
+                    if (matExts != null && matExts.containsKey("KHR_materials_pbrSpecularGlossiness")) {
+                        Map<String, Object> sg = map(matExts.get("KHR_materials_pbrSpecularGlossiness"));
+                        List<Object> df = list(sg, "diffuseFactor");
+                        if (df != null && df.size() >= 4) {
+                            mr = numFloat(df.get(0)); mg = numFloat(df.get(1));
+                            mb = numFloat(df.get(2)); ma = numFloat(df.get(3));
+                        }
+                        if (sg.containsKey("glossinessFactor")) roughness = 1f - numFloat(sg.get("glossinessFactor"));
+                    }
+                    List<Object> ef = list(mat, "emissiveFactor");
+                    if (ef != null && ef.size() >= 3) {
+                        float er = numFloat(ef.get(0)), eg = numFloat(ef.get(1)), eb = numFloat(ef.get(2));
+                        if (er + eg + eb > 0.35f) {
+                            isEmissive = true;
+                            if (mr + mg + mb < 0.25f) { mr = Math.min(1f, er); mg = Math.min(1f, eg); mb = Math.min(1f, eb); }
+                        }
+                    }
+                }
+            }
+
+            Map<String, Object> attrs = map(prim.get("attributes"));
+            if (attrs == null || !attrs.containsKey("POSITION")) continue;
+            float[] pos = readAccessorFloats(g, numInt(attrs.get("POSITION")));
+            float[] nrm = attrs.containsKey("NORMAL") ? readAccessorFloats(g, numInt(attrs.get("NORMAL"))) : null;
+            float[] uv = attrs.containsKey("TEXCOORD_0") ? readAccessorFloats(g, numInt(attrs.get("TEXCOORD_0"))) : null;
+            float[] col = attrs.containsKey("COLOR_0") ? readAccessorFloats(g, numInt(attrs.get("COLOR_0"))) : null;
+            int colComp = col != null && pos.length > 0 ? col.length / (pos.length / 3) : 0;
+
+            int[] idx;
+            if (prim.containsKey("indices")) idx = readAccessorInts(g, numInt(prim.get("indices")));
+            else {
+                int vc = pos.length / 3;
+                idx = new int[vc];
+                for (int i = 0; i < vc; i++) idx[i] = i;
+            }
+
+            float gloss = Math.max(0.08f, Math.min(0.96f, 1f - roughness * 0.85f + metallic * 0.15f));
+            if (isEmissive) gloss = 2.0f;
+
+            for (int t = 0; t + 2 < idx.length; t += 3) {
+                int i0 = idx[t], i1 = flipWinding ? idx[t + 2] : idx[t + 1], i2 = flipWinding ? idx[t + 1] : idx[t + 2];
+                if (i0 < 0 || i1 < 0 || i2 < 0) continue;
+                if (i0 * 3 + 2 >= pos.length || i1 * 3 + 2 >= pos.length || i2 * 3 + 2 >= pos.length) continue;
+
+                Tri tri = new Tri();
+                float[] p0 = mulPoint(worldMat, pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2]);
+                float[] p1 = mulPoint(worldMat, pos[i1 * 3], pos[i1 * 3 + 1], pos[i1 * 3 + 2]);
+                float[] p2 = mulPoint(worldMat, pos[i2 * 3], pos[i2 * 3 + 1], pos[i2 * 3 + 2]);
+                tri.x0 = p0[0]; tri.y0 = p0[1]; tri.z0 = p0[2];
+                tri.x1 = p1[0]; tri.y1 = p1[1]; tri.z1 = p1[2];
+                tri.x2 = p2[0]; tri.y2 = p2[1]; tri.z2 = p2[2];
+
+                float ax = tri.x1 - tri.x0, ay = tri.y1 - tri.y0, az = tri.z1 - tri.z0;
+                float bx = tri.x2 - tri.x0, by = tri.y2 - tri.y0, bz = tri.z2 - tri.z0;
+                float fnx = ay * bz - az * by, fny = az * bx - ax * bz, fnz = ax * by - ay * bx;
+                float area2 = (float) Math.sqrt(fnx * fnx + fny * fny + fnz * fnz);
+                if (area2 < 1e-8f) continue;
+                fnx /= area2; fny /= area2; fnz /= area2;
+
+                if (nrm != null && i0 * 3 + 2 < nrm.length && i1 * 3 + 2 < nrm.length && i2 * 3 + 2 < nrm.length) {
+                    float[] nn0 = mulNormal(normalMat, nrm[i0 * 3], nrm[i0 * 3 + 1], nrm[i0 * 3 + 2]);
+                    float[] nn1 = mulNormal(normalMat, nrm[i1 * 3], nrm[i1 * 3 + 1], nrm[i1 * 3 + 2]);
+                    float[] nn2 = mulNormal(normalMat, nrm[i2 * 3], nrm[i2 * 3 + 1], nrm[i2 * 3 + 2]);
+                    tri.nx0 = nn0[0]; tri.ny0 = nn0[1]; tri.nz0 = nn0[2];
+                    tri.nx1 = nn1[0]; tri.ny1 = nn1[1]; tri.nz1 = nn1[2];
+                    tri.nx2 = nn2[0]; tri.ny2 = nn2[1]; tri.nz2 = nn2[2];
+                } else {
+                    tri.nx0 = tri.nx1 = tri.nx2 = fnx;
+                    tri.ny0 = tri.ny1 = tri.ny2 = fny;
+                    tri.nz0 = tri.nz1 = tri.nz2 = fnz;
+                }
+
+                float tr = mr, tg = mg, tb = mb, ta = isBlend ? Math.min(ma, 0.55f) : ma;
+                if (baseTex != null && uv != null && i0 * 2 + 1 < uv.length && i1 * 2 + 1 < uv.length && i2 * 2 + 1 < uv.length) {
+                    float cu = (uv[i0 * 2] + uv[i1 * 2] + uv[i2 * 2]) / 3f;
+                    float cv = (uv[i0 * 2 + 1] + uv[i1 * 2 + 1] + uv[i2 * 2 + 1]) / 3f;
+                    float[] sc = sampleImage(baseTex, cu, cv);
+                    tr *= sc[0]; tg *= sc[1]; tb *= sc[2]; ta *= sc[3];
+                } else if (col != null && colComp >= 3 && i2 * colComp + 2 < col.length) {
+                    float cr = (col[i0 * colComp] + col[i1 * colComp] + col[i2 * colComp]) / 3f;
+                    float cg = (col[i0 * colComp + 1] + col[i1 * colComp + 1] + col[i2 * colComp + 1]) / 3f;
+                    float cb = (col[i0 * colComp + 2] + col[i1 * colComp + 2] + col[i2 * colComp + 2]) / 3f;
+                    tr *= cr; tg *= cg; tb *= cb;
+                }
+                tri.r = clamp01(tr); tri.g = clamp01(tg); tri.b = clamp01(tb); tri.a = clamp01(ta);
+                tri.gloss = gloss;
+                tri.meshName = fullMeshName;
+                tri.matName = matName;
+                out.add(tri);
+            }
+        }
+    }
+
+    private static float[] sampleImage(BufferedImage img, float u, float v) {
+        int w = img.getWidth(), h = img.getHeight();
+        float uu = u - (float) Math.floor(u);
+        float vv = v - (float) Math.floor(v);
+        int x = Math.max(0, Math.min(w - 1, (int) (uu * w)));
+        int y = Math.max(0, Math.min(h - 1, (int) (vv * h)));
+        int argb = img.getRGB(x, y);
+        return new float[]{
+                ((argb >> 16) & 255) / 255f,
+                ((argb >> 8) & 255) / 255f,
+                (argb & 255) / 255f,
+                ((argb >>> 24) & 255) / 255f
+        };
+    }
+
+    // =========================================================================
+    // Inspect Command
+    // =========================================================================
+
+    private static void inspectModel(Path input) throws Exception {
+        GltfData g = loadGltf(input);
+        List<Tri> tris = extractAllTriangles(g, null);
+        float[] bb = bounds(tris);
+        Map<String, Integer> byMat = new LinkedHashMap<>();
+        for (Tri t : tris) byMat.merge(t.matName, 1, Integer::sum);
+        System.out.printf("FILE: %s  tris=%d  W=%.3f H=%.3f L=%.3f%n",
+                input.getFileName(), tris.size(), bb[1]-bb[0], bb[3]-bb[2], bb[5]-bb[4]);
+        byMat.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).limit(15)
+                .forEach(e -> System.out.printf("    %-32s : %d tris%n", e.getKey(), e.getValue()));
+    }
+
+    // =========================================================================
+    // Conversion Pipeline
+    // =========================================================================
+
+    private static void convertModel(CarConfig cfg, Path input, Path outMesh, Path outThumb, float yawDeg) throws Exception {
+        GltfData g = loadGltf(input);
+        List<Tri> raw = extractAllTriangles(g, cfg);
+        if (raw.isEmpty()) throw new IllegalStateException("No triangles extracted from " + input);
+
+        float radY = (float) Math.toRadians(yawDeg);
+        float radX = (float) Math.toRadians(cfg.pitchDeg);
+        float cy = (float) Math.cos(radY), sy = (float) Math.sin(radY);
+        float cx = (float) Math.cos(radX), sx = (float) Math.sin(radX);
+        for (Tri t : raw) rotateTri(t, cx, sx, cy, sy);
+
+        float[] bb = bounds(raw);
+        float spanX = bb[1] - bb[0], spanZ = bb[5] - bb[4];
+        if (spanX > spanZ * 1.15f) {
+            for (Tri t : raw) rotateTri(t, 1f, 0f, 0f, 1f);
+            bb = bounds(raw);
+            spanZ = bb[5] - bb[4];
+        }
+
+        float scale = cfg.targetLength / Math.max(0.01f, spanZ);
+        float midX = (bb[0] + bb[1]) * 0.5f;
+        float minY = bb[2];
+        float midZ = (bb[4] + bb[5]) * 0.5f;
+        for (Tri t : raw) {
+            t.x0 = (t.x0 - midX) * scale; t.y0 = (t.y0 - minY) * scale; t.z0 = (t.z0 - midZ) * scale;
+            t.x1 = (t.x1 - midX) * scale; t.y1 = (t.y1 - minY) * scale; t.z1 = (t.z1 - midZ) * scale;
+            t.x2 = (t.x2 - midX) * scale; t.y2 = (t.y2 - minY) * scale; t.z2 = (t.z2 - midZ) * scale;
+        }
+        bb = bounds(raw);
+        float carW = bb[1] - bb[0], carH = bb[3] - bb[2], carL = bb[5] - bb[4];
+        System.out.printf("[%s] Normalized: tris=%d  W=%.2fm H=%.2fm L=%.2fm (Z=[%.2f..%.2f])%n",
+                cfg.id, raw.size(), carW, carH, carL, bb[4], bb[5]);
+
+        // Detect dominant paint material if configured
+        String dominantPaintMat = null;
+        if (cfg.autoDetectPaintByDominance) {
+            Map<String, Float> areaByMat = new HashMap<>();
+            for (Tri t : raw) {
+                String lm = (t.matName + " " + t.meshName).toLowerCase(Locale.ROOT);
+                if (matchesAny(lm, cfg.glassMatKeywords) || matchesAny(lm, cfg.wheelKeywords)
+                        || matchesAny(lm, cfg.interiorKeywords) || matchesAny(lm, cfg.headlightKeywords)
+                        || matchesAny(lm, cfg.taillightKeywords)) continue;
+                float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+                if (cyT < 0.25f) continue;
+                float area = triArea(t);
+                float lum = t.r * 0.299f + t.g * 0.587f + t.b * 0.114f;
+                areaByMat.merge(t.matName, area * (lum > 0.12f ? 1.5f : 0.35f), Float::sum);
+            }
+            dominantPaintMat = areaByMat.entrySet().stream()
+                    .max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
+            System.out.println("  Dominant paint mat: " + dominantPaintMat);
+        }
+
+        // Classify sections (and separate wheel geometry)
+        List<Tri> wheelCandidates = new ArrayList<>();
+        List<Tri> bodyTris = new ArrayList<>();
+        for (Tri t : raw) {
+            float cxT = (t.x0 + t.x1 + t.x2) / 3f;
+            float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+            float czT = (t.z0 + t.z1 + t.z2) / 3f;
+            String lMesh = t.meshName.toLowerCase(Locale.ROOT);
+            String lMat = t.matName.toLowerCase(Locale.ROOT);
+            String both = lMesh + " " + lMat;
+
+            // Per-car de-badging & stray geometry removal
+            if ("w123".equals(cfg.id) && Math.abs(cxT) < 0.09f && cyT > 0.86f && czT < -1.88f) continue; // hood star
+            if ("yugo".equals(cfg.id) && Math.abs(cxT) < 0.32f && cyT < 0.44f && czT < -1.84f) continue; // front plate
+            if ("niva".equals(cfg.id) && lMat.contains("tiremat") && cyT > 0.74f) continue; // tall vertical strut rods
+            if ("audi100".equals(cfg.id) && Math.abs(cxT) < 0.16f && cyT > 0.56f && cyT < 0.76f && czT < -2.30f) continue; // front rings badge
+
+            boolean isWheel = matchesAny(both, cfg.wheelKeywords);
+            if (!isWheel && "w123".equals(cfg.id) && lMat.contains("rough_silver")
+                    && cyT < 0.68f && Math.abs(cxT) > carW * 0.34f
+                    && ((czT > -1.85f && czT < -0.95f) || (czT > 0.85f && czT < 1.85f))) {
+                isWheel = true;
+            }
+            if (!isWheel && "audi100".equals(cfg.id) && cyT < 0.68f && Math.abs(cxT) > carW * 0.33f
+                    && ((czT > -1.78f && czT < -0.92f) || (czT > 0.88f && czT < 1.72f))) {
+                isWheel = true;
+            }
+            if (isWheel) {
+                wheelCandidates.add(t);
+                continue;
+            }
+
+            boolean isGlass = matchesAny(both, cfg.glassMatKeywords) || (t.a < 0.85f && cyT > carH * 0.44f);
+            boolean isHeadlight = !isGlass && matchesAny(both, cfg.headlightKeywords);
+            boolean isTaillight = !isGlass && !isHeadlight && matchesAny(both, cfg.taillightKeywords);
+            boolean isInterior = !isGlass && !isHeadlight && !isTaillight && matchesAny(both, cfg.interiorKeywords);
+
+            // Per-car smart refinements for single-atlas / WebP models
+            if ("audi100".equals(cfg.id)) {
+                if (isGlass && czT < -2.05f && cyT < 0.84f) { isGlass = false; isHeadlight = true; }
+                if (isGlass && czT > 2.08f && cyT < 0.94f) { isGlass = false; isTaillight = true; }
+            }
+            if ("niva".equals(cfg.id)) {
+                // Shift Niva body down onto suspension height
+                t.y0 = Math.max(0.24f, t.y0 - 0.30f);
+                t.y1 = Math.max(0.24f, t.y1 - 0.30f);
+                t.y2 = Math.max(0.24f, t.y2 - 0.30f);
+                cyT = (t.y0 + t.y1 + t.y2) / 3f;
+                float fnx = Math.abs(t.nx0 + t.nx1 + t.nx2) / 3f;
+                float fny = Math.abs(t.ny0 + t.ny1 + t.ny2) / 3f;
+                float fnz = Math.abs(t.nz0 + t.nz1 + t.nz2) / 3f;
+                // Windshield, side windows, rear window
+                if (cyT > 1.05f && cyT < 1.56f) {
+                    if (czT < -0.35f && czT > -1.05f && Math.abs(cxT) < 0.72f && fnz > 0.45f) isGlass = true;
+                    else if (czT > 1.38f && Math.abs(cxT) < 0.68f && fnz > 0.55f) isGlass = true;
+                    else if (Math.abs(cxT) > 0.72f && czT > -0.60f && czT < 1.50f && fnx > 0.65f && fny < 0.40f) isGlass = true;
+                }
+                // Round headlights & taillights
+                if (!isGlass && czT < -1.98f && cyT > 0.56f && cyT < 0.79f && Math.abs(cxT) > 0.55f && Math.abs(cxT) < 0.78f) {
+                    isHeadlight = true;
+                }
+                if (!isGlass && czT > 1.94f && cyT > 0.55f && cyT < 0.84f && Math.abs(cxT) > 0.48f) {
+                    isTaillight = true;
+                }
+            }
+
+            boolean isPaint = false;
+            if (!isGlass && !isHeadlight && !isTaillight && !isInterior) {
+                if (dominantPaintMat != null && dominantPaintMat.equals(t.matName)) isPaint = true;
+                else if (matchesAny(lMat, cfg.paintMatKeywords)) isPaint = true;
+
+                if (isPaint && "niva".equals(cfg.id)) {
+                    // Front grille, bumpers, high side mirrors, roof antenna -> matte dark trim (keep doors/fenders painted!)
+                    if ((czT < -1.94f && cyT < 0.84f && Math.abs(cxT) < 0.54f)
+                            || cyT < 0.42f || (Math.abs(cxT) > 0.98f && cyT > 0.96f) || cyT > 1.66f) {
+                        isPaint = false;
+                        t.r = 0.14f; t.g = 0.15f; t.b = 0.17f; t.gloss = 0.25f;
+                    }
+                }
+                if (isPaint && "audi100".equals(cfg.id) && cyT < 0.24f) isPaint = false;
+                if (isPaint && "yugo".equals(cfg.id)) {
+                    // Front grille & lower bumper valence -> dark matte charcoal
+                    if (czT < -1.78f && cyT < 0.72f && Math.abs(cxT) < 0.62f) {
+                        isPaint = false;
+                        t.r = 0.13f; t.g = 0.14f; t.b = 0.16f; t.gloss = 0.24f;
+                    }
+                }
+                if (isPaint && "swastyy".equals(cfg.id)) {
+                    float lum = t.r * 0.299f + t.g * 0.587f + t.b * 0.114f;
+                    if (lum < 0.22f || lMesh.contains("bottom") || lMesh.contains("viper") || lMesh.contains("railing")) isPaint = false;
+                }
+            }
+
+            if (isGlass) {
+                t.section = SEC_GLASS;
+                t.r = 0.12f; t.g = 0.17f; t.b = 0.23f; t.a = 0.58f; t.gloss = 0.95f;
+            } else if (isHeadlight) {
+                t.section = SEC_HEADLIGHTS;
+                t.r = 0.96f; t.g = 0.96f; t.b = 0.91f; t.a = 1.0f; t.gloss = 2.0f;
+            } else if (isTaillight) {
+                t.section = SEC_BRAKELIGHTS;
+                t.r = 0.88f; t.g = 0.13f; t.b = 0.10f; t.a = 1.0f; t.gloss = 2.0f;
+            } else if (isInterior) {
+                t.section = SEC_INTERIOR;
+                if ("yugo".equals(cfg.id) || "audi100".equals(cfg.id)) {
+                    t.r = 0.22f; t.g = 0.23f; t.b = 0.26f;
+                } else {
+                    t.r = clamp01(t.r * 0.60f + 0.06f);
+                    t.g = clamp01(t.g * 0.60f + 0.06f);
+                    t.b = clamp01(t.b * 0.60f + 0.07f);
+                }
+                t.a = 1.0f; t.gloss = 0.16f;
+            } else if (isPaint) {
+                t.section = SEC_BODY_PAINT;
+                float ao = 0.88f + 0.12f * clamp01(cyT / Math.max(0.8f, carH));
+                t.r = ao; t.g = ao; t.b = ao; t.a = 1.0f; t.gloss = 0.88f;
+            } else {
+                t.section = SEC_TRIM;
+                // Darken untextured white-fallback trim materials (WebP models) to crisp charcoal/satin metal
+                if ("audi100".equals(cfg.id) || "yugo".equals(cfg.id)) {
+                    float lum = t.r * 0.299f + t.g * 0.587f + t.b * 0.114f;
+                    if (lum > 0.72f) {
+                        boolean chromeZone = (cyT > 0.42f && cyT < 0.76f && (czT < -1.80f || czT > 1.80f));
+                        t.r = chromeZone ? 0.56f : 0.14f;
+                        t.g = chromeZone ? 0.58f : 0.15f;
+                        t.b = chromeZone ? 0.62f : 0.17f;
+                        t.gloss = chromeZone ? 0.82f : 0.28f;
+                    }
+                } else {
+                    t.r = clamp01(t.r * 0.86f + 0.05f);
+                    t.g = clamp01(t.g * 0.86f + 0.05f);
+                    t.b = clamp01(t.b * 0.86f + 0.06f);
+                }
+                t.a = 1.0f;
+            }
+            t.region = REG_FIXED;
+            bodyTris.add(t);
+        }
+
+        // Recompute body-only bounds
+        float[] bodyBb = bodyTris.isEmpty() ? bb : bounds(bodyTris);
+        float bodyW = bodyBb[1] - bodyBb[0], bodyH = bodyBb[3] - bodyBb[2], bodyL = bodyBb[5] - bodyBb[4];
+
+        // Extract single clean wheel + anchors
+        float[] wheelAnchors = detectWheelAnchors(wheelCandidates, bodyW, bodyL, cfg);
+        if ("audi100".equals(cfg.id)) { wheelAnchors[0] = 0.79f; wheelAnchors[1] = -1.36f; wheelAnchors[2] = 1.32f; wheelAnchors[3] = 0.36f; }
+        if ("w123".equals(cfg.id)) { wheelAnchors[0] = 0.79f; wheelAnchors[1] = -1.36f; wheelAnchors[2] = 1.34f; wheelAnchors[3] = 0.36f; }
+        if ("niva".equals(cfg.id)) { wheelAnchors[0] = 0.88f; wheelAnchors[1] = -1.32f; wheelAnchors[2] = 1.18f; wheelAnchors[3] = 0.38f; }
+        if ("carconcept".equals(cfg.id)) { wheelAnchors[0] = 0.98f; wheelAnchors[1] = -1.34f; wheelAnchors[2] = 1.36f; wheelAnchors[3] = 0.37f; }
+        if ("yugo".equals(cfg.id)) { wheelAnchors[0] = 0.78f; wheelAnchors[1] = -1.16f; wheelAnchors[2] = 1.14f; wheelAnchors[3] = 0.34f; }
+
+        List<Tri> singleWheel;
+        if ("bmw_m4".equals(cfg.id) || "yugo".equals(cfg.id)) {
+            singleWheel = extractSingleWheel(wheelCandidates, wheelAnchors, cfg);
+        } else if ("niva".equals(cfg.id)) {
+            singleWheel = buildDetailedWheel(0.36f, 0.26f, 5, true); // rugged off-road tire & 5-spoke steelie
+        } else if ("carconcept".equals(cfg.id)) {
+            singleWheel = buildDetailedWheel(0.36f, 0.29f, 10, false); // wide low-profile 10-spoke forged supercar wheel
+        } else if ("w123".equals(cfg.id)) {
+            singleWheel = buildDetailedWheel(0.36f, 0.23f, 8, false); // classic euro bundt alloy
+        } else {
+            singleWheel = buildDetailedWheel(0.36f, 0.24f, 6, false); // clean 6-spoke sport sedan alloy
+        }
+
+        // Decimate bodyTris WITHOUT splitting by region so seams stay completely watertight!
+        if (bodyTris.size() > cfg.maxTris) {
+            bodyTris = decimateByClustering(bodyTris, cfg.maxTris, bodyL);
+        }
+        if (singleWheel.size() > 1100) {
+            singleWheel = decimateByClustering(singleWheel, 1100, 0.72f);
+        }
+
+        // Subdivide large flat paint triangles so soft-body deformation looks crisp
+        bodyTris = subdivideLargePaintTris(bodyTris, 0.34f, cfg.maxTris + 1600);
+
+        // Classify detachable regions AFTER decimation so seams are clean
+        for (Tri t : bodyTris) {
+            float cxT = (t.x0 + t.x1 + t.x2) / 3f;
+            float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+            float czT = (t.z0 + t.z1 + t.z2) / 3f;
+            t.region = classifyRegion(t, cxT, cyT, czT, bodyW, bodyH, bodyL, cfg);
+        }
+
+        // Compute clean crease-aware smooth normals within each section
+        recomputeSmoothNormals(bodyTris, 44f);
+        if (!singleWheel.isEmpty()) recomputeSmoothNormals(singleWheel, 46f);
+
+        // Add inner dark structural chassis/engine bay
+        addUnderbodyChassis(bodyTris, bodyW, bodyH, bodyL);
+
+        @SuppressWarnings("unchecked")
+        List<Tri>[] sections = new List[SECTION_COUNT];
+        for (int s = 0; s < SECTION_COUNT; s++) sections[s] = new ArrayList<>();
+        for (Tri t : bodyTris) sections[t.section].add(t);
+        sections[SEC_WHEEL].addAll(singleWheel);
+
+        System.out.printf("  Final [%s]: paint=%d trim=%d glass=%d head=%d tail=%d wheel=%d interior=%d (total=%d) W=%.2f H=%.2f L=%.2f wTrack=%.2f fZ=%.2f rZ=%.2f%n",
+                cfg.id, sections[0].size(), sections[1].size(), sections[2].size(),
+                sections[3].size(), sections[4].size(), sections[5].size(), sections[6].size(),
+                bodyTris.size() + singleWheel.size(), bodyW, bodyH, bodyL,
+                wheelAnchors[0], wheelAnchors[1], wheelAnchors[2]);
+
+        Files.createDirectories(outMesh.getParent());
+        writeIvMesh(outMesh, bodyBb, wheelAnchors, sections);
+
+        Files.createDirectories(outThumb.getParent());
+        renderStudioThumbnail(outThumb, sections, wheelAnchors, cfg.paintR, cfg.paintG, cfg.paintB, bodyW, bodyH, bodyL);
+        System.out.printf("  Wrote %s (%d KB) and %s%n",
+                outMesh.getFileName(), Files.size(outMesh) / 1024, outThumb.getFileName());
+    }
+
+    private static byte classifyRegion(Tri t, float cx, float cy, float cz, float carW, float carH, float carL, CarConfig cfg) {
+        String lm = t.meshName.toLowerCase(Locale.ROOT);
+        float halfL = carL * 0.5f;
+        float halfW = carW * 0.5f;
+        if (lm.contains("front_bumper") || lm.contains("bumper_f")) return REG_FRONT_BUMPER;
+        if (lm.contains("rear_bumper") || lm.contains("bumper_r")) return REG_REAR_BUMPER;
+        if (lm.contains("hood") || lm.contains("bonnet")) return REG_HOOD;
+        if (lm.contains("trunk") || lm.contains("tailgate") || lm.contains("back_door") || lm.contains("hatch") || lm.contains("boot")) return REG_TRUNK;
+        if (lm.contains("door_left") || lm.contains("door_fl") || lm.contains("left_door")) return REG_LEFT_DOOR;
+        if (lm.contains("door_right") || lm.contains("door_fr") || lm.contains("right_door")) return REG_RIGHT_DOOR;
+
+        if (t.section == SEC_HEADLIGHTS || t.section == SEC_BRAKELIGHTS || t.section == SEC_INTERIOR) return REG_FIXED;
+        if (cz < -halfL * 0.85f && cy < carH * 0.48f) return REG_FRONT_BUMPER;
+        if (cz > halfL * 0.85f && cy < carH * 0.50f) return REG_REAR_BUMPER;
+        if (cz < -halfL * 0.42f && cz > -halfL * 0.86f && Math.abs(cx) < halfW * 0.72f && cy > carH * 0.46f) return REG_HOOD;
+        if (cz > halfL * 0.44f && cz < halfL * 0.90f && Math.abs(cx) < halfW * 0.72f && cy > carH * 0.44f) return REG_TRUNK;
+        if (cz > -halfL * 0.38f && cz < halfL * 0.38f && Math.abs(cx) > halfW * 0.72f
+                && cy > carH * 0.22f && cy < carH * (t.section == SEC_GLASS ? 0.92f : 0.70f)) {
+            return cx < 0f ? REG_LEFT_DOOR : REG_RIGHT_DOOR;
+        }
+        return REG_FIXED;
+    }
+
+    private static float[] detectWheelAnchors(List<Tri> wheelTris, float carW, float carL, CarConfig cfg) {
+        float defaultTrack = carW * 0.435f;
+        float defaultFZ = -carL * 0.305f;
+        float defaultRZ = carL * 0.298f;
+        float defaultR = cfg.isPickupOrSuv ? 0.37f : 0.35f;
+        if (wheelTris.isEmpty()) return new float[]{defaultTrack, defaultFZ, defaultRZ, defaultR};
+
+        double fx = 0, fz = 0, rx = 0, rz = 0;
+        int fc = 0, rc = 0;
+        float fMinY = 1e9f, fMaxY = -1e9f;
+        for (Tri t : wheelTris) {
+            if (matchesAny((t.meshName + " " + t.matName).toLowerCase(Locale.ROOT), cfg.wheelAnchorExclude)) continue;
+            float cx = (t.x0 + t.x1 + t.x2) / 3f;
+            float cy = (t.y0 + t.y1 + t.y2) / 3f;
+            float cz = (t.z0 + t.z1 + t.z2) / 3f;
+            if (cy > 0.92f) continue;
+            if (cx < -0.25f && cz < -0.35f && cz > -carL * 0.46f) {
+                fx += cx; fz += cz; fc++;
+                fMinY = Math.min(fMinY, Math.min(t.y0, Math.min(t.y1, t.y2)));
+                fMaxY = Math.max(fMaxY, Math.max(t.y0, Math.max(t.y1, t.y2)));
+            } else if (cx < -0.25f && cz > 0.35f && cz < carL * 0.46f) {
+                rx += cx; rz += cz; rc++;
+            }
+        }
+        if (fc < 12 || rc < 12) return new float[]{defaultTrack, defaultFZ, defaultRZ, defaultR};
+        float trackX = (float) (Math.abs(fx / fc) + Math.abs(rx / rc)) * 0.5f;
+        float fWheelZ = (float) (fz / fc);
+        float rWheelZ = (float) (rz / rc);
+        float radius = (fMaxY - fMinY) * 0.5f;
+        if (radius < 0.24f || radius > 0.46f) radius = defaultR;
+        // Clamp track cleanly inside fender width
+        trackX = Math.max(carW * 0.38f, Math.min(carW * 0.455f, trackX));
+        return new float[]{trackX, fWheelZ, rWheelZ, radius};
+    }
+
+    private static List<Tri> extractSingleWheel(List<Tri> wheelTris, float[] anchors, CarConfig cfg) {
+        List<Tri> fl = new ArrayList<>();
+        float tx = -anchors[0], fz = anchors[1], r = anchors[3];
+        for (Tri t : wheelTris) {
+            if (matchesAny((t.meshName + " " + t.matName).toLowerCase(Locale.ROOT), cfg.wheelAnchorExclude)) continue;
+            float cx = (t.x0 + t.x1 + t.x2) / 3f;
+            float cy = (t.y0 + t.y1 + t.y2) / 3f;
+            float cz = (t.z0 + t.z1 + t.z2) / 3f;
+            if (cx < -0.15f && cz < -0.15f && cy < 0.90f && Math.hypot(cx - tx, cz - fz) < r * 1.38f) {
+                fl.add(t.copy());
+            }
+        }
+        if (fl.size() < 24) return buildFallbackWheel(0.36f, 0.24f);
+        float[] bb = bounds(fl);
+        float cx = (bb[0] + bb[1]) * 0.5f;
+        float cy = (bb[2] + bb[3]) * 0.5f;
+        float cz = (bb[4] + bb[5]) * 0.5f;
+        float rad = Math.max(0.18f, Math.max(bb[3] - bb[2], bb[5] - bb[4]) * 0.5f);
+        float sc = 0.36f / rad;
+        for (Tri t : fl) {
+            t.x0 = (t.x0 - cx) * sc; t.y0 = (t.y0 - cy) * sc; t.z0 = (t.z0 - cz) * sc;
+            t.x1 = (t.x1 - cx) * sc; t.y1 = (t.y1 - cy) * sc; t.z1 = (t.z1 - cz) * sc;
+            t.x2 = (t.x2 - cx) * sc; t.y2 = (t.y2 - cy) * sc; t.z2 = (t.z2 - cz) * sc;
+            float radDist = (float) Math.hypot((t.y0 + t.y1 + t.y2) / 3f, (t.z0 + t.z1 + t.z2) / 3f);
+            boolean untexturedWheel = "audi100".equals(cfg.id) || "niva".equals(cfg.id) || "yugo".equals(cfg.id) || "carconcept".equals(cfg.id);
+            if (radDist < 0.082f) {
+                // De-badged gunmetal centercap
+                t.r = 0.20f; t.g = 0.21f; t.b = 0.24f; t.gloss = 0.65f;
+            } else if (untexturedWheel) {
+                float rimCutoff = "carconcept".equals(cfg.id) ? 0.255f : 0.225f;
+                if (radDist > rimCutoff) {
+                    // Matte dark rubber tire tread & sidewall
+                    t.r = 0.11f; t.g = 0.115f; t.b = 0.125f; t.gloss = 0.16f;
+                } else {
+                    // Brushed metallic alloy spokes
+                    t.r = 0.60f; t.g = 0.63f; t.b = 0.68f; t.gloss = 0.85f;
+                }
+            }
+            t.section = SEC_WHEEL;
+            t.region = REG_FIXED;
+        }
+        return fl;
+    }
+
+    private static List<Tri> buildDetailedWheel(float radius, float width, int spokes, boolean offroad) {
+        List<Tri> out = new ArrayList<>();
+        int segs = 28;
+        float hw = width * 0.5f;
+        float shoulderW = hw * 0.84f;
+        float shoulderR = radius * 0.94f;
+        float rimR = radius * (offroad ? 0.56f : 0.70f);
+        float lipR = rimR * 0.91f;
+        float hubR = rimR * 0.28f;
+        float dishX = -hw * 0.68f;
+        float brakeX = -hw * 0.30f;
+
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * 2.0 * Math.PI / segs), a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+            float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+            float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+            // Outer tread crown
+            addQuad(out, -shoulderW, c0 * radius, s0 * radius, -shoulderW, c1 * radius, s1 * radius,
+                    shoulderW, c1 * radius, s1 * radius, shoulderW, c0 * radius, s0 * radius,
+                    0.10f, 0.105f, 0.115f, 0.14f, SEC_WHEEL);
+            // Outer shoulder bevel
+            addQuad(out, -hw, c0 * shoulderR, s0 * shoulderR, -hw, c1 * shoulderR, s1 * shoulderR,
+                    -shoulderW, c1 * radius, s1 * radius, -shoulderW, c0 * radius, s0 * radius,
+                    0.115f, 0.12f, 0.13f, 0.18f, SEC_WHEEL);
+            // Inner shoulder bevel
+            addQuad(out, shoulderW, c0 * radius, s0 * radius, shoulderW, c1 * radius, s1 * radius,
+                    hw, c1 * shoulderR, s1 * shoulderR, hw, c0 * shoulderR, s0 * shoulderR,
+                    0.10f, 0.105f, 0.115f, 0.15f, SEC_WHEEL);
+            // Outer tire sidewall
+            addQuad(out, -hw, c0 * rimR, s0 * rimR, -hw, c1 * rimR, s1 * rimR,
+                    -hw, c1 * shoulderR, s1 * shoulderR, -hw, c0 * shoulderR, s0 * shoulderR,
+                    0.13f, 0.135f, 0.145f, 0.22f, SEC_WHEEL);
+            // Inner sidewall + backing disc
+            addQuad(out, hw, c0 * shoulderR, s0 * shoulderR, hw, c1 * shoulderR, s1 * shoulderR,
+                    hw, c1 * rimR, s1 * rimR, hw, c0 * rimR, s0 * rimR,
+                    0.11f, 0.11f, 0.12f, 0.16f, SEC_WHEEL);
+            addTriSimple(out, hw, 0, 0, hw, c0 * rimR, s0 * rimR, hw, c1 * rimR, s1 * rimR,
+                    0.16f, 0.17f, 0.19f, 0.25f, SEC_WHEEL);
+            // Metallic rim lip bevel
+            addQuad(out, dishX, c0 * lipR, s0 * lipR, dishX, c1 * lipR, s1 * lipR,
+                    -hw, c1 * rimR, s1 * rimR, -hw, c0 * rimR, s0 * rimR,
+                    0.72f, 0.75f, 0.80f, 0.90f, SEC_WHEEL);
+            // Deep barrel wall
+            addQuad(out, brakeX, c0 * lipR, s0 * lipR, brakeX, c1 * lipR, s1 * lipR,
+                    dishX, c1 * lipR, s1 * lipR, dishX, c0 * lipR, s0 * lipR,
+                    0.26f, 0.28f, 0.31f, 0.55f, SEC_WHEEL);
+            // Brake disc rotor inside wheel
+            addTriSimple(out, brakeX, 0, 0, brakeX, c1 * (lipR * 0.82f), s1 * (lipR * 0.82f),
+                    brakeX, c0 * (lipR * 0.82f), s0 * (lipR * 0.82f),
+                    0.38f, 0.40f, 0.44f, 0.70f, SEC_WHEEL);
+            // Dark gunmetal centercap
+            addTriSimple(out, dishX - 0.015f, 0, 0, dishX - 0.015f, c1 * hubR, s1 * hubR,
+                    dishX - 0.015f, c0 * hubR, s0 * hubR,
+                    0.18f, 0.19f, 0.22f, 0.65f, SEC_WHEEL);
+        }
+        // 3D Alloy spokes
+        float spokeHalfAng = (float) (Math.PI / Math.max(10, spokes * 3.1));
+        for (int k = 0; k < spokes; k++) {
+            float a = (float) (k * 2.0 * Math.PI / spokes);
+            float a0 = a - spokeHalfAng, a1 = a + spokeHalfAng;
+            float a0o = a - spokeHalfAng * 0.72f, a1o = a + spokeHalfAng * 0.72f;
+            float y0i = (float) Math.cos(a0) * hubR, z0i = (float) Math.sin(a0) * hubR;
+            float y1i = (float) Math.cos(a1) * hubR, z1i = (float) Math.sin(a1) * hubR;
+            float y0o = (float) Math.cos(a0o) * lipR, z0o = (float) Math.sin(a0o) * lipR;
+            float y1o = (float) Math.cos(a1o) * lipR, z1o = (float) Math.sin(a1o) * lipR;
+            float sxFront = dishX - 0.012f;
+            float sxOuter = -hw + 0.015f;
+            addQuad(out, sxFront, y0i, z0i, sxFront, y1i, z1i, sxOuter, y1o, z1o, sxOuter, y0o, z0o,
+                    0.74f, 0.77f, 0.82f, 0.92f, SEC_WHEEL);
+        }
+        return out;
+    }
+
+    private static List<Tri> buildFallbackWheel(float radius, float width) {
+        return buildDetailedWheel(radius, width, 6, false);
+    }
+
+    private static void addUnderbodyChassis(List<Tri> tris, float carW, float carH, float carL) {
+        float hw = carW * 0.33f;
+        float fz = -carL * 0.38f, rz = carL * 0.36f;
+        float yBot = 0.25f, yTop = Math.min(0.62f, carH * 0.44f);
+        addBox(tris, 0f, yBot + (yTop - yBot) * 0.5f, -carL * 0.26f, hw * 0.78f, (yTop - yBot) * 0.42f, carL * 0.12f,
+                0.13f, 0.14f, 0.16f, 0.32f, SEC_TRIM);
+        addBox(tris, 0f, yBot + 0.05f, (fz + rz) * 0.5f, hw, 0.05f, (rz - fz) * 0.47f,
+                0.09f, 0.10f, 0.11f, 0.18f, SEC_TRIM);
+    }
+
+    private static void addBox(List<Tri> out, float cx, float cy, float cz, float hx, float hy, float hz,
+                               float r, float g, float b, float gloss, int sec) {
+        float x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
+        addQuad(out, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, r, g, b, gloss, sec);
+        addQuad(out, x0, y0, z1, x0, y0, z0, x1, y0, z0, x1, y0, z1, r, g, b, gloss, sec);
+        addQuad(out, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0, r, g, b, gloss, sec);
+        addQuad(out, x1, y0, z1, x1, y1, z1, x0, y1, z1, x0, y0, z1, r, g, b, gloss, sec);
+        addQuad(out, x0, y0, z1, x0, y1, z1, x0, y1, z0, x0, y0, z0, r, g, b, gloss, sec);
+        addQuad(out, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, r, g, b, gloss, sec);
+    }
+
+    private static void addQuad(List<Tri> out,
+                                float x0, float y0, float z0, float x1, float y1, float z1,
+                                float x2, float y2, float z2, float x3, float y3, float z3,
+                                float r, float g, float b, float gloss, int sec) {
+        addTriSimple(out, x0, y0, z0, x1, y1, z1, x2, y2, z2, r, g, b, gloss, sec);
+        addTriSimple(out, x0, y0, z0, x2, y2, z2, x3, y3, z3, r, g, b, gloss, sec);
+    }
+
+    private static void addTriSimple(List<Tri> out,
+                                     float x0, float y0, float z0, float x1, float y1, float z1,
+                                     float x2, float y2, float z2,
+                                     float r, float g, float b, float gloss, int sec) {
+        Tri t = new Tri();
+        t.x0 = x0; t.y0 = y0; t.z0 = z0; t.x1 = x1; t.y1 = y1; t.z1 = z1; t.x2 = x2; t.y2 = y2; t.z2 = z2;
+        float ax = x1 - x0, ay = y1 - y0, az = z1 - z0, bx = x2 - x0, by = y2 - y0, bz = z2 - z0;
+        float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+        float l = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+        t.nx0 = t.nx1 = t.nx2 = nx / l; t.ny0 = t.ny1 = t.ny2 = ny / l; t.nz0 = t.nz1 = t.nz2 = nz / l;
+        t.r = r; t.g = g; t.b = b; t.a = 1f; t.gloss = gloss; t.section = sec; t.region = REG_FIXED;
+        t.meshName = ""; t.matName = "";
+        out.add(t);
+    }
+
+    // =========================================================================
+    // Decimation, Subdivision & Smooth Crease Normals
+    // =========================================================================
+
+    private static List<Tri> decimateByClustering(List<Tri> tris, int targetMax, float refLength) {
+        float lo = 0.003f, hi = refLength * 0.032f;
+        List<Tri> best = tris;
+        for (int iter = 0; iter < 9; iter++) {
+            float cell = (lo + hi) * 0.5f;
+            List<Tri> cand = clusterStep(tris, cell);
+            if (cand.size() <= targetMax) {
+                best = cand;
+                hi = cell;
+            } else {
+                lo = cell;
+            }
+        }
+        return best;
+    }
+
+    private static List<Tri> clusterStep(List<Tri> tris, float cell) {
+        float inv = 1f / cell;
+        Map<Long, double[]> accum = new HashMap<>(tris.size());
+        long[] k0 = new long[tris.size()], k1 = new long[tris.size()], k2 = new long[tris.size()];
+        for (int i = 0; i < tris.size(); i++) {
+            Tri t = tris.get(i);
+            int bucket = t.section & 7; // Keep section boundaries watertight across all panels!
+            k0[i] = cellKey(bucket, t.x0, t.y0, t.z0, inv);
+            k1[i] = cellKey(bucket, t.x1, t.y1, t.z1, inv);
+            k2[i] = cellKey(bucket, t.x2, t.y2, t.z2, inv);
+            addCell(accum, k0[i], t.x0, t.y0, t.z0);
+            addCell(accum, k1[i], t.x1, t.y1, t.z1);
+            addCell(accum, k2[i], t.x2, t.y2, t.z2);
+        }
+        List<Tri> out = new ArrayList<>(tris.size() / 2);
+        for (int i = 0; i < tris.size(); i++) {
+            if (k0[i] == k1[i] || k1[i] == k2[i] || k0[i] == k2[i]) continue;
+            Tri s = tris.get(i);
+            double[] a0 = accum.get(k0[i]), a1 = accum.get(k1[i]), a2 = accum.get(k2[i]);
+            Tri n = s.copy();
+            n.x0 = (float) (a0[0] / a0[3]); n.y0 = (float) (a0[1] / a0[3]); n.z0 = (float) (a0[2] / a0[3]);
+            n.x1 = (float) (a1[0] / a1[3]); n.y1 = (float) (a1[1] / a1[3]); n.z1 = (float) (a1[2] / a1[3]);
+            n.x2 = (float) (a2[0] / a2[3]); n.y2 = (float) (a2[1] / a2[3]); n.z2 = (float) (a2[2] / a2[3]);
+            if (triArea(n) < 1e-6f) continue;
+            out.add(n);
+        }
+        return out;
+    }
+
+    private static long cellKey(int bucket, float x, float y, float z, float inv) {
+        long gx = ((long) Math.round(x * inv) + 1024L) & 0xFFFFL;
+        long gy = ((long) Math.round(y * inv) + 1024L) & 0xFFFFL;
+        long gz = ((long) Math.round(z * inv) + 1024L) & 0xFFFFL;
+        return ((long) (bucket & 0xFFFF) << 48) | (gx << 32) | (gy << 16) | gz;
+    }
+
+    private static void addCell(Map<Long, double[]> map, long key, float x, float y, float z) {
+        double[] a = map.get(key);
+        if (a == null) { a = new double[4]; map.put(key, a); }
+        a[0] += x; a[1] += y; a[2] += z; a[3] += 1.0;
+    }
+
+    private static List<Tri> subdivideLargePaintTris(List<Tri> tris, float maxEdge, int cap) {
+        List<Tri> cur = tris;
+        for (int pass = 0; pass < 2; pass++) {
+            List<Tri> next = new ArrayList<>(cur.size());
+            for (Tri t : cur) {
+                if (t.section == SEC_BODY_PAINT && next.size() < cap) {
+                    float e0 = dist3(t.x0, t.y0, t.z0, t.x1, t.y1, t.z1);
+                    float e1 = dist3(t.x1, t.y1, t.z1, t.x2, t.y2, t.z2);
+                    float e2 = dist3(t.x2, t.y2, t.z2, t.x0, t.y0, t.z0);
+                    float em = Math.max(e0, Math.max(e1, e2));
+                    if (em > maxEdge) {
+                        if (e0 >= e1 && e0 >= e2) splitEdge(next, t, 0);
+                        else if (e1 >= e0 && e1 >= e2) splitEdge(next, t, 1);
+                        else splitEdge(next, t, 2);
+                        continue;
+                    }
+                }
+                next.add(t);
+            }
+            cur = next;
+        }
+        return cur;
+    }
+
+    private static void splitEdge(List<Tri> out, Tri t, int edge) {
+        Tri a = t.copy(), b = t.copy();
+        if (edge == 0) {
+            float mx = (t.x0 + t.x1) * 0.5f, my = (t.y0 + t.y1) * 0.5f, mz = (t.z0 + t.z1) * 0.5f;
+            a.x1 = mx; a.y1 = my; a.z1 = mz; b.x0 = mx; b.y0 = my; b.z0 = mz;
+        } else if (edge == 1) {
+            float mx = (t.x1 + t.x2) * 0.5f, my = (t.y1 + t.y2) * 0.5f, mz = (t.z1 + t.z2) * 0.5f;
+            a.x2 = mx; a.y2 = my; a.z2 = mz; b.x1 = mx; b.y1 = my; b.z1 = mz;
+        } else {
+            float mx = (t.x2 + t.x0) * 0.5f, my = (t.y2 + t.y0) * 0.5f, mz = (t.z2 + t.z0) * 0.5f;
+            a.x2 = mx; a.y2 = my; a.z2 = mz; b.x0 = mx; b.y0 = my; b.z0 = mz;
+        }
+        out.add(a); out.add(b);
+    }
+
+    private static void recomputeSmoothNormals(List<Tri> tris, float creaseDeg) {
+        float cosCrease = (float) Math.cos(Math.toRadians(creaseDeg));
+        int n = tris.size();
+        float[] fnx = new float[n], fny = new float[n], fnz = new float[n], farea = new float[n];
+        Map<Long, List<Integer>> vertToTris = new HashMap<>(n);
+        float inv = 1f / 0.005f;
+        for (int i = 0; i < n; i++) {
+            Tri t = tris.get(i);
+            float ax = t.x1 - t.x0, ay = t.y1 - t.y0, az = t.z1 - t.z0;
+            float bx = t.x2 - t.x0, by = t.y2 - t.y0, bz = t.z2 - t.z0;
+            float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+            float l = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-8f;
+            fnx[i] = nx / l; fny[i] = ny / l; fnz[i] = nz / l; farea[i] = l * 0.5f;
+            int bucket = t.section & 7;
+            vertToTris.computeIfAbsent(cellKey(bucket, t.x0, t.y0, t.z0, inv), k -> new ArrayList<>(6)).add(i);
+            vertToTris.computeIfAbsent(cellKey(bucket, t.x1, t.y1, t.z1, inv), k -> new ArrayList<>(6)).add(i);
+            vertToTris.computeIfAbsent(cellKey(bucket, t.x2, t.y2, t.z2, inv), k -> new ArrayList<>(6)).add(i);
+        }
+        for (int i = 0; i < n; i++) {
+            Tri t = tris.get(i);
+            int bucket = t.section & 7;
+            float[] n0 = avgCreaseNormal(vertToTris.get(cellKey(bucket, t.x0, t.y0, t.z0, inv)), fnx, fny, fnz, farea, fnx[i], fny[i], fnz[i], cosCrease);
+            float[] n1 = avgCreaseNormal(vertToTris.get(cellKey(bucket, t.x1, t.y1, t.z1, inv)), fnx, fny, fnz, farea, fnx[i], fny[i], fnz[i], cosCrease);
+            float[] n2 = avgCreaseNormal(vertToTris.get(cellKey(bucket, t.x2, t.y2, t.z2, inv)), fnx, fny, fnz, farea, fnx[i], fny[i], fnz[i], cosCrease);
+            t.nx0 = n0[0]; t.ny0 = n0[1]; t.nz0 = n0[2];
+            t.nx1 = n1[0]; t.ny1 = n1[1]; t.nz1 = n1[2];
+            t.nx2 = n2[0]; t.ny2 = n2[1]; t.nz2 = n2[2];
+        }
+    }
+
+    private static float[] avgCreaseNormal(List<Integer> list, float[] fnx, float[] fny, float[] fnz, float[] farea,
+                                           float rx, float ry, float rz, float cosCrease) {
+        float sx = rx * 0.001f, sy = ry * 0.001f, sz = rz * 0.001f;
+        if (list != null) {
+            for (int idx : list) {
+                if (rx * fnx[idx] + ry * fny[idx] + rz * fnz[idx] >= cosCrease) {
+                    float w = farea[idx];
+                    sx += fnx[idx] * w; sy += fny[idx] * w; sz += fnz[idx] * w;
+                }
+            }
+        }
+        float l = (float) Math.sqrt(sx * sx + sy * sy + sz * sz) + 1e-8f;
+        return new float[]{sx / l, sy / l, sz / l};
+    }
+
+    // =========================================================================
+    // Compact Binary .ivmesh Writer
+    // =========================================================================
+
+    private static void writeIvMesh(Path outPath, float[] bb, float[] wheelAnchors, List<Tri>[] sections) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(512 * 1024);
+        putIntLE(baos, MAGIC);
+        for (float f : bb) putFloatLE(baos, f);
+        for (float f : wheelAnchors) putFloatLE(baos, f);
+        putIntLE(baos, SECTION_COUNT);
+        for (int s = 0; s < SECTION_COUNT; s++) {
+            List<Tri> list = sections[s];
+            putIntLE(baos, list.size());
+            for (Tri t : list) baos.write(t.region & 0xFF);
+            for (Tri t : list) {
+                writeVert(baos, t.x0, t.y0, t.z0, t.nx0, t.ny0, t.nz0, t.r, t.g, t.b, t.a, t.gloss);
+                writeVert(baos, t.x1, t.y1, t.z1, t.nx1, t.ny1, t.nz1, t.r, t.g, t.b, t.a, t.gloss);
+                writeVert(baos, t.x2, t.y2, t.z2, t.nx2, t.ny2, t.nz2, t.r, t.g, t.b, t.a, t.gloss);
+            }
+        }
+        Files.write(outPath, baos.toByteArray());
+    }
+
+    private static void writeVert(ByteArrayOutputStream out, float x, float y, float z,
+                                  float nx, float ny, float nz,
+                                  float r, float g, float b, float a, float gloss) {
+        putShortLE(out, (short) Math.max(-32767, Math.min(32767, Math.round(x * 2000f))));
+        putShortLE(out, (short) Math.max(-32767, Math.min(32767, Math.round(y * 2000f))));
+        putShortLE(out, (short) Math.max(-32767, Math.min(32767, Math.round(z * 2000f))));
+        out.write((byte) Math.max(-127, Math.min(127, Math.round(nx * 127f))) & 0xFF);
+        out.write((byte) Math.max(-127, Math.min(127, Math.round(ny * 127f))) & 0xFF);
+        out.write((byte) Math.max(-127, Math.min(127, Math.round(nz * 127f))) & 0xFF);
+        out.write(Math.max(0, Math.min(255, Math.round(r * 255f))));
+        out.write(Math.max(0, Math.min(255, Math.round(g * 255f))));
+        out.write(Math.max(0, Math.min(255, Math.round(b * 255f))));
+        out.write(Math.max(0, Math.min(255, Math.round(a * 255f))));
+        int gb = gloss > 1.5f ? 255 : Math.max(0, Math.min(200, Math.round(gloss * 200f)));
+        out.write(gb);
+    }
+
+    // =========================================================================
+    // Studio Garage Thumbnail Software Renderer (2x2 Supersampled)
+    // =========================================================================
+
+    private static void renderStudioThumbnail(Path outPng, List<Tri>[] sections, float[] wheelAnchors,
+                                              float paintR, float paintG, float paintB,
+                                              float carW, float carH, float carL) throws Exception {
+        int outW = 480, outH = 280;
+        int w = outW * 2, h = outH * 2;
+        float[] fbR = new float[w * h], fbG = new float[w * h], fbB = new float[w * h];
+        float[] zBuf = new float[w * h];
+        Arrays.fill(zBuf, 1e9f);
+
+        // Rich dark-studio cyclorama backdrop
+        for (int y = 0; y < h; y++) {
+            float vy = y / (float) (h - 1);
+            for (int x = 0; x < w; x++) {
+                float vx = (x / (float) (w - 1)) - 0.5f;
+                float rad = (float) Math.sqrt(vx * vx * 1.3f + (vy - 0.44f) * (vy - 0.44f));
+                float spot = clamp01(1f - rad * 1.25f);
+                float floorMix = smoothstep(0.58f, 0.72f, vy);
+                float bgR = (0.045f + 0.085f * spot) * (1f - 0.25f * floorMix);
+                float bgG = (0.058f + 0.102f * spot) * (1f - 0.22f * floorMix);
+                float bgB = (0.082f + 0.130f * spot) * (1f - 0.18f * floorMix);
+                int idx = y * w + x;
+                fbR[idx] = bgR; fbG[idx] = bgG; fbB[idx] = bgB;
+            }
+        }
+
+        // Well-framed BeamNG 3/4 studio camera
+        float dist = Math.max(5.25f, carL * 1.28f);
+        float camX = -dist * 0.65f;
+        float camY = carH * 0.85f + 0.40f;
+        float camZ = -dist * 0.79f;
+        float tgtX = 0.05f, tgtY = carH * 0.42f, tgtZ = 0.08f;
+        float[] view = lookAt(camX, camY, camZ, tgtX, tgtY, tgtZ);
+        float[] proj = perspective(34f, (float) w / h, 0.15f, 50f);
+        float[] vp = mul4(proj, view);
+
+        // Soft floor contact shadow
+        float shX = carW * 0.60f, shZ = carL * 0.55f;
+        for (int y = h / 2; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                float ndcX = (x + 0.5f) / w * 2f - 1f;
+                float ndcY = 1f - (y + 0.5f) / h * 2f;
+                float[] rd = unprojectRay(ndcX, ndcY, 34f, (float) w / h, view);
+                if (rd[1] < -1e-4f) {
+                    float t = -camY / rd[1];
+                    if (t > 0.2f && t < 30f) {
+                        float wx = camX + rd[0] * t, wz = camZ + rd[2] * t;
+                        float dx = Math.abs(wx) / shX, dz = Math.abs(wz) / shZ;
+                        float ell = (float) Math.sqrt(dx * dx + dz * dz);
+                        if (ell < 1.38f) {
+                            float sh = (1f - smoothstep(0.60f, 1.38f, ell)) * 0.78f;
+                            int idx = y * w + x;
+                            fbR[idx] *= (1f - sh); fbG[idx] *= (1f - sh); fbB[idx] *= (1f - sh);
+                        }
+                    }
+                }
+            }
+        }
+
+        List<Tri> opaque = new ArrayList<>();
+        List<Tri> trans = new ArrayList<>();
+        for (int s = 0; s < SECTION_COUNT; s++) {
+            if (s == SEC_WHEEL) continue;
+            for (Tri t : sections[s]) {
+                Tri c = t.copy();
+                if (s == SEC_BODY_PAINT) { c.r *= paintR; c.g *= paintG; c.b *= paintB; }
+                if (s == SEC_GLASS) trans.add(c);
+                else opaque.add(c);
+            }
+        }
+        float tx = wheelAnchors[0], fz = wheelAnchors[1], rz = wheelAnchors[2], wr = 0.36f;
+        float[][] wPos = {{-tx, wr, fz, 1f}, {tx, wr, fz, -1f}, {-tx, wr, rz, 1f}, {tx, wr, rz, -1f}};
+        for (float[] wp : wPos) {
+            float sx = wp[3];
+            for (Tri t : sections[SEC_WHEEL]) {
+                Tri c = t.copy();
+                c.x0 = c.x0 * sx + wp[0]; c.y0 += wp[1]; c.z0 += wp[2];
+                c.x1 = c.x1 * sx + wp[0]; c.y1 += wp[1]; c.z1 += wp[2];
+                c.x2 = c.x2 * sx + wp[0]; c.y2 += wp[1]; c.z2 += wp[2];
+                c.nx0 *= sx; c.nx1 *= sx; c.nx2 *= sx;
+                if (sx < 0f) {
+                    float tx1 = c.x1, ty1 = c.y1, tz1 = c.z1, tnx1 = c.nx1, tny1 = c.ny1, tnz1 = c.nz1;
+                    c.x1 = c.x2; c.y1 = c.y2; c.z1 = c.z2; c.nx1 = c.nx2; c.ny1 = c.ny2; c.nz1 = c.nz2;
+                    c.x2 = tx1; c.y2 = ty1; c.z2 = tz1; c.nx2 = tnx1; c.ny2 = tny1; c.nz2 = tnz1;
+                }
+                opaque.add(c);
+            }
+        }
+
+        for (Tri t : opaque) rasterizeTri(t, vp, camX, camY, camZ, w, h, fbR, fbG, fbB, zBuf, false);
+        for (Tri t : trans) rasterizeTri(t, vp, camX, camY, camZ, w, h, fbR, fbG, fbB, zBuf, true);
+
+        BufferedImage img = new BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < outH; y++) {
+            for (int x = 0; x < outW; x++) {
+                float r = 0, g = 0, b = 0;
+                for (int dy = 0; dy < 2; dy++) {
+                    for (int dx = 0; dx < 2; dx++) {
+                        int idx = (y * 2 + dy) * w + (x * 2 + dx);
+                        r += fbR[idx]; g += fbG[idx]; b += fbB[idx];
+                    }
+                }
+                r = aces(r * 0.25f); g = aces(g * 0.25f); b = aces(b * 0.25f);
+                int ir = Math.max(0, Math.min(255, Math.round(clamp01(r) * 255f)));
+                int ig = Math.max(0, Math.min(255, Math.round(clamp01(g) * 255f)));
+                int ib = Math.max(0, Math.min(255, Math.round(clamp01(b) * 255f)));
+                img.setRGB(x, y, (ir << 16) | (ig << 8) | ib);
+            }
+        }
+        ImageIO.write(img, "png", outPng.toFile());
+    }
+
+    private static float aces(float x) {
+        float a = 2.51f, b = 0.03f, c = 2.43f, d = 0.59f, e = 0.14f;
+        return clamp01((x * (a * x + b)) / (x * (c * x + d) + e));
+    }
+
+    private static void rasterizeTri(Tri t, float[] vp, float camX, float camY, float camZ,
+                                     int w, int h, float[] fbR, float[] fbG, float[] fbB, float[] zBuf, boolean blend) {
+        float[] c0 = mulVec4(vp, t.x0, t.y0, t.z0);
+        float[] c1 = mulVec4(vp, t.x1, t.y1, t.z1);
+        float[] c2 = mulVec4(vp, t.x2, t.y2, t.z2);
+        if (c0[3] <= 0.1f || c1[3] <= 0.1f || c2[3] <= 0.1f) return;
+        float sx0 = (c0[0] / c0[3] * 0.5f + 0.5f) * w, sy0 = (0.5f - c0[1] / c0[3] * 0.5f) * h, sz0 = c0[2] / c0[3];
+        float sx1 = (c1[0] / c1[3] * 0.5f + 0.5f) * w, sy1 = (0.5f - c1[1] / c1[3] * 0.5f) * h, sz1 = c1[2] / c1[3];
+        float sx2 = (c2[0] / c2[3] * 0.5f + 0.5f) * w, sy2 = (0.5f - c2[1] / c2[3] * 0.5f) * h, sz2 = c2[2] / c2[3];
+
+        float area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+        if (Math.abs(area) < 0.05f) return;
+        float invArea = 1f / area;
+
+        int minX = Math.max(0, (int) Math.floor(Math.min(sx0, Math.min(sx1, sx2))));
+        int maxX = Math.min(w - 1, (int) Math.ceil(Math.max(sx0, Math.max(sx1, sx2))));
+        int minY = Math.max(0, (int) Math.floor(Math.min(sy0, Math.min(sy1, sy2))));
+        int maxY = Math.min(h - 1, (int) Math.ceil(Math.max(sy0, Math.max(sy1, sy2))));
+
+        float lx = -0.50f, ly = 0.76f, lz = -0.42f;
+        float rx = 0.66f, ry = 0.42f, rz = 0.62f;
+
+        for (int py = minY; py <= maxY; py++) {
+            float y = py + 0.5f;
+            for (int px = minX; px <= maxX; px++) {
+                float x = px + 0.5f;
+                float w0 = ((sx1 - x) * (sy2 - y) - (sy1 - y) * (sx2 - x)) * invArea;
+                float w1 = ((sx2 - x) * (sy0 - y) - (sy2 - y) * (sx0 - x)) * invArea;
+                float w2 = 1f - w0 - w1;
+                if (w0 < 0f || w1 < 0f || w2 < 0f) continue;
+
+                float z = w0 * sz0 + w1 * sz1 + w2 * sz2;
+                int idx = py * w + px;
+                if (z >= zBuf[idx]) continue;
+
+                float wx = w0 * t.x0 + w1 * t.x1 + w2 * t.x2;
+                float wy = w0 * t.y0 + w1 * t.y1 + w2 * t.y2;
+                float wz = w0 * t.z0 + w1 * t.z1 + w2 * t.z2;
+                float nx = w0 * t.nx0 + w1 * t.nx1 + w2 * t.nx2;
+                float ny = w0 * t.ny0 + w1 * t.ny1 + w2 * t.ny2;
+                float nz = w0 * t.nz0 + w1 * t.nz1 + w2 * t.nz2;
+                float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6f;
+                nx /= nl; ny /= nl; nz /= nl;
+
+                float vx = camX - wx, vy = camY - wy, vz = camZ - wz;
+                float vl = (float) Math.sqrt(vx * vx + vy * vy + vz * vz) + 1e-6f;
+                vx /= vl; vy /= vl; vz /= vl;
+                if (nx * vx + ny * vy + nz * vz < 0f) { nx = -nx; ny = -ny; nz = -nz; }
+
+                float diff = Math.max(0f, nx * lx + ny * ly + nz * lz);
+                float rim = Math.max(0f, nx * rx + ny * ry + nz * rz);
+                float hx = vx + lx, hy = vy + ly, hz = vz + lz;
+                float hl = (float) Math.sqrt(hx * hx + hy * hy + hz * hz) + 1e-6f;
+                float ndh = Math.max(0f, (nx * hx + ny * hy + nz * hz) / hl);
+                float gloss = t.gloss > 1.5f ? 0.12f : clamp01(t.gloss);
+                float spec = (float) Math.pow(ndh, 14f + gloss * 58f) * gloss * 0.65f;
+                float fres = (float) Math.pow(1f - Math.max(0f, nx * vx + ny * vy + nz * vz), 3.4f) * gloss * 0.28f;
+                float skyHemi = 0.22f + 0.30f * (ny * 0.5f + 0.5f);
+
+                float lr, lg, lb;
+                if (t.gloss > 1.5f) {
+                    lr = t.r * 1.1f; lg = t.g * 1.1f; lb = t.b * 1.1f;
+                } else {
+                    float light = skyHemi + diff * 0.72f + rim * 0.24f;
+                    lr = t.r * light + spec * 0.98f + fres * 0.58f;
+                    lg = t.g * light + spec * 0.97f + fres * 0.66f;
+                    lb = t.b * light + spec * 0.95f + fres * 0.80f;
+                }
+                if (blend) {
+                    float a = t.a;
+                    fbR[idx] = fbR[idx] * (1f - a) + lr * a;
+                    fbG[idx] = fbG[idx] * (1f - a) + lg * a;
+                    fbB[idx] = fbB[idx] * (1f - a) + lb * a;
+                } else {
+                    zBuf[idx] = z;
+                    fbR[idx] = lr; fbG[idx] = lg; fbB[idx] = lb;
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // Pure Java Port of zeux/meshoptimizer (MIT) Decoders for EXT_meshopt_compression
+    // =========================================================================
+
+    static final class MeshoptDecoder {
+        private static final int[] BITS_V0 = {0, 2, 4, 8};
+        private static final int[] BITS_V1 = {0, 1, 2, 4, 8};
+
+        static int decodeVertexBuffer(byte[] dst, int vertexCount, int vertexSize, byte[] src, int srcOff, int srcLen) {
+            if (srcLen < 1) return -2;
+            int header = src[srcOff] & 0xFF;
+            if ((header & 0xF0) != 0xA0) return -1;
+            int version = header & 0x0F;
+            if (version > 1) return -1;
+            int tailSize = vertexSize + (version == 0 ? 0 : vertexSize / 4);
+            int tailMin = version == 0 ? 32 : 24;
+            int tailPad = Math.max(tailSize, tailMin);
+            if (srcLen - 1 < tailPad) return -2;
+
+            int dataPos = srcOff + 1;
+            int dataEnd = srcOff + srcLen;
+            int tailPos = dataEnd - tailSize;
+
+            byte[] lastVertex = new byte[256];
+            System.arraycopy(src, tailPos, lastVertex, 0, vertexSize);
+            int channelsPos = version == 0 ? -1 : tailPos + vertexSize;
+
+            int blockSizeMax = Math.min(256, (8192 / vertexSize) & ~15);
+            byte[] buffer = new byte[256 * 4];
+            byte[] transposed = new byte[8192];
+
+            int vertexOff = 0;
+            while (vertexOff < vertexCount) {
+                int blockCount = Math.min(blockSizeMax, vertexCount - vertexOff);
+                int aligned = (blockCount + 15) & ~15;
+                int ctrlSize = version == 0 ? 0 : vertexSize / 4;
+                if (dataEnd - dataPos < ctrlSize) return -2;
+                int ctrlPos = dataPos;
+                dataPos += ctrlSize;
+
+                for (int k = 0; k < vertexSize; k += 4) {
+                    int ctrlByte = version == 0 ? 0 : (src[ctrlPos + k / 4] & 0xFF);
+                    for (int j = 0; j < 4; j++) {
+                        int ctrl = (ctrlByte >>> (j * 2)) & 3;
+                        int bufBase = j * blockCount;
+                        if (ctrl == 3) {
+                            if (dataEnd - dataPos < blockCount) return -2;
+                            System.arraycopy(src, dataPos, buffer, bufBase, blockCount);
+                            dataPos += blockCount;
+                        } else if (ctrl == 2) {
+                            Arrays.fill(buffer, bufBase, bufBase + blockCount, (byte) 0);
+                        } else {
+                            byte[] tmp = new byte[aligned];
+                            dataPos = decodeBytes(src, dataPos, dataEnd, tmp, aligned,
+                                    version == 0 ? BITS_V0 : BITS_V1, version == 0 ? 0 : ctrl);
+                            if (dataPos < 0) return -2;
+                            System.arraycopy(tmp, 0, buffer, bufBase, blockCount);
+                        }
+                    }
+
+                    int channel = version == 0 ? 0 : (src[channelsPos + k / 4] & 0xFF);
+                    int mode = channel & 3;
+                    if (mode == 0) {
+                        decodeDeltas1(buffer, transposed, k, blockCount, vertexSize, lastVertex, k);
+                    } else if (mode == 1) {
+                        decodeDeltas2(buffer, transposed, k, blockCount, vertexSize, lastVertex, k);
+                    } else if (mode == 2) {
+                        int rot = (32 - (channel >>> 4)) & 31;
+                        decodeDeltas4Xor(buffer, transposed, k, blockCount, vertexSize, lastVertex, k, rot);
+                    } else return -1;
+                }
+                System.arraycopy(transposed, 0, dst, vertexOff * vertexSize, blockCount * vertexSize);
+                System.arraycopy(transposed, (blockCount - 1) * vertexSize, lastVertex, 0, vertexSize);
+                vertexOff += blockCount;
+            }
+            return (dataEnd - dataPos == tailPad) ? 0 : -3;
+        }
+
+        private static int decodeBytes(byte[] src, int pos, int end, byte[] dst, int size, int[] bitsTable, int tableOff) {
+            int headerSize = (size / 16 + 3) / 4;
+            if (end - pos < headerSize) return -1;
+            int headerPos = pos;
+            pos += headerSize;
+            for (int i = 0; i < size; i += 16) {
+                int hOff = i / 16;
+                int bitsk = ((src[headerPos + hOff / 4] & 0xFF) >>> ((hOff % 4) * 2)) & 3;
+                int bits = bitsTable[tableOff + bitsk];
+                if (bits == 0) {
+                    Arrays.fill(dst, i, i + 16, (byte) 0);
+                } else if (bits == 8) {
+                    System.arraycopy(src, pos, dst, i, 16);
+                    pos += 16;
+                } else if (bits == 1) {
+                    int dataVar = pos + 2;
+                    for (int g = 0; g < 2; g++) {
+                        int b = src[pos++] & 0xFF;
+                        int rev = Integer.reverse(b) >>> 24;
+                        for (int s = 0; s < 8; s++) {
+                            int enc = (rev >>> (7 - s)) & 1;
+                            if (enc == 1) dst[i + g * 8 + s] = src[dataVar++];
+                            else dst[i + g * 8 + s] = 0;
+                        }
+                    }
+                    pos = dataVar;
+                } else if (bits == 2) {
+                    int dataVar = pos + 4;
+                    for (int g = 0; g < 4; g++) {
+                        int b = src[pos++] & 0xFF;
+                        for (int s = 0; s < 4; s++) {
+                            int enc = (b >>> (6 - s * 2)) & 3;
+                            if (enc == 3) dst[i + g * 4 + s] = src[dataVar++];
+                            else dst[i + g * 4 + s] = (byte) enc;
+                        }
+                    }
+                    pos = dataVar;
+                } else if (bits == 4) {
+                    int dataVar = pos + 8;
+                    for (int g = 0; g < 8; g++) {
+                        int b = src[pos++] & 0xFF;
+                        int e0 = (b >>> 4) & 15, e1 = b & 15;
+                        dst[i + g * 2] = e0 == 15 ? src[dataVar++] : (byte) e0;
+                        dst[i + g * 2 + 1] = e1 == 15 ? src[dataVar++] : (byte) e1;
+                    }
+                    pos = dataVar;
+                }
+            }
+            return pos;
+        }
+
+        private static void decodeDeltas1(byte[] buf, byte[] out, int outK, int count, int stride, byte[] last, int lastK) {
+            for (int c = 0; c < 4; c++) {
+                int p = last[lastK + c] & 0xFF;
+                int bufOff = c * count;
+                int vOff = outK + c;
+                for (int i = 0; i < count; i++) {
+                    int v = buf[bufOff + i] & 0xFF;
+                    int d = (-(v & 1)) ^ (v >>> 1);
+                    p = (p + d) & 0xFF;
+                    out[vOff] = (byte) p;
+                    vOff += stride;
+                }
+            }
+        }
+
+        private static void decodeDeltas2(byte[] buf, byte[] out, int outK, int count, int stride, byte[] last, int lastK) {
+            for (int c = 0; c < 4; c += 2) {
+                int p = (last[lastK + c] & 0xFF) | ((last[lastK + c + 1] & 0xFF) << 8);
+                int b0 = c * count, b1 = (c + 1) * count;
+                int vOff = outK + c;
+                for (int i = 0; i < count; i++) {
+                    int v = (buf[b0 + i] & 0xFF) | ((buf[b1 + i] & 0xFF) << 8);
+                    int d = (-(v & 1)) ^ (v >>> 1);
+                    p = (p + d) & 0xFFFF;
+                    out[vOff] = (byte) (p & 0xFF);
+                    out[vOff + 1] = (byte) ((p >>> 8) & 0xFF);
+                    vOff += stride;
+                }
+            }
+        }
+
+        private static void decodeDeltas4Xor(byte[] buf, byte[] out, int outK, int count, int stride, byte[] last, int lastK, int rot) {
+            int p = (last[lastK] & 0xFF) | ((last[lastK + 1] & 0xFF) << 8)
+                    | ((last[lastK + 2] & 0xFF) << 16) | ((last[lastK + 3] & 0xFF) << 24);
+            int vOff = outK;
+            for (int i = 0; i < count; i++) {
+                int v = (buf[i] & 0xFF) | ((buf[count + i] & 0xFF) << 8)
+                        | ((buf[2 * count + i] & 0xFF) << 16) | ((buf[3 * count + i] & 0xFF) << 24);
+                int r = rot == 0 ? v : ((v << rot) | (v >>> (32 - rot)));
+                p = r ^ p;
+                out[vOff] = (byte) (p & 0xFF);
+                out[vOff + 1] = (byte) ((p >>> 8) & 0xFF);
+                out[vOff + 2] = (byte) ((p >>> 16) & 0xFF);
+                out[vOff + 3] = (byte) ((p >>> 24) & 0xFF);
+                vOff += stride;
+            }
+        }
+
+        static void decodeFilterOct(byte[] buf, int count, int stride) {
+            if (stride == 4) {
+                for (int i = 0; i < count; i++) {
+                    int base = i * 4;
+                    float x = buf[base];
+                    float y = buf[base + 1];
+                    float z = buf[base + 2] - Math.abs(x) - Math.abs(y);
+                    float t = z >= 0f ? 0f : z;
+                    x += x >= 0f ? t : -t;
+                    y += y >= 0f ? t : -t;
+                    float l = (float) Math.sqrt(x * x + y * y + z * z) + 1e-8f;
+                    float s = 127f / l;
+                    buf[base] = (byte) Math.round(x * s);
+                    buf[base + 1] = (byte) Math.round(y * s);
+                    buf[base + 2] = (byte) Math.round(z * s);
+                }
+            } else if (stride == 8) {
+                ByteBuffer bb = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
+                for (int i = 0; i < count; i++) {
+                    int base = i * 8;
+                    float x = bb.getShort(base);
+                    float y = bb.getShort(base + 2);
+                    float z = bb.getShort(base + 4) - Math.abs(x) - Math.abs(y);
+                    float t = z >= 0f ? 0f : z;
+                    x += x >= 0f ? t : -t;
+                    y += y >= 0f ? t : -t;
+                    float l = (float) Math.sqrt(x * x + y * y + z * z) + 1e-8f;
+                    float s = 32767f / l;
+                    bb.putShort(base, (short) Math.round(x * s));
+                    bb.putShort(base + 2, (short) Math.round(y * s));
+                    bb.putShort(base + 4, (short) Math.round(z * s));
+                }
+            }
+        }
+
+        static int decodeIndexBuffer(byte[] dst, int indexCount, int indexSize, byte[] src, int srcOff, int srcLen) {
+            if (srcLen < 1 + indexCount / 3 + 16) return -2;
+            int header = src[srcOff] & 0xFF;
+            if ((header & 0xF0) != 0xE0) return -1;
+            int version = header & 0x0F;
+            if (version > 1) return -1;
+
+            int[][] edgeFifo = new int[16][2];
+            for (int[] e : edgeFifo) { e[0] = -1; e[1] = -1; }
+            int[] vertFifo = new int[16];
+            Arrays.fill(vertFifo, -1);
+            int edgeOff = 0, vertOff = 0;
+            int next = 0, last = 0;
+            int fecmax = version >= 1 ? 13 : 15;
+
+            int codePos = srcOff + 1;
+            int codeEnd = codePos + indexCount / 3;
+            int[] dataPos = {codeEnd};
+            int dataSafeEnd = srcOff + srcLen - 16;
+            int tablePos = dataSafeEnd;
+            int dstPos = 0;
+
+            while (codePos < codeEnd) {
+                int codetri = src[codePos++] & 0xFF;
+                if (codetri < 0xF0) {
+                    int fe = codetri >>> 4;
+                    int ei = (edgeOff - 1 - fe) & 15;
+                    int a = edgeFifo[ei][0], b = edgeFifo[ei][1], c;
+                    int fec = codetri & 15;
+                    if (fec < fecmax) {
+                        int cf = vertFifo[(vertOff - 1 - fec) & 15];
+                        c = (fec == 0) ? next : cf;
+                        int fec0 = (fec == 0) ? 1 : 0;
+                        next += fec0;
+                        vertFifo[vertOff] = c;
+                        vertOff = (vertOff + fec0) & 15;
+                    } else {
+                        if (dataPos[0] > dataSafeEnd) return -2;
+                        last = c = (fec != 15) ? (last + (fec * 2 - 27)) : decodeIdx(src, dataPos, last);
+                        vertFifo[vertOff] = c;
+                        vertOff = (vertOff + 1) & 15;
+                    }
+                    edgeFifo[edgeOff][0] = c; edgeFifo[edgeOff][1] = b; edgeOff = (edgeOff + 1) & 15;
+                    edgeFifo[edgeOff][0] = a; edgeFifo[edgeOff][1] = c; edgeOff = (edgeOff + 1) & 15;
+                    dstPos = writeTriIdx(dst, dstPos, indexSize, a, b, c);
+                } else if (codetri < 0xFE) {
+                    int codeaux = src[tablePos + (codetri & 15)] & 0xFF;
+                    int feb = codeaux >>> 4, fec = codeaux & 15;
+                    int a = next++;
+                    int bf = vertFifo[(vertOff - feb) & 15];
+                    int b = (feb == 0) ? next : bf;
+                    int feb0 = (feb == 0) ? 1 : 0; next += feb0;
+                    int cf = vertFifo[(vertOff - fec) & 15];
+                    int c = (fec == 0) ? next : cf;
+                    int fec0 = (fec == 0) ? 1 : 0; next += fec0;
+                    dstPos = writeTriIdx(dst, dstPos, indexSize, a, b, c);
+                    vertFifo[vertOff] = a; vertOff = (vertOff + 1) & 15;
+                    vertFifo[vertOff] = b; vertOff = (vertOff + feb0) & 15;
+                    vertFifo[vertOff] = c; vertOff = (vertOff + fec0) & 15;
+                    edgeFifo[edgeOff][0] = b; edgeFifo[edgeOff][1] = a; edgeOff = (edgeOff + 1) & 15;
+                    edgeFifo[edgeOff][0] = c; edgeFifo[edgeOff][1] = b; edgeOff = (edgeOff + 1) & 15;
+                    edgeFifo[edgeOff][0] = a; edgeFifo[edgeOff][1] = c; edgeOff = (edgeOff + 1) & 15;
+                } else {
+                    if (dataPos[0] > dataSafeEnd) return -2;
+                    int codeaux = src[dataPos[0]++] & 0xFF;
+                    int fea = codetri == 0xFE ? 0 : 15;
+                    int feb = codeaux >>> 4, fec = codeaux & 15;
+                    if (codeaux == 0) next = 0;
+                    int a = (fea == 0) ? next++ : 0;
+                    int b = (feb == 0) ? next++ : vertFifo[(vertOff - feb) & 15];
+                    int c = (fec == 0) ? next++ : vertFifo[(vertOff - fec) & 15];
+                    if (fea == 15) last = a = decodeIdx(src, dataPos, last);
+                    if (feb == 15) last = b = decodeIdx(src, dataPos, last);
+                    if (fec == 15) last = c = decodeIdx(src, dataPos, last);
+                    dstPos = writeTriIdx(dst, dstPos, indexSize, a, b, c);
+                    vertFifo[vertOff] = a; vertOff = (vertOff + 1) & 15;
+                    vertFifo[vertOff] = b; vertOff = (vertOff + ((feb == 0 || feb == 15) ? 1 : 0)) & 15;
+                    vertFifo[vertOff] = c; vertOff = (vertOff + ((fec == 0 || fec == 15) ? 1 : 0)) & 15;
+                    edgeFifo[edgeOff][0] = b; edgeFifo[edgeOff][1] = a; edgeOff = (edgeOff + 1) & 15;
+                    edgeFifo[edgeOff][0] = c; edgeFifo[edgeOff][1] = b; edgeOff = (edgeOff + 1) & 15;
+                    edgeFifo[edgeOff][0] = a; edgeFifo[edgeOff][1] = c; edgeOff = (edgeOff + 1) & 15;
+                }
+            }
+            return dataPos[0] == dataSafeEnd ? 0 : -3;
+        }
+
+        static int decodeIndexSequence(byte[] dst, int count, int indexSize, byte[] src, int srcOff, int srcLen) {
+            if (srcLen < 5) return -2;
+            int[] dataPos = {srcOff + 1};
+            int[] last = {0, 0};
+            int dstPos = 0;
+            for (int i = 0; i < count; i++) {
+                int v = decodeVByte(src, dataPos);
+                int idx = v & 1;
+                v >>>= 1;
+                int d = (v >>> 1) ^ (-(v & 1));
+                last[idx] += d;
+                int val = last[idx];
+                if (indexSize == 2) { dst[dstPos++] = (byte) val; dst[dstPos++] = (byte) (val >>> 8); }
+                else { dst[dstPos++] = (byte) val; dst[dstPos++] = (byte) (val >>> 8); dst[dstPos++] = (byte) (val >>> 16); dst[dstPos++] = (byte) (val >>> 24); }
+            }
+            return 0;
+        }
+
+        private static int decodeVByte(byte[] src, int[] pos) {
+            int lead = src[pos[0]++] & 0xFF;
+            if (lead < 128) return lead;
+            int res = lead & 127, shift = 7;
+            for (int i = 0; i < 4; i++) {
+                int g = src[pos[0]++] & 0xFF;
+                res |= (g & 127) << shift;
+                shift += 7;
+                if (g < 128) break;
+            }
+            return res;
+        }
+
+        private static int decodeIdx(byte[] src, int[] pos, int last) {
+            int v = decodeVByte(src, pos);
+            int d = (v >>> 1) ^ (-(v & 1));
+            return last + d;
+        }
+
+        private static int writeTriIdx(byte[] dst, int pos, int size, int a, int b, int c) {
+            if (size == 2) {
+                dst[pos++] = (byte) a; dst[pos++] = (byte) (a >>> 8);
+                dst[pos++] = (byte) b; dst[pos++] = (byte) (b >>> 8);
+                dst[pos++] = (byte) c; dst[pos++] = (byte) (c >>> 8);
+            } else {
+                dst[pos++] = (byte) a; dst[pos++] = (byte) (a >>> 8); dst[pos++] = (byte) (a >>> 16); dst[pos++] = (byte) (a >>> 24);
+                dst[pos++] = (byte) b; dst[pos++] = (byte) (b >>> 8); dst[pos++] = (byte) (b >>> 16); dst[pos++] = (byte) (b >>> 24);
+                dst[pos++] = (byte) c; dst[pos++] = (byte) (c >>> 8); dst[pos++] = (byte) (c >>> 16); dst[pos++] = (byte) (c >>> 24);
+            }
+            return pos;
+        }
+    }
+
+    // =========================================================================
+    // Math & Helpers
+    // =========================================================================
+
+    private static void rotateTri(Tri t, float cx, float sx, float cy, float sy) {
+        float[] p0 = rotXY(t.x0, t.y0, t.z0, cx, sx, cy, sy);
+        float[] p1 = rotXY(t.x1, t.y1, t.z1, cx, sx, cy, sy);
+        float[] p2 = rotXY(t.x2, t.y2, t.z2, cx, sx, cy, sy);
+        t.x0 = p0[0]; t.y0 = p0[1]; t.z0 = p0[2];
+        t.x1 = p1[0]; t.y1 = p1[1]; t.z1 = p1[2];
+        t.x2 = p2[0]; t.y2 = p2[1]; t.z2 = p2[2];
+        float[] n0 = rotXY(t.nx0, t.ny0, t.nz0, cx, sx, cy, sy);
+        float[] n1 = rotXY(t.nx1, t.ny1, t.nz1, cx, sx, cy, sy);
+        float[] n2 = rotXY(t.nx2, t.ny2, t.nz2, cx, sx, cy, sy);
+        t.nx0 = n0[0]; t.ny0 = n0[1]; t.nz0 = n0[2];
+        t.nx1 = n1[0]; t.ny1 = n1[1]; t.nz1 = n1[2];
+        t.nx2 = n2[0]; t.ny2 = n2[1]; t.nz2 = n2[2];
+    }
+
+    private static float[] rotXY(float x, float y, float z, float cx, float sx, float cy, float sy) {
+        float y1 = y * cx - z * sx, z1 = y * sx + z * cx;
+        float x2 = x * cy + z1 * sy, z2 = -x * sy + z1 * cy;
+        return new float[]{x2, y1, z2};
+    }
+
+    private static float[] bounds(List<Tri> tris) {
+        float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f, minZ = 1e9f, maxZ = -1e9f;
+        for (Tri t : tris) {
+            minX = Math.min(minX, Math.min(t.x0, Math.min(t.x1, t.x2)));
+            maxX = Math.max(maxX, Math.max(t.x0, Math.max(t.x1, t.x2)));
+            minY = Math.min(minY, Math.min(t.y0, Math.min(t.y1, t.y2)));
+            maxY = Math.max(maxY, Math.max(t.y0, Math.max(t.y1, t.y2)));
+            minZ = Math.min(minZ, Math.min(t.z0, Math.min(t.z1, t.z2)));
+            maxZ = Math.max(maxZ, Math.max(t.z0, Math.max(t.z1, t.z2)));
+        }
+        return new float[]{minX, maxX, minY, maxY, minZ, maxZ};
+    }
+
+    private static float triArea(Tri t) {
+        float ax = t.x1 - t.x0, ay = t.y1 - t.y0, az = t.z1 - t.z0;
+        float bx = t.x2 - t.x0, by = t.y2 - t.y0, bz = t.z2 - t.z0;
+        float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+        return 0.5f * (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+    }
+
+    private static float dist3(float x0, float y0, float z0, float x1, float y1, float z1) {
+        float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static boolean matchesAny(String s, String[] kws) {
+        if (kws == null) return false;
+        for (String k : kws) if (s.contains(k)) return true;
+        return false;
+    }
+
+    private static float clamp01(float v) { return Math.max(0f, Math.min(1f, v)); }
+    private static float smoothstep(float a, float b, float x) {
+        float t = clamp01((x - a) / (b - a));
+        return t * t * (3f - 2f * t);
+    }
+    private static float[] identity4() { return new float[]{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}; }
+
+    private static float[] nodeMatrix(Map<String, Object> node) {
+        List<Object> m = list(node, "matrix");
+        if (m != null && m.size() == 16) {
+            float[] out = new float[16];
+            for (int i = 0; i < 16; i++) out[i] = numFloat(m.get(i));
+            return out;
+        }
+        float tx = 0, ty = 0, tz = 0, sx = 1, sy = 1, sz = 1, qx = 0, qy = 0, qz = 0, qw = 1;
+        List<Object> tr = list(node, "translation");
+        if (tr != null && tr.size() >= 3) { tx = numFloat(tr.get(0)); ty = numFloat(tr.get(1)); tz = numFloat(tr.get(2)); }
+        List<Object> sc = list(node, "scale");
+        if (sc != null && sc.size() >= 3) { sx = numFloat(sc.get(0)); sy = numFloat(sc.get(1)); sz = numFloat(sc.get(2)); }
+        List<Object> rt = list(node, "rotation");
+        if (rt != null && rt.size() >= 4) { qx = numFloat(rt.get(0)); qy = numFloat(rt.get(1)); qz = numFloat(rt.get(2)); qw = numFloat(rt.get(3)); }
+        float x2 = qx + qx, y2 = qy + qy, z2 = qz + qz;
+        float xx = qx * x2, xy = qx * y2, xz = qx * z2, yy = qy * y2, yz = qy * z2, zz = qz * z2;
+        float wx = qw * x2, wy = qw * y2, wz = qw * z2;
+        return new float[]{
+                (1 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0,
+                (xy - wz) * sy, (1 - (xx + zz)) * sy, (yz + wx) * sy, 0,
+                (xz + wy) * sz, (yz - wx) * sz, (1 - (xx + yy)) * sz, 0,
+                tx, ty, tz, 1
+        };
+    }
+
+    private static float[] mul4(float[] a, float[] b) {
+        float[] r = new float[16];
+        for (int col = 0; col < 4; col++)
+            for (int row = 0; row < 4; row++) {
+                float s = 0;
+                for (int k = 0; k < 4; k++) s += a[k * 4 + row] * b[col * 4 + k];
+                r[col * 4 + row] = s;
+            }
+        return r;
+    }
+
+    private static float[] mulPoint(float[] m, float x, float y, float z) {
+        return new float[]{
+                m[0] * x + m[4] * y + m[8] * z + m[12],
+                m[1] * x + m[5] * y + m[9] * z + m[13],
+                m[2] * x + m[6] * y + m[10] * z + m[14]
+        };
+    }
+
+    private static float[] mulVec4(float[] m, float x, float y, float z) {
+        return new float[]{
+                m[0] * x + m[4] * y + m[8] * z + m[12],
+                m[1] * x + m[5] * y + m[9] * z + m[13],
+                m[2] * x + m[6] * y + m[10] * z + m[14],
+                m[3] * x + m[7] * y + m[11] * z + m[15]
+        };
+    }
+
+    private static float det3(float[] m) {
+        return m[0] * (m[5] * m[10] - m[9] * m[6])
+                - m[4] * (m[1] * m[10] - m[9] * m[2])
+                + m[8] * (m[1] * m[6] - m[5] * m[2]);
+    }
+
+    private static float[] normalMatrix3(float[] m) {
+        float a00 = m[0], a01 = m[4], a02 = m[8];
+        float a10 = m[1], a11 = m[5], a12 = m[9];
+        float a20 = m[2], a21 = m[6], a22 = m[10];
+        return new float[]{
+                a11 * a22 - a12 * a21, -(a01 * a22 - a02 * a21), a01 * a12 - a02 * a11,
+                -(a10 * a22 - a12 * a20), a00 * a22 - a02 * a20, -(a00 * a12 - a02 * a10),
+                a10 * a21 - a11 * a20, -(a00 * a21 - a01 * a20), a00 * a11 - a01 * a10
+        };
+    }
+
+    private static float[] mulNormal(float[] nm, float x, float y, float z) {
+        float nx = nm[0] * x + nm[3] * y + nm[6] * z;
+        float ny = nm[1] * x + nm[4] * y + nm[7] * z;
+        float nz = nm[2] * x + nm[5] * y + nm[8] * z;
+        float l = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+        return new float[]{nx / l, ny / l, nz / l};
+    }
+
+    private static float[] lookAt(float ex, float ey, float ez, float tx, float ty, float tz) {
+        float fx = tx - ex, fy = ty - ey, fz = tz - ez;
+        float fl = (float) Math.sqrt(fx * fx + fy * fy + fz * fz);
+        fx /= fl; fy /= fl; fz /= fl;
+        float sx = -fz, sy = 0, sz = fx;
+        float sl = (float) Math.sqrt(sx * sx + sz * sz);
+        sx /= sl; sz /= sl;
+        float ux = sy * fz - sz * fy, uy = sz * fx - sx * fz, uz = sx * fy - sy * fx;
+        return new float[]{
+                sx, ux, -fx, 0, sy, uy, -fy, 0, sz, uz, -fz, 0,
+                -(sx * ex + sy * ey + sz * ez), -(ux * ex + uy * ey + uz * ez), (fx * ex + fy * ey + fz * ez), 1
+        };
+    }
+
+    private static float[] perspective(float fovDeg, float aspect, float near, float far) {
+        float f = 1f / (float) Math.tan(Math.toRadians(fovDeg) * 0.5);
+        return new float[]{
+                f / aspect, 0, 0, 0, 0, f, 0, 0,
+                0, 0, (far + near) / (near - far), -1,
+                0, 0, (2f * far * near) / (near - far), 0
+        };
+    }
+
+    private static float[] unprojectRay(float ndcX, float ndcY, float fovDeg, float aspect, float[] view) {
+        float tanHalf = (float) Math.tan(Math.toRadians(fovDeg) * 0.5);
+        float vx = ndcX * aspect * tanHalf, vy = ndcY * tanHalf, vz = -1f;
+        float wx = view[0] * vx + view[1] * vy + view[2] * vz;
+        float wy = view[4] * vx + view[5] * vy + view[6] * vz;
+        float wz = view[8] * vx + view[9] * vy + view[10] * vz;
+        float l = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
+        return new float[]{wx / l, wy / l, wz / l};
+    }
+
+    private static void putIntLE(ByteArrayOutputStream out, int v) {
+        out.write(v & 0xFF); out.write((v >>> 8) & 0xFF); out.write((v >>> 16) & 0xFF); out.write((v >>> 24) & 0xFF);
+    }
+    private static void putShortLE(ByteArrayOutputStream out, short v) {
+        out.write(v & 0xFF); out.write((v >>> 8) & 0xFF);
+    }
+    private static void putFloatLE(ByteArrayOutputStream out, float v) { putIntLE(out, Float.floatToRawIntBits(v)); }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> map(Object o) { return (Map<String, Object>) o; }
+    @SuppressWarnings("unchecked")
+    private static List<Object> list(Map<String, Object> m, String k) { return m == null ? null : (List<Object>) m.get(k); }
+    private static String str(Map<String, Object> m, String k) { Object o = m == null ? null : m.get(k); return o == null ? null : o.toString(); }
+    private static int numInt(Object o) { return ((Number) o).intValue(); }
+    private static float numFloat(Object o) { return ((Number) o).floatValue(); }
+
+    static final class JsonParser {
+        private final String s; private int i;
+        JsonParser(String s) { this.s = s; }
+        static Object parse(String s) { return new JsonParser(s).parseVal(); }
+        private void ws() { while (i < s.length() && s.charAt(i) <= ' ') i++; }
+        private Object parseVal() {
+            ws(); char c = s.charAt(i);
+            if (c == '{') return parseObj();
+            if (c == '[') return parseArr();
+            if (c == '"') return parseStr();
+            if (c == 't') { i += 4; return Boolean.TRUE; }
+            if (c == 'f') { i += 5; return Boolean.FALSE; }
+            if (c == 'n') { i += 4; return null; }
+            return parseNum();
+        }
+        private Map<String, Object> parseObj() {
+            Map<String, Object> m = new LinkedHashMap<>(); i++; ws();
+            if (s.charAt(i) == '}') { i++; return m; }
+            while (true) { ws(); String k = parseStr(); ws(); i++; m.put(k, parseVal()); ws(); if (s.charAt(i++) == '}') return m; }
+        }
+        private List<Object> parseArr() {
+            List<Object> l = new ArrayList<>(); i++; ws();
+            if (s.charAt(i) == ']') { i++; return l; }
+            while (true) { l.add(parseVal()); ws(); if (s.charAt(i++) == ']') return l; }
+        }
+        private String parseStr() {
+            i++; StringBuilder sb = new StringBuilder();
+            while (true) {
+                char c = s.charAt(i++);
+                if (c == '"') return sb.toString();
+                if (c == '\\') {
+                    char e = s.charAt(i++);
+                    switch (e) {
+                        case '"', '\\', '/' -> sb.append(e);
+                        case 'n' -> sb.append('\n'); case 'r' -> sb.append('\r'); case 't' -> sb.append('\t');
+                        case 'u' -> { sb.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; }
+                        default -> sb.append(e);
+                    }
+                } else sb.append(c);
+            }
+        }
+        private Number parseNum() {
+            int start = i; if (s.charAt(i) == '-') i++;
+            while (i < s.length()) {
+                char c = s.charAt(i);
+                if ((c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') i++; else break;
+            }
+            String sub = s.substring(start, i);
+            return (sub.indexOf('.') >= 0 || sub.indexOf('e') >= 0 || sub.indexOf('E') >= 0)
+                    ? Double.parseDouble(sub) : Long.parseLong(sub);
+        }
+    }
+}

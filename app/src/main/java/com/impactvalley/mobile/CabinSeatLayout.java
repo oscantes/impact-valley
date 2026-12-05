@@ -27,42 +27,49 @@ final class CabinSeatLayout {
     private CabinSeatLayout() {}
 
     static Seat seat(int type, boolean rear) {
-        if (rear && type == 1) throw new IllegalArgumentException("pickup has one row");
-        float z = rear ? type == 2 ? .74f : .67f : -.05f;
-        float cushionY = rear ? type == 2 ? .73f : .81f
-                : type == 2 ? .83f : .91f;
-        float backY = rear ? type == 2 ? .96f : 1.05f
-                : type == 2 ? 1.10f : 1.22f;
-        float backHeight = rear ? type == 2 ? .30f : .35f : .45f;
-        float headY = rear ? type == 2 ? 1.14f : 1.27f
-                : type == 2 ? 1.29f : type == 1 ? 1.54f : 1.51f;
+        int style = VehicleCatalog.styleOf(type);
+        if (rear && style == VehicleCatalog.STYLE_UTILITY)
+            throw new IllegalArgumentException("utility vehicle has one row");
+        float z = rear ? style == 2 ? .74f : .67f : -.05f;
+        float cushionY = rear ? style == 2 ? .73f : .81f
+                : style == 2 ? .83f : .91f;
+        float backY = rear ? style == 2 ? .96f : 1.05f
+                : style == 2 ? 1.10f : 1.22f;
+        float backHeight = rear ? style == 2 ? .30f : .35f : .45f;
+        float headY = rear ? style == 2 ? 1.14f : 1.27f
+                : style == 2 ? 1.29f : style == 1 ? 1.54f : 1.51f;
         float headHeight = rear ? .11f : .15f;
         return new Seat(z, cushionY, backY, backHeight, headY, headHeight,
                 z + (rear ? .11f : .20f), z + (rear ? .04f : .27f));
     }
 
     static float rearGlassRoofZ(int type) {
-        return type == 1 ? .47f : type == 2 ? .48f : .62f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? .47f : s == 2 ? .48f : .62f;
     }
 
     static float rearGlassRoofY(int type) {
-        return type == 1 ? 1.72f : type == 2 ? 1.42f : 1.61f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? 1.72f : s == 2 ? 1.42f : 1.61f;
     }
 
     static float rearGlassDeckZ(int type) {
-        return type == 1 ? .64f : type == 2 ? 1.49f : 1.06f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? .64f : s == 2 ? 1.49f : 1.06f;
     }
 
     static float rearGlassDeckY(int type) {
-        return type == 1 ? 1.14f : type == 2 ? .95f : 1.13f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? 1.14f : s == 2 ? .95f : 1.13f;
     }
 
     static float rearGlassRoofHalfWidth(int type) {
-        return type == 1 ? .62f : type == 2 ? .58f : .60f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? .62f : s == 2 ? .58f : .60f;
     }
 
     static float rearGlassDeckHalfWidth(int type) {
-        return type == 2 ? .77f : .78f;
+        return VehicleCatalog.styleOf(type) == 2 ? .77f : .78f;
     }
 
     static float rearGlassHeight(int type, float z) {

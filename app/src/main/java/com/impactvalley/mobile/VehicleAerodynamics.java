@@ -14,9 +14,12 @@ public final class VehicleAerodynamics {
 
     /** Drag area, side area, lift area, and center of pressure vary by body shape. */
     private static final Shape[] SHAPES = {
-            new Shape(.69f, 2.10f, .13f, .51f, 1.15f, .29f, 1.075f),
-            new Shape(.95f, 3.05f, .25f, .49f, 1.62f, .40f, 1.195f),
-            new Shape(.53f, 1.78f, -.14f, .56f, 1.02f, .25f, .965f)
+            new Shape(.69f, 2.10f, .13f, .51f, 1.15f, .29f, 1.075f), // 0: Valley 100 Sedan
+            new Shape(.95f, 3.05f, .25f, .49f, 1.62f, .40f, 1.195f), // 1: Ridgeline 4x4 SUV
+            new Shape(.53f, 1.78f, -.14f, .56f, 1.02f, .25f, .965f), // 2: Vortex M4 Coupe
+            new Shape(.76f, 2.25f, .16f, .50f, 1.24f, .31f, 1.065f), // 3: Stern 300 Classic
+            new Shape(.64f, 1.92f, .14f, .48f, .96f, .30f, 1.045f),  // 4: Koral 45 Hot Hatch
+            new Shape(.46f, 1.56f, -.32f, .58f, .94f, .22f, .905f)   // 5: Apex GT Supercar
     };
 
     private static final class Shape {

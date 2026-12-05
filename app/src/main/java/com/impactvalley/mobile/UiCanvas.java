@@ -38,4 +38,9 @@ public interface UiCanvas {
     void strokeArc(float left, float top, float right, float bottom,
                    float startAngleDeg, float sweepAngleDeg, int color, float strokeWidth);
     void drawText(String text, float x, float y, float size, int color, int font, int align);
+
+    /** Draws a cached image clipped to a rounded rectangle; returns true if already loaded. */
+    default boolean drawImage(String src, float left, float top, float right, float bottom, float cornerRadius) {
+        return false;
+    }
 }

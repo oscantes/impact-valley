@@ -272,7 +272,7 @@ public final class GameController implements HudOverlay.Actions {
         gpRightCenterX = clamp(preferences.getFloat("gp_center_rx", 0f), -0.5f, 0.5f);
         gpRightCenterY = clamp(preferences.getFloat("gp_center_ry", 0f), -0.5f, 0.5f);
         overlay.setGamepadDeadzones(gpLeftDeadzone, gpRightDeadzone);
-        int savedVehicleType = clampInt(preferences.getInt("vehicle_type", 0), 0, 2);
+        int savedVehicleType = VehicleCatalog.clampId(preferences.getInt("vehicle_type", 0));
         synchronized (simulation) {
             simulation.selectVehicle(savedVehicleType);
             simulation.setManualGearbox(preferences.getBoolean("manual_gearbox", false));
@@ -2357,7 +2357,7 @@ public final class GameController implements HudOverlay.Actions {
 
     @Override
     public void onVehicleChanged(int vehicleType) {
-        vehicleType = clampInt(vehicleType, 0, 2);
+        vehicleType = VehicleCatalog.clampId(vehicleType);
         setActivePresetSlot(-1);
         synchronized (simulation) {
             replay.clear();

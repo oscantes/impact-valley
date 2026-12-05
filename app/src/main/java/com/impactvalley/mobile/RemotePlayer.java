@@ -167,7 +167,7 @@ public final class RemotePlayer {
         this.targetRoll = nroll;
         this.targetSteer = nsteer;
         this.speedKmh = nspeedKmh;
-        this.vehicleType = Math.max(0, Math.min(2, nvehicleType));
+        this.vehicleType = VehicleCatalog.clampId(nvehicleType);
         this.paintIndex = Math.max(0, Math.min(4, npaintIndex));
         this.detachedMask = ndetachedMask;
         this.damage = Math.max(0f, Math.min(1f, ndamage));

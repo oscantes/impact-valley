@@ -27,3 +27,35 @@ Record the source, license, author, and attribution requirement here before addi
 - **Gravel Skid Scrub**: `web/public/sounds/sfx/tire_gravel.mp3` (and `docs/sounds/sfx/tire_gravel.mp3`)
   - **Source**: "auto car or van stop brake skid gravel short.flac" by **kyles** on Freesound — https://freesound.org/people/kyles/sounds/637161/
   - **License**: CC0 1.0 Universal (Public Domain Dedication)
+
+## Third-Party 3D Vehicle Assets (Web Flexbody Meshes & Studio Thumbnails)
+
+All 3D car meshes in `web/public/models/car_0.ivmesh`..`car_5.ivmesh` (and their rendered studio thumbnails in `web/public/thumbs/car_0.png`..`car_5.png`) are de-badged, normalized, decimated, and region-tagged derivatives built via `tools/CarAssetTool.java` from the following **CC BY 4.0** community models (no endorsement by the authors is implied):
+
+- **`car_0.ivmesh` (Valley 100 Sedan)**:
+  - **Original Model**: "Audi 100 C4" by **Nieve5677** on Sketchfab — https://sketchfab.com/3d-models/audi-100-c4-70d9ad6d4de64659bc827075df7affb5 (via `comanjoni/svrljig-auto-theft`)
+  - **License**: CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+  - **Changes**: De-badged emblems/plates, normalized scale & orientation, separated wheel & detachable body panel regions, replaced wheels with multi-spoke alloy mesh, baked studio thumbnail.
+- **`car_1.ivmesh` (Ridgeline 4x4 SUV)**:
+  - **Original Model**: "Good Old Niva" by **Ivaskiv Grigory** on Sketchfab — https://sketchfab.com/3d-models/good-old-niva-93fc33be25e34b44b205c5b962d66e61 (via `comanjoni/svrljig-auto-theft`)
+  - **License**: CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+  - **Changes**: De-badged, adjusted ride height & removed loose strut rods, separated glass/trim/lamp regions, replaced wheels with off-road alloy mesh, baked studio thumbnail.
+- **`car_2.ivmesh` (Vortex M4 Coupe)**:
+  - **Original Model**: "BMW M4 Competition M Package" by **SRT Performance™** on Sketchfab — https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b (via `lukaizj/car-mod-saas`)
+  - **License**: CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+  - **Changes**: Removed logo/emblem meshes and de-badged wheel centercaps, unified paintable shell, decimated for WebGL2 soft-body flexbody deformation, separated detachable body panel regions, baked studio thumbnail.
+- **`car_3.ivmesh` (Stern 300 Classic)**:
+  - **Original Model**: "Mercedes Benz 300d w123" by **lazercar** on Sketchfab — https://sketchfab.com/3d-models/mercedes-benz-300d-w123-8ba814a14e2e41dab69f127bdbf222d8 (via `comanjoni/svrljig-auto-theft`)
+  - **License**: CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+  - **Changes**: Removed hood ornament & license plate, normalized & decimated, replaced wheels with classic alloy mesh, separated detachable body panel regions, baked studio thumbnail.
+- **`car_4.ivmesh` (Koral 45 Hot Hatch)**:
+  - **Original Model**: "Yugo Koral 45" by **Tomislav Tomljenović** on Sketchfab — https://sketchfab.com/3d-models/yugo-koral-45-f5d14e34c9064b49b943e0c4a3add6ca (via `comanjoni/svrljig-auto-theft`)
+  - **License**: CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+  - **Changes**: Removed badges & license plate, normalized & separated detachable body panel regions, de-badged steel wheel hubcaps, baked studio thumbnail.
+- **`car_5.ivmesh` (Apex GT Supercar)**:
+  - **Original Model**: "Car Concept" by **Darmstadt Graphics Group GmbH** and **Eric Chadwick** (based on original work by Unity Fan) — https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept
+  - **License**: CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+  - **Changes**: Removed Khronos badges & license plates, decimated for WebGL2 soft-body flexbody deformation, replaced wheels with 10-spoke forged alloy mesh, separated detachable body panel regions, baked studio thumbnail.
+
+### Offline Asset Processing Reference
+- `tools/CarAssetTool.java` includes a clean-room Java port of the `EXT_meshopt_compression` vertex/index/octahedral decoders based on **meshoptimizer** by Arseny Kapoulkine (MIT License — https://github.com/zeux/meshoptimizer).

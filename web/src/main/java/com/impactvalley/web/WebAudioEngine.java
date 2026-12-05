@@ -100,8 +100,7 @@ public final class WebAudioEngine implements AudioOutput {
         roadWetness = unit(pavementWetness);
     }
     @Override public void setVehicleType(int type) {
-        vehicleType = Math.max(VehicleSoundSynth.SEDAN,
-                Math.min(VehicleSoundSynth.SPORT_COUPE, type));
+        vehicleType = com.impactvalley.mobile.VehicleCatalog.soundArchetypeOf(type);
     }
     @Override public void setCockpit(boolean inside) { cockpit = inside; }
     @Override public void setDynamics(float footBrake, float peakTireSlip) {
@@ -182,8 +181,7 @@ public final class WebAudioEngine implements AudioOutput {
             frame.peerThrottle[count] = unit(p.throttle);
             frame.peerTurboSpool[count] = unit(p.turboSpool);
             frame.peerTireSlip[count] = unit(p.tireSlip);
-            frame.peerType[count] = Math.max(VehicleSoundSynth.SEDAN,
-                    Math.min(VehicleSoundSynth.SPORT_COUPE, p.vehicleType));
+            frame.peerType[count] = com.impactvalley.mobile.VehicleCatalog.soundArchetypeOf(p.vehicleType);
             frame.peerTurboLevel[count] = Math.max(0, Math.min(5, p.turboLevel));
             frame.peerHorn[count] = p.hornActive;
             frame.peerEngineRunning[count] = p.engineRunning;

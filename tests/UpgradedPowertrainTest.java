@@ -4,11 +4,14 @@ package com.impactvalley.mobile;
 public final class UpgradedPowertrainTest {
     private static final float STEP = 1f / 60f;
     private static final float RPM_PER_RADIAN = (float) (60.0 / (2.0 * Math.PI));
-    private static final float[] FINAL_DRIVE = {3.65f, 3.90f, 3.55f};
+    private static final float[] FINAL_DRIVE = {3.65f, 3.90f, 3.55f, 3.46f, 4.05f, 3.42f};
     private static final float[][] RATIOS = {
             {0f, 3.50f, 2.12f, 1.44f, 1.05f, .82f, .67f},
             {0f, 3.97f, 2.42f, 1.55f, 1.11f, .84f, .68f},
-            {0f, 3.40f, 2.18f, 1.52f, 1.17f, .92f, .74f}
+            {0f, 3.40f, 2.18f, 1.52f, 1.17f, .92f, .74f},
+            {0f, 3.62f, 2.16f, 1.41f, 1.02f, .80f, .65f},
+            {0f, 3.58f, 2.18f, 1.48f, 1.10f, .87f, .72f},
+            {0f, 3.22f, 2.14f, 1.54f, 1.19f, .95f, .78f}
     };
 
     private static final class Run {

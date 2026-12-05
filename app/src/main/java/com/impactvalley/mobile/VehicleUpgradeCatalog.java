@@ -2,7 +2,7 @@ package com.impactvalley.mobile;
 
 /** Installed garage parts for each vehicle, independent of transient crash damage. */
 public final class VehicleUpgradeCatalog {
-    public static final int VEHICLE_COUNT = 3;
+    public static final int VEHICLE_COUNT = VehicleCatalog.COUNT;
     public static final int PART_COUNT = 12;
     public static final int MAX_STAGE = 5;
 

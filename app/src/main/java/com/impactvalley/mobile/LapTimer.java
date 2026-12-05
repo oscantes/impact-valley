@@ -9,9 +9,13 @@ public final class LapTimer {
 
     private final float[] currentBins = new float[DELTA_BINS];
     private final float[] bestBins = new float[DELTA_BINS];
-    private final float[] bestLapPerVehicle = {
-            Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY
-    };
+    private final float[] bestLapPerVehicle = makeInfinityArray(VehicleCatalog.COUNT);
+
+    private static float[] makeInfinityArray(int count) {
+        float[] a = new float[count];
+        for (int i = 0; i < count; i++) a[i] = Float.POSITIVE_INFINITY;
+        return a;
+    }
     private final float[] sectorTimes = { -1f, -1f, -1f };
     private final float[] bestSectorTimes = {
             Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY
@@ -40,12 +44,12 @@ public final class LapTimer {
 
     public void setActive(boolean active, int vehicleType) {
         this.active = active;
-        this.vehicleType = Math.max(0, Math.min(2, vehicleType));
+        this.vehicleType = VehicleCatalog.clampId(vehicleType);
         resetSession();
     }
 
     public void setVehicleType(int vehicleType) {
-        int clamped = Math.max(0, Math.min(2, vehicleType));
+        int clamped = VehicleCatalog.clampId(vehicleType);
         if (this.vehicleType != clamped) {
             this.vehicleType = clamped;
             clearBestBins();

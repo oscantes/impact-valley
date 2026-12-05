@@ -1,10 +1,13 @@
 package com.impactvalley.web;
 
+import com.impactvalley.mobile.FlexbodyMeshLoader;
 import com.impactvalley.mobile.GameController;
 import com.impactvalley.mobile.HudOverlay;
+import com.impactvalley.mobile.VehicleCatalog;
 import org.teavm.jso.JSBody;
 import org.teavm.jso.JSFunctor;
 import org.teavm.jso.JSObject;
+import org.teavm.jso.typedarrays.Int8Array;
 
 /** Browser entry point hosting the shared GameController on WebGL 2 + HTML5 2D Canvas. */
 public final class WebApp implements GameController.Host {
@@ -30,6 +33,8 @@ public final class WebApp implements GameController.Host {
     private boolean glContextLost;
     private double lastShiftVibrateMs;
     private double lastImpactVibrateMs;
+    private final FlexbodyMeshLoader.Pack[] cachedFlexbodies = new FlexbodyMeshLoader.Pack[VehicleCatalog.COUNT];
+    private final boolean[] flexbodyRequested = new boolean[VehicleCatalog.COUNT];
 
     public static void main(String[] args) {
         JSObject glCanvas = jsGetElement("gl-canvas");
@@ -85,6 +90,11 @@ public final class WebApp implements GameController.Host {
     private void start() {
         updateViewportSize();
         controller.renderer.onSurfaceCreated();
+        for (int i = 0; i < cachedFlexbodies.length; i++) {
+            if (cachedFlexbodies[i] != null) {
+                controller.renderer.queueFlexbodyPack(i, cachedFlexbodies[i]);
+            }
+        }
         controller.renderer.onSurfaceChanged(pixelWidth, pixelHeight);
         controller.onResume();
         hudDirty = true;
@@ -110,8 +120,37 @@ public final class WebApp implements GameController.Host {
                 this::onContextLost,
                 this::onContextRestored,
                 this::onAnimationFrame);
+        jsRegisterHudRedraw(() -> { hudDirty = true; });
         jsSyncTiltMode(controller.overlay.getControlMode() == HudOverlay.CONTROLS_TILT);
         jsHideLoading();
+        startFlexbodyDownloads();
+    }
+
+    private void startFlexbodyDownloads() {
+        int active = VehicleCatalog.clampId(controller.simulation.car.vehicleType);
+        requestFlexbody(active);
+        for (int i = 0; i < VehicleCatalog.COUNT; i++) {
+            if (i != active) requestFlexbody(i);
+        }
+    }
+
+    private void requestFlexbody(int type) {
+        if (type < 0 || type >= VehicleCatalog.COUNT || flexbodyRequested[type]) return;
+        flexbodyRequested[type] = true;
+        String url = VehicleCatalog.get(type).meshPath;
+        jsFetchBinary(url, data -> {
+            if (data == null) return;
+            int len = data.getLength();
+            if (len < 48) return;
+            byte[] bytes = new byte[len];
+            for (int i = 0; i < len; i++) bytes[i] = data.get(i);
+            FlexbodyMeshLoader.Pack pack = FlexbodyMeshLoader.parse(bytes);
+            if (pack != null) {
+                cachedFlexbodies[type] = pack;
+                controller.renderer.queueFlexbodyPack(type, pack);
+                glDirty = true;
+            }
+        });
     }
 
     private void updateViewportSize() {
@@ -212,6 +251,11 @@ public final class WebApp implements GameController.Host {
         glContextLost = false;
         glApi.resetHandles();
         controller.renderer.onSurfaceCreated();
+        for (int i = 0; i < cachedFlexbodies.length; i++) {
+            if (cachedFlexbodies[i] != null) {
+                controller.renderer.queueFlexbodyPack(i, cachedFlexbodies[i]);
+            }
+        }
         controller.renderer.onSurfaceChanged(pixelWidth, pixelHeight);
         glDirty = true;
         hudDirty = true;
@@ -703,6 +747,20 @@ public final class WebApp implements GameController.Host {
                                                   VoidCallback onCtxLost,
                                                   VoidCallback onCtxRestored,
                                                   FrameCallback onFrame);
+
+    @JSFunctor
+    interface BinaryCallback extends JSObject {
+        void onLoaded(Int8Array data);
+    }
+
+    @JSBody(params = {"cb"}, script = "window.__ivmRequestHudRedraw = function(){ cb(); };")
+    private static native void jsRegisterHudRedraw(VoidCallback cb);
+
+    @JSBody(params = {"url", "cb"},
+            script = "fetch(url).then(function(r){ return r.ok ? r.arrayBuffer() : null; })"
+                    + ".then(function(buf){ cb(buf ? new Int8Array(buf) : null); })"
+                    + ".catch(function(){ cb(null); });")
+    private static native void jsFetchBinary(String url, BinaryCallback cb);
 
     @JSBody(script = "var ua = navigator.userAgent || '';"
             + "return /Android|iPhone|iPad|iPod/i.test(ua)"

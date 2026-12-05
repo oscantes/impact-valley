@@ -29,18 +29,36 @@ public final class Simulation {
     public static final int PART_LEFT_DOOR = 8, PART_RIGHT_DOOR = 9;
     public static final int DETACHED_PART_COUNT = 10;
     private static final VehicleSpec[] VEHICLES = {
-            new VehicleSpec("VALLEY SEDAN", 1540f, 2680f, 2480f, 760f,
+            // 0: Valley 100 Sedan (Euro Sport Sedan)
+            new VehicleSpec("VALLEY 100 SEDAN", 1540f, 2680f, 2480f, 760f,
                     315f, 3600f, 3100f, 7200f, 6180f, 2250f, 3.65f,
                     new float[]{0f, 3.50f, 2.12f, 1.44f, 1.05f, 0.82f, 0.67f},
                     1f, 1f, 1f, 1f, 1f, 1f, 2.43f, 2.42f),
-            new VehicleSpec("RIDGELINE PICKUP", 2450f, 4500f, 4900f, 1900f,
+            // 1: Ridgeline 4x4 SUV (Heavy Off-Road Utility)
+            new VehicleSpec("RIDGELINE 4X4 SUV", 2450f, 4500f, 4900f, 1900f,
                     420f, 3000f, 3000f, 6200f, 5400f, 2000f, 3.90f,
                     new float[]{0f, 3.97f, 2.42f, 1.55f, 1.11f, .84f, .68f},
                     1.45f, 1.30f, .86f, .95f, 1.20f, .78f, 2.48f, 2.58f),
-            new VehicleSpec("VORTEX COUPE", 1380f, 2300f, 2200f, 610f,
+            // 2: Vortex M4 Coupe (Twin-Turbo RWD Sport Coupe)
+            new VehicleSpec("VORTEX M4 COUPE", 1380f, 2300f, 2200f, 610f,
                     430f, 4300f, 3100f, 7600f, 6950f, 2750f, 3.55f,
                     new float[]{0f, 3.40f, 2.18f, 1.52f, 1.17f, .92f, .74f},
-                    1.10f, 1.10f, 1.06f, 1.12f, 1.12f, 1.12f, 2.46f, 2.44f)
+                    1.10f, 1.10f, 1.06f, 1.12f, 1.12f, 1.12f, 2.46f, 2.44f),
+            // 3: Stern 300 Classic (Plush 80s Euro RWD Cruiser)
+            new VehicleSpec("STERN 300 CLASSIC", 1620f, 2940f, 2760f, 890f,
+                    335f, 3150f, 2900f, 6600f, 5750f, 2100f, 3.46f,
+                    new float[]{0f, 3.62f, 2.16f, 1.41f, 1.02f, 0.80f, 0.65f},
+                    0.86f, 0.88f, 0.94f, 0.96f, 0.96f, 0.92f, 2.38f, 2.36f),
+            // 4: Koral 45 Hot Hatch (Featherweight Nimble Hatch)
+            new VehicleSpec("KORAL 45 HOT HATCH", 1080f, 1740f, 1620f, 520f,
+                    245f, 4100f, 3000f, 7400f, 6500f, 2450f, 4.05f,
+                    new float[]{0f, 3.58f, 2.18f, 1.48f, 1.10f, 0.87f, 0.72f},
+                    0.96f, 0.98f, 1.14f, 1.04f, 1.06f, 1.24f, 2.02f, 2.00f),
+            // 5: Apex GT Supercar (Exotic Mid-Engine GT)
+            new VehicleSpec("APEX GT SUPERCAR", 1290f, 2080f, 1980f, 520f,
+                    565f, 5200f, 3400f, 8400f, 7850f, 3100f, 3.42f,
+                    new float[]{0f, 3.22f, 2.14f, 1.54f, 1.19f, 0.95f, 0.78f},
+                    1.26f, 1.24f, 1.12f, 1.22f, 1.24f, 1.18f, 2.34f, 2.34f)
     };
 
     /** A compact tuning sheet shared by drivetrain, suspension, and collision response. */
@@ -1560,7 +1578,7 @@ public final class Simulation {
             float wheelSpeedDiff = car.powertrain.wheelRadians[2]
                     - car.powertrain.wheelRadians[3];
             float lockScale = lsdLock / 0.40f;
-            float baseLock = car.vehicleType == 2 ? 22f : 10f;
+            float baseLock = VehicleCatalog.styleOf(car.vehicleType) == VehicleCatalog.STYLE_COUPE ? 22f : 10f;
             float lockCoeff = (baseLock + 14f * diffLevel) * lockScale
                     * (0.45f + 0.85f * driveInput);
             float maxFrac = clamp((0.28f + 0.08f * diffLevel) * (0.35f + 0.65f * lockScale),
@@ -1586,8 +1604,9 @@ public final class Simulation {
                 - car.yawRate * (240f + speed * 8f + Math.abs(car.yawRate) * speed * 42f);
         float pitchTorque = aeroLoads.pitchTorque - car.pitchRate * 250f;
         float rollTorque = aeroLoads.rollTorque - car.rollRate * 260f;
-        float rollArm = car.vehicleType == 2 ? 0.33f
-                : car.vehicleType == 1 ? 0.48f : 0.39f;
+        int rollStyle = VehicleCatalog.styleOf(car.vehicleType);
+        float rollArm = rollStyle == VehicleCatalog.STYLE_COUPE ? 0.33f
+                : rollStyle == VehicleCatalog.STYLE_UTILITY ? 0.48f : 0.39f;
 
         float cosRoll = (float) Math.cos(car.roll), sinRoll = (float) Math.sin(car.roll);
         float cosPitch = (float) Math.cos(car.pitch), sinPitch = (float) Math.sin(car.pitch);
@@ -1947,8 +1966,8 @@ public final class Simulation {
         int ecu = upgradeLevel(car.upgradeEcu);
         int turbo = upgradeLevel(car.upgradeTurbo);
         int eng = upgradeLevel(car.upgradeEngine);
-        if (car.vehicleType == 2) {
-            // Vortex Sports Coupe: subtle factory sport crackle stock, full pops/bangs once tuned.
+        if (VehicleCatalog.styleOf(car.vehicleType) == VehicleCatalog.STYLE_COUPE) {
+            // Sport Coupes & Supercars: subtle factory sport crackle stock, full pops/bangs once tuned.
             int perf = Math.max(ecu, turbo);
             if (perf == 0) return 0.22f;
             if (perf == 1) return 0.44f;
@@ -2844,25 +2863,28 @@ public final class Simulation {
     }
 
     private static float detachedHalfX(int slot, int vehicleType) {
+        int style = VehicleCatalog.styleOf(vehicleType);
         if (slot >= PART_FRONT_LEFT_WHEEL && slot <= PART_REAR_RIGHT_WHEEL) return .39f;
-        if (slot <= PART_REAR_BUMPER) return vehicleType == 1 ? .87f : .80f;
+        if (slot <= PART_REAR_BUMPER) return style == VehicleCatalog.STYLE_UTILITY ? .87f : .80f;
         if (slot == PART_LEFT_DOOR || slot == PART_RIGHT_DOOR) return .14f;
-        if (slot == PART_TRUNK && vehicleType == 1) return .86f;
+        if (slot == PART_TRUNK && style == VehicleCatalog.STYLE_UTILITY) return .86f;
         return .80f;
     }
 
     private static float detachedHalfZ(int slot, int vehicleType) {
+        int style = VehicleCatalog.styleOf(vehicleType);
         if (slot >= PART_FRONT_LEFT_WHEEL && slot <= PART_REAR_RIGHT_WHEEL) return .39f;
         if (slot <= PART_REAR_BUMPER) return .16f;
         if (slot == PART_LEFT_DOOR || slot == PART_RIGHT_DOOR) return .90f;
-        if (slot == PART_TRUNK && vehicleType == 1) return .13f;
+        if (slot == PART_TRUNK && style == VehicleCatalog.STYLE_UTILITY) return .13f;
         return .77f;
     }
 
     private static float detachedHalfY(int slot, int vehicleType) {
+        int style = VehicleCatalog.styleOf(vehicleType);
         if (slot >= PART_FRONT_LEFT_WHEEL && slot <= PART_REAR_RIGHT_WHEEL) return .39f;
         if (slot == PART_LEFT_DOOR || slot == PART_RIGHT_DOOR) return .46f;
-        if (slot == PART_TRUNK && vehicleType == 1) return .45f;
+        if (slot == PART_TRUNK && style == VehicleCatalog.STYLE_UTILITY) return .45f;
         return .16f;
     }
 
@@ -2870,9 +2892,9 @@ public final class Simulation {
         DetachedPart part = car.detachedParts[index];
         if (part.active) return;
         boolean front = index == 0;
-        float localZ = car.vehicleType == 1 ? (front ? -2.56f : 2.64f)
-                : front ? -2.50f : 2.50f;
-        float localY = car.vehicleType == 2 ? .34f : .43f;
+        VehicleSpec spec = vehicleSpec();
+        float localZ = front ? -(spec.bodyFrontZ + .08f) : (spec.bodyRearZ + .06f);
+        float localY = VehicleCatalog.styleOf(car.vehicleType) == VehicleCatalog.STYLE_COUPE ? .34f : .43f;
         float sine = (float) Math.sin(car.yaw), cosine = (float) Math.cos(car.yaw);
         float forwardImpulse = clamp(1.5f + impactSpeed * .18f, 1.5f, 11f)
                 * (front ? 1f : -1f);
@@ -2927,8 +2949,8 @@ public final class Simulation {
     private void detachPanel(int index, float contactX, float impactSpeed) {
         DetachedPart part = car.detachedParts[index];
         if (part.active) return;
-        boolean pickup = car.vehicleType == 1;
-        boolean coupe = car.vehicleType == 2;
+        boolean pickup = VehicleCatalog.styleOf(car.vehicleType) == VehicleCatalog.STYLE_UTILITY;
+        boolean coupe = VehicleCatalog.styleOf(car.vehicleType) == VehicleCatalog.STYLE_COUPE;
         float localX, localY, localZ;
         float directionX = 0f, directionZ = 0f;
         if (index == PART_HOOD) {

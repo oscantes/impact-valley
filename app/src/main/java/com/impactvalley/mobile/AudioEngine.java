@@ -132,8 +132,7 @@ public final class AudioEngine implements AudioOutput {
 
     /** The selected body has its own cylinder count, exhaust balance, and intake tone. */
     public void setVehicleType(int type) {
-        vehicleType = Math.max(VehicleSoundSynth.SEDAN,
-                Math.min(VehicleSoundSynth.SPORT_COUPE, type));
+        vehicleType = VehicleCatalog.soundArchetypeOf(type);
     }
 
     /** Muffles exterior noise when the driver sits behind the windshield. */

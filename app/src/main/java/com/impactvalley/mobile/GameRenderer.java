@@ -65,13 +65,23 @@ public final class GameRenderer {
     private static final int MIRROR_HEIGHT = 100;
     private static final int SIDE_MIRROR_WIDTH = 224;
     private static final int SIDE_MIRROR_HEIGHT = 112;
-    // { absX, centerY, glassZ, halfW, halfH } for Sedan (0), Pickup (1), Sports Coupe (2).
-    // Positioned cleanly outside the A-pillar and above the door sill for unobstructed cockpit sightlines.
-    private static final float[][] SIDE_MIRROR_SPECS = {
-            { 1.04f, 1.27f, -0.760f, 0.092f, 0.046f },
-            { 1.10f, 1.36f, -0.780f, 0.098f, 0.052f },
-            { 1.04f, 1.17f, -0.720f, 0.090f, 0.044f }
-    };
+    private static final int VCOUNT = VehicleCatalog.COUNT;
+    private static final float[][] SIDE_MIRROR_SPECS = buildSideMirrorSpecs();
+
+    private static float[][] buildSideMirrorSpecs() {
+        float[][] out = new float[VCOUNT][5];
+        for (int i = 0; i < VCOUNT; i++) {
+            int style = VehicleCatalog.styleOf(i);
+            if (style == VehicleCatalog.STYLE_UTILITY) {
+                out[i] = new float[]{ 1.10f, 1.36f, -0.780f, 0.098f, 0.052f };
+            } else if (style == VehicleCatalog.STYLE_COUPE) {
+                out[i] = new float[]{ 1.04f, 1.17f, -0.720f, 0.090f, 0.044f };
+            } else {
+                out[i] = new float[]{ 1.04f, 1.27f, -0.760f, 0.092f, 0.046f };
+            }
+        }
+        return out;
+    }
 
     private int program, uMvp, uModel, uCamera, uTint, uAlpha, uFog, uFogColor, uLight, uWetness;
     private int uHeadlightOrigin, uHeadlightDirection, uHeadlightPower;
@@ -83,10 +93,10 @@ public final class GameRenderer {
     private final int[] sideMirrorTexs = new int[2];
     private final int[] sideMirrorDepthRbs = new int[2];
     private int virtualMirrorVao, virtualMirrorVbo;
-    private final int[] cockpitMirrorVaos = new int[3];
-    private final int[] cockpitMirrorVbos = new int[3];
-    private final int[][] cockpitSideMirrorVaos = new int[3][2];
-    private final int[][] cockpitSideMirrorVbos = new int[3][2];
+    private final int[] cockpitMirrorVaos = new int[VCOUNT];
+    private final int[] cockpitMirrorVbos = new int[VCOUNT];
+    private final int[][] cockpitSideMirrorVaos = new int[VCOUNT][2];
+    private final int[][] cockpitSideMirrorVbos = new int[VCOUNT][2];
     private final float[] sideMirrorModel = new float[16];
     private final float[] mirrorView = new float[16];
     private final float[] mirrorProjection = new float[16];
@@ -139,37 +149,47 @@ public final class GameRenderer {
     private final float[][] cityChunkBounds = new float[5][6];
     private Mesh crate, barrel, trafficCone, breakableBarrier;
     private Mesh roadSign, woodFence, lightPole, guardrail;
-    private final Mesh[] playerBodies = new Mesh[3];
-    private final Mesh[] playerCockpitBodies = new Mesh[3];
+    private final Mesh[] playerBodies = new Mesh[VCOUNT];
+    private final Mesh[] playerCockpitBodies = new Mesh[VCOUNT];
+    private final Mesh[] playerCockpitTrim = new Mesh[VCOUNT];
+    private final Mesh[] playerFrontBumperPaint = new Mesh[VCOUNT];
+    private final Mesh[] playerRearBumperPaint = new Mesh[VCOUNT];
+    private final boolean[] hasFlexbody = new boolean[VCOUNT];
+    private final float[] flexbodyWheelTrackX = new float[VCOUNT];
+    private final float[] flexbodyFrontWheelZ = new float[VCOUNT];
+    private final float[] flexbodyRearWheelZ = new float[VCOUNT];
+    private final FlexbodyMeshLoader.Pack[] pendingFlexbodyPacks = new FlexbodyMeshLoader.Pack[VCOUNT];
+    private final Object flexbodyLock = new Object();
+    private boolean surfaceReady;
     // Traffic shells have their own immutable GPU buffers. A player dent can
     // never bleed into an NPC car that happens to share the same body style.
-    private final Mesh[] trafficBodies = new Mesh[3], trafficScars = new Mesh[3];
+    private final Mesh[] trafficBodies = new Mesh[VCOUNT], trafficScars = new Mesh[VCOUNT];
     private final Mesh[] remoteDeformedBodies = new Mesh[RemotePlayer.MAX_REMOTE_PLAYERS];
     private final int[] remoteDeformedType = new int[RemotePlayer.MAX_REMOTE_PLAYERS];
     private final int[] remoteDeformedDamage = new int[RemotePlayer.MAX_REMOTE_PLAYERS];
     private final int[] remoteDeformedPanels = new int[RemotePlayer.MAX_REMOTE_PLAYERS];
-    private final Mesh[] playerWindows = new Mesh[3], playerTrim = new Mesh[3], playerInterior = new Mesh[3];
-    private final Mesh[] playerCockpitInterior = new Mesh[3];
-    private final Mesh[] playerFrontBumper = new Mesh[3], playerRearBumper = new Mesh[3];
-    private final Mesh[] playerCockpitFrame = new Mesh[3], playerCockpitGlass = new Mesh[3];
-    private final Mesh[][] playerCockpitSideMirrorHousing = new Mesh[3][2];
-    private final Mesh[] playerInstrumentBacklight = new Mesh[3];
-    private final Mesh[][] playerLitHeadlights = new Mesh[3][2];
-    private final Mesh[] playerRunningTailLights = new Mesh[3];
-    private final Mesh[] playerGlassCracks = new Mesh[3];
-    private final Mesh[][] damagedHeadlights = new Mesh[3][2];
-    private final Mesh[] playerWheels = new Mesh[3];
-    private final Mesh[] playerBrakeLights = new Mesh[3];
-    private final Mesh[] playerWindowFixed = new Mesh[3], playerTrimFixed = new Mesh[3];
-    private final Mesh[][] playerDoorGlass = new Mesh[3][4];
-    private final Mesh[][] playerPanelTrim = new Mesh[3][4];
-    private final Mesh[][] detachedPanels = new Mesh[3][4];
-    private final Mesh[][] detachedPanelGlass = new Mesh[3][4];
-    private final Mesh[][] detachedPanelTrim = new Mesh[3][4];
-    private final Mesh[][] panelScars = new Mesh[3][4];
-    private final Mesh[][] aeroFront = new Mesh[3][6], aeroRear = new Mesh[3][6];
-    private final Mesh[][] turboFront = new Mesh[3][6], turboRear = new Mesh[3][6];
-    private final Mesh[][] wheelUpgradeTrim = new Mesh[3][6], cabinStructure = new Mesh[3][6];
+    private final Mesh[] playerWindows = new Mesh[VCOUNT], playerTrim = new Mesh[VCOUNT], playerInterior = new Mesh[VCOUNT];
+    private final Mesh[] playerCockpitInterior = new Mesh[VCOUNT];
+    private final Mesh[] playerFrontBumper = new Mesh[VCOUNT], playerRearBumper = new Mesh[VCOUNT];
+    private final Mesh[] playerCockpitFrame = new Mesh[VCOUNT], playerCockpitGlass = new Mesh[VCOUNT];
+    private final Mesh[][] playerCockpitSideMirrorHousing = new Mesh[VCOUNT][2];
+    private final Mesh[] playerInstrumentBacklight = new Mesh[VCOUNT];
+    private final Mesh[][] playerLitHeadlights = new Mesh[VCOUNT][2];
+    private final Mesh[] playerRunningTailLights = new Mesh[VCOUNT];
+    private final Mesh[] playerGlassCracks = new Mesh[VCOUNT];
+    private final Mesh[][] damagedHeadlights = new Mesh[VCOUNT][2];
+    private final Mesh[] playerWheels = new Mesh[VCOUNT];
+    private final Mesh[] playerBrakeLights = new Mesh[VCOUNT];
+    private final Mesh[] playerWindowFixed = new Mesh[VCOUNT], playerTrimFixed = new Mesh[VCOUNT];
+    private final Mesh[][] playerDoorGlass = new Mesh[VCOUNT][4];
+    private final Mesh[][] playerPanelTrim = new Mesh[VCOUNT][4];
+    private final Mesh[][] detachedPanels = new Mesh[VCOUNT][4];
+    private final Mesh[][] detachedPanelGlass = new Mesh[VCOUNT][4];
+    private final Mesh[][] detachedPanelTrim = new Mesh[VCOUNT][4];
+    private final Mesh[][] panelScars = new Mesh[VCOUNT][4];
+    private final Mesh[][] aeroFront = new Mesh[VCOUNT][6], aeroRear = new Mesh[VCOUNT][6];
+    private final Mesh[][] turboFront = new Mesh[VCOUNT][6], turboRear = new Mesh[VCOUNT][6];
+    private final Mesh[][] wheelUpgradeTrim = new Mesh[VCOUNT][6], cabinStructure = new Mesh[VCOUNT][6];
     private int vehicleType = -1;
     private int terrainQuality = -1;
     private int terrainRadius = -1;
@@ -198,7 +218,7 @@ public final class GameRenderer {
     private final float[] obstacleZ = new float[Simulation.OBSTACLES.length];
     private final float[] obstacleIntegrity = new float[Simulation.OBSTACLES.length];
     private final boolean[] obstacleActive = new boolean[Simulation.OBSTACLES.length];
-    private final float[] structuralField = new float[40000];
+    private float[] structuralField = new float[90000];
     private float[] nodeState = new float[0];
     private boolean nodeStateValid;
     private float carX, carY, carZ, carYaw, carPitch, carRoll, speed, rpm, visualSteer;
@@ -544,37 +564,27 @@ public final class GameRenderer {
         details = (RoadNetwork.isCircuitMap()
                 ? buildNurburgringGpDetails() : buildDetails()).upload(gl, false);
         buildCityChunks();
-        Builder[] shellBuilders = {buildBody(), buildPickupBody(), buildCoupeBody()};
-        for (int type = 0; type < shellBuilders.length; type++) {
-            playerBodies[type] = shellBuilders[type].upload(gl, true);
+        Builder[] styleBuilders = {buildBody(), buildPickupBody(), buildCoupeBody()};
+        for (int type = 0; type < VCOUNT; type++) {
+            int style = VehicleCatalog.styleOf(type);
+            Builder sb = styleBuilders[style];
+            playerBodies[type] = sb.upload(gl, true);
             playerBodies[type].configurePanelRegions(type);
-            playerCockpitBodies[type] = shellBuilders[type]
-                    .selectCockpitFront(type).upload(gl, true);
+            playerCockpitBodies[type] = sb.selectCockpitFront(style).upload(gl, true);
             playerCockpitBodies[type].configurePanelRegions(type);
             for (int region = 0; region < 4; region++)
-                detachedPanels[type][region] = shellBuilders[type]
-                        .selectPanel(type, region, Builder.BODY, true).upload(gl, false);
+                detachedPanels[type][region] = sb
+                        .selectPanel(style, region, Builder.BODY, true).upload(gl, false);
+            trafficBodies[type] = sb.upload(gl, false);
         }
         body = playerBodies[0];
         cockpitBody = playerCockpitBodies[0];
-        trafficBodies[0] = buildBody().upload(gl, false);
-        trafficBodies[1] = buildPickupBody().upload(gl, false);
-        trafficBodies[2] = buildCoupeBody().upload(gl, false);
         for (int i = 0; i < remoteDeformedBodies.length; i++) {
             remoteDeformedBodies[i] = null;
             remoteDeformedType[i] = -1;
             remoteDeformedDamage[i] = 0;
             remoteDeformedPanels[i] = 0;
         }
-        Builder sedanWindows = buildWindows();
-        Builder sedanTrim = buildTrim();
-        windows = sedanWindows.upload(gl, false);
-        trim = sedanTrim.upload(gl, false);
-        buildPlayerPanelAccessories(0, sedanWindows, sedanTrim);
-        interior = buildInterior(0, false).upload(gl, false);
-        playerCockpitInterior[0] = buildInterior(0, true).upload(gl, false);
-        cockpitFrame = buildCockpitFrame().upload(gl, false);
-        cockpitGlass = buildCockpitGlass().upload(gl, false);
         steeringWheel = buildSteeringWheel().upload(gl, false);
         gaugeNeedle = buildGaugeNeedle().upload(gl, false);
         for (int digit = 0; digit < gaugeDigits.length; digit++)
@@ -583,10 +593,6 @@ public final class GameRenderer {
         gaugeNeutral = buildGaugeLetter('N', 0xFF8AE1D9).upload(gl, false);
         ignitionLampOn = buildIndicatorLamp(0xFF52F29B).upload(gl, false);
         ignitionLampWarn = buildIndicatorLamp(0xFFFFAC44).upload(gl, false);
-        wheel = buildWheel().upload(gl, false);
-        playerWheels[0] = wheel;
-        playerWheels[1] = buildVariantWheel(1).upload(gl, false);
-        playerWheels[2] = buildVariantWheel(2).upload(gl, false);
         shadow = buildShadow().upload(gl, false);
         crate = buildCrate().upload(gl, false);
         barrel = buildBarrel().upload(gl, false);
@@ -596,53 +602,60 @@ public final class GameRenderer {
         woodFence = buildWoodFence().upload(gl, false);
         lightPole = buildLightPole().upload(gl, false);
         guardrail = buildGuardrail().upload(gl, false);
-        frontBumper = buildBumper(true).upload(gl, false);
-        rearBumper = buildBumper(false).upload(gl, false);
-        glassCracks = buildGlassCracks().upload(gl, false);
-        playerWindows[0] = windows; playerTrim[0] = trim; playerInterior[0] = interior;
-        playerFrontBumper[0] = frontBumper; playerRearBumper[0] = rearBumper;
-        playerCockpitFrame[0] = cockpitFrame; playerCockpitGlass[0] = cockpitGlass;
-        playerGlassCracks[0] = glassCracks;
-        for (int type = 1; type <= 2; type++) {
-            Builder variantWindows = buildVariantWindows(type);
-            Builder variantTrim = buildVariantTrim(type);
+        for (int type = 0; type < VCOUNT; type++) {
+            int style = VehicleCatalog.styleOf(type);
+            Builder variantWindows = style == 0 ? buildWindows() : buildVariantWindows(style);
+            Builder variantTrim = style == 0 ? buildTrim() : buildVariantTrim(style);
             playerWindows[type] = variantWindows.upload(gl, false);
             playerTrim[type] = variantTrim.upload(gl, false);
+            playerCockpitTrim[type] = playerTrim[type];
             buildPlayerPanelAccessories(type, variantWindows, variantTrim);
             playerInterior[type] = buildInterior(type, false).upload(gl, false);
             playerCockpitInterior[type] = buildInterior(type, true).upload(gl, false);
-            playerFrontBumper[type] = buildVariantBumper(type, true).upload(gl, false);
-            playerRearBumper[type] = buildVariantBumper(type, false).upload(gl, false);
-            playerCockpitFrame[type] = buildVariantCockpitFrame(type).upload(gl, false);
-            playerCockpitGlass[type] = buildVariantCockpitGlass(type).upload(gl, false);
-            playerGlassCracks[type] = buildVariantGlassCracks(type).upload(gl, false);
-        }
-        for (int type = 0; type < 3; type++) {
+            playerFrontBumper[type] = (style == 0 ? buildBumper(true) : buildVariantBumper(style, true)).upload(gl, false);
+            playerRearBumper[type] = (style == 0 ? buildBumper(false) : buildVariantBumper(style, false)).upload(gl, false);
+            playerFrontBumperPaint[type] = null;
+            playerRearBumperPaint[type] = null;
+            playerCockpitFrame[type] = (style == 0 ? buildCockpitFrame() : buildVariantCockpitFrame(style)).upload(gl, false);
+            playerCockpitGlass[type] = (style == 0 ? buildCockpitGlass() : buildVariantCockpitGlass(style)).upload(gl, false);
+            playerGlassCracks[type] = (style == 0 ? buildGlassCracks() : buildVariantGlassCracks(style)).upload(gl, false);
+            playerWheels[type] = (style == 0 ? buildWheel() : buildVariantWheel(style)).upload(gl, false);
             for (int side = 0; side < 2; side++) {
                 playerCockpitSideMirrorHousing[type][side] =
                         buildCockpitSideMirrorHousing(type, side == 0 ? -1f : 1f).upload(gl, false);
             }
-            playerBrakeLights[type] = buildBrakeLights(type).upload(gl, false);
-            playerRunningTailLights[type] = buildRunningTailLights(type).upload(gl, false);
+            playerBrakeLights[type] = buildBrakeLights(style).upload(gl, false);
+            playerRunningTailLights[type] = buildRunningTailLights(style).upload(gl, false);
             playerInstrumentBacklight[type] = buildInstrumentBacklight(type).upload(gl, false);
-            trafficScars[type] = buildTrafficScars(type).upload(gl, false);
+            trafficScars[type] = buildTrafficScars(style).upload(gl, false);
             for (int side = 0; side < 2; side++) {
                 damagedHeadlights[type][side] =
-                        buildDamagedHeadlight(type, side == 0 ? -1f : 1f).upload(gl, false);
+                        buildDamagedHeadlight(style, side == 0 ? -1f : 1f).upload(gl, false);
                 playerLitHeadlights[type][side] =
-                        buildLitHeadlight(type, side == 0 ? -1f : 1f).upload(gl, false);
+                        buildLitHeadlight(style, side == 0 ? -1f : 1f).upload(gl, false);
             }
             for (int panel = 0; panel < 4; panel++)
-                panelScars[type][panel] = buildPanelScars(type, panel).upload(gl, false);
+                panelScars[type][panel] = buildPanelScars(style, panel).upload(gl, false);
             for (int level = 1; level <= 5; level++) {
-                aeroFront[type][level] = buildAeroFront(type, level).upload(gl, false);
-                aeroRear[type][level] = buildAeroRear(type, level).upload(gl, false);
-                turboFront[type][level] = buildTurboFront(type, level).upload(gl, false);
-                turboRear[type][level] = buildTurboRear(type, level).upload(gl, false);
-                wheelUpgradeTrim[type][level] = buildWheelUpgradeTrim(type, level).upload(gl, false);
-                cabinStructure[type][level] = buildCabinStructure(type, level).upload(gl, false);
+                aeroFront[type][level] = buildAeroFront(style, level).upload(gl, false);
+                aeroRear[type][level] = buildAeroRear(style, level).upload(gl, false);
+                turboFront[type][level] = buildTurboFront(style, level).upload(gl, false);
+                turboRear[type][level] = buildTurboRear(style, level).upload(gl, false);
+                wheelUpgradeTrim[type][level] = buildWheelUpgradeTrim(style, level).upload(gl, false);
+                cabinStructure[type][level] = buildCabinStructure(style, level).upload(gl, false);
             }
         }
+        windows = playerWindows[0];
+        trim = playerTrim[0];
+        interior = playerInterior[0];
+        wheel = playerWheels[0];
+        frontBumper = playerFrontBumper[0];
+        rearBumper = playerRearBumper[0];
+        cockpitFrame = playerCockpitFrame[0];
+        cockpitGlass = playerCockpitGlass[0];
+        glassCracks = playerGlassCracks[0];
+        surfaceReady = true;
+        applyPendingFlexbodyPacks();
         skidMesh = new EffectMesh(gl, MAX_SKIDS * 6);
         particleMesh = new EffectMesh(gl, MAX_PARTICLES * 6);
         weatherMesh = new EffectMesh(gl, MAX_WEATHER_QUADS * 6);
@@ -688,31 +701,33 @@ public final class GameRenderer {
     }
 
     private static float panelCenterX(int type, int region) {
+        int style = VehicleCatalog.styleOf(type);
         if (region < BodyPanelRegion.LEFT_DOOR) return 0f;
         float side = region == BodyPanelRegion.LEFT_DOOR ? -1f : 1f;
-        return side * (type == 1 ? .97f : type == 2 ? .93f : .91f);
+        return side * (style == 1 ? .97f : style == 2 ? .93f : .91f);
     }
 
     private static float panelCenterY(int type, int region) {
+        int style = VehicleCatalog.styleOf(type);
         if (region == BodyPanelRegion.HOOD)
-            return type == 1 ? 1.05f : type == 2 ? .93f : 1.02f;
+            return style == 1 ? 1.05f : style == 2 ? .93f : 1.02f;
         if (region == BodyPanelRegion.TRUNK)
-            return type == 1 || type == 2 ? .91f : 1.02f;
-        return type == 1 ? .78f : type == 2 ? .70f : .76f;
+            return style == 1 || style == 2 ? .91f : 1.02f;
+        return style == 1 ? .78f : style == 2 ? .70f : .76f;
     }
 
     private static float panelCenterZ(int type, int region) {
-        if (region == BodyPanelRegion.HOOD) return type == 1 ? -1.82f : -1.72f;
-        if (region == BodyPanelRegion.TRUNK) return type == 1 ? 2.56f : 1.72f;
-        return type == 1 ? -.16f : 0f;
+        int style = VehicleCatalog.styleOf(type);
+        if (region == BodyPanelRegion.HOOD) return style == 1 ? -1.82f : -1.72f;
+        if (region == BodyPanelRegion.TRUNK) return style == 1 ? 2.56f : 1.72f;
+        return style == 1 ? -.16f : 0f;
     }
 
     private static int trimPanelRegion(int type, float x, float y, float z) {
         int region = BodyPanelRegion.at(type, x, y, z);
         if (region != BodyPanelRegion.NONE) return region;
-        // Mirrors and the upper belt strip follow the doors even when their
-        // centroids sit just above the painted shell's cutout boundary.
-        float rear = type == 1 ? .57f : type == 2 ? .63f : 1.04f;
+        int style = VehicleCatalog.styleOf(type);
+        float rear = style == 1 ? .57f : style == 2 ? .63f : 1.04f;
         if (Math.abs(x) > .84f && z > -.88f && z < rear
                 && y > .68f && y < 1.29f)
             return x < 0f ? BodyPanelRegion.LEFT_DOOR : BodyPanelRegion.RIGHT_DOOR;
@@ -725,7 +740,234 @@ public final class GameRenderer {
         gl.glViewport(0, 0, this.width, this.height);
     }
 
+    /** Queues a parsed binary .ivmesh flexbody car pack for upload on the GL thread. */
+    public void queueFlexbodyPack(int type, FlexbodyMeshLoader.Pack pack) {
+        if (type < 0 || type >= VCOUNT || pack == null) return;
+        synchronized (flexbodyLock) {
+            pendingFlexbodyPacks[type] = pack;
+        }
+    }
+
+    public boolean isFlexbodyLoaded(int type) {
+        return type >= 0 && type < VCOUNT && hasFlexbody[type];
+    }
+
+    private void applyPendingFlexbodyPacks() {
+        if (!surfaceReady) return;
+        for (int type = 0; type < VCOUNT; type++) {
+            FlexbodyMeshLoader.Pack pack;
+            synchronized (flexbodyLock) {
+                pack = pendingFlexbodyPacks[type];
+                pendingFlexbodyPacks[type] = null;
+            }
+            if (pack != null) installFlexbodyPackOnGl(type, pack);
+        }
+    }
+
+    private void installFlexbodyPackOnGl(int type, FlexbodyMeshLoader.Pack pack) {
+        VehicleCatalog.Entry entry = VehicleCatalog.get(type);
+        float[] rawPaint = pack.sectionVertices[FlexbodyMeshLoader.SEC_BODY_PAINT];
+        byte[] rawPaintReg = pack.sectionRegions[FlexbodyMeshLoader.SEC_BODY_PAINT];
+        float[] rawTrim = pack.sectionVertices[FlexbodyMeshLoader.SEC_TRIM];
+        byte[] rawTrimReg = pack.sectionRegions[FlexbodyMeshLoader.SEC_TRIM];
+        float[] rawGlass = pack.sectionVertices[FlexbodyMeshLoader.SEC_GLASS];
+        byte[] rawGlassReg = pack.sectionRegions[FlexbodyMeshLoader.SEC_GLASS];
+        float[] rawHead = pack.sectionVertices[FlexbodyMeshLoader.SEC_HEADLIGHTS];
+        float[] rawTail = pack.sectionVertices[FlexbodyMeshLoader.SEC_BRAKELIGHTS];
+        float[] rawWheel = pack.sectionVertices[FlexbodyMeshLoader.SEC_WHEEL];
+        float[] rawInt = pack.sectionVertices[FlexbodyMeshLoader.SEC_INTERIOR];
+
+        if (rawPaint == null || rawPaint.length == 0) return;
+
+        // 1. Main deformable paint shell (excluding detachable front/rear bumpers)
+        byte[][] shellRegHolder = new byte[1][];
+        float[] shellVerts = FlexbodyMeshLoader.filterShellWithoutBumpers(rawPaint, rawPaintReg, shellRegHolder);
+        Mesh newBody = uploadFloatArray(shellVerts, true);
+        newBody.panelRegions = shellRegHolder[0];
+        newBody.smoothFlexbody = true;
+
+        // 2. Cockpit-visible deformable front hood & fenders (strictly ahead of windshield sill)
+        byte[][] cockpitRegHolder = new byte[1][];
+        float cockpitMaxZ = CockpitSightline.windshieldSillZ(type) + 0.04f;
+        float cockpitMaxY = entry.windshieldTopY - 0.14f;
+        float[] cockpitPaintVerts = FlexbodyMeshLoader.filterCockpitFront(
+                rawPaint, rawPaintReg, cockpitMaxZ, cockpitMaxY, cockpitRegHolder);
+        Mesh newCockpitBody = uploadFloatArray(cockpitPaintVerts, true);
+        newCockpitBody.panelRegions = cockpitRegHolder[0];
+        newCockpitBody.smoothFlexbody = true;
+
+        // Replace dynamic player bodies & static traffic shell
+        disposeIfNonNull(playerBodies[type]);
+        disposeIfNonNull(playerCockpitBodies[type]);
+        disposeIfNonNull(trafficBodies[type]);
+        playerBodies[type] = newBody;
+        playerCockpitBodies[type] = newCockpitBody;
+        trafficBodies[type] = uploadFloatArray(rawPaint, false);
+
+        // 3. Detached painted panels (hood, trunk/hatch, left door, right door)
+        for (int region = 0; region < 4; region++) {
+            float cx = panelCenterX(type, region);
+            float cy = panelCenterY(type, region);
+            float cz = panelCenterZ(type, region);
+            float[] pVerts = FlexbodyMeshLoader.filterByRegion(rawPaint, rawPaintReg, region, true, cx, cy, cz);
+            disposeIfNonNull(detachedPanels[type][region]);
+            detachedPanels[type][region] = uploadFloatArray(pVerts, false);
+        }
+
+        // 4. Exterior trim (split into fixed + per-panel + cockpit-safe front trim)
+        byte[][] trimShellReg = new byte[1][];
+        float[] trimShell = FlexbodyMeshLoader.filterShellWithoutBumpers(rawTrim, rawTrimReg, trimShellReg);
+        if (playerCockpitTrim[type] != null && playerCockpitTrim[type] != playerTrim[type]) {
+            playerCockpitTrim[type].dispose(gl);
+        }
+        disposeIfNonNull(playerTrim[type]);
+        disposeIfNonNull(playerTrimFixed[type]);
+        playerTrim[type] = uploadFloatArray(trimShell, false);
+        playerTrimFixed[type] = uploadFloatArray(
+                FlexbodyMeshLoader.filterByRegion(trimShell, trimShellReg[0], FlexbodyMeshLoader.REG_FIXED, false, 0, 0, 0), false);
+        byte[][] cockpitTrimReg = new byte[1][];
+        float[] cockpitTrimVerts = FlexbodyMeshLoader.filterCockpitFront(
+                rawTrim, rawTrimReg, cockpitMaxZ, cockpitMaxY, cockpitTrimReg);
+        playerCockpitTrim[type] = uploadFloatArray(cockpitTrimVerts, false);
+        for (int region = 0; region < 4; region++) {
+            float cx = panelCenterX(type, region);
+            float cy = panelCenterY(type, region);
+            float cz = panelCenterZ(type, region);
+            disposeIfNonNull(playerPanelTrim[type][region]);
+            disposeIfNonNull(detachedPanelTrim[type][region]);
+            playerPanelTrim[type][region] = uploadFloatArray(
+                    FlexbodyMeshLoader.filterByRegion(trimShell, trimShellReg[0], region, false, 0, 0, 0), false);
+            detachedPanelTrim[type][region] = uploadFloatArray(
+                    FlexbodyMeshLoader.filterByRegion(trimShell, trimShellReg[0], region, true, cx, cy, cz), false);
+        }
+
+        // 5. Detachable front & rear bumpers (painted fascia + unpainted trim)
+        float[] fbPaint = FlexbodyMeshLoader.filterByRegion(rawPaint, rawPaintReg, FlexbodyMeshLoader.REG_FRONT_BUMPER, false, 0, 0, 0);
+        float[] fbTrim = FlexbodyMeshLoader.filterByRegion(rawTrim, rawTrimReg, FlexbodyMeshLoader.REG_FRONT_BUMPER, false, 0, 0, 0);
+        float[] rbPaint = FlexbodyMeshLoader.filterByRegion(rawPaint, rawPaintReg, FlexbodyMeshLoader.REG_REAR_BUMPER, false, 0, 0, 0);
+        float[] rbTrim = FlexbodyMeshLoader.filterByRegion(rawTrim, rawTrimReg, FlexbodyMeshLoader.REG_REAR_BUMPER, false, 0, 0, 0);
+        disposeIfNonNull(playerFrontBumper[type]);
+        disposeIfNonNull(playerRearBumper[type]);
+        disposeIfNonNull(playerFrontBumperPaint[type]);
+        disposeIfNonNull(playerRearBumperPaint[type]);
+        playerFrontBumper[type] = uploadFloatArray(fbTrim, false);
+        playerRearBumper[type] = uploadFloatArray(rbTrim, false);
+        playerFrontBumperPaint[type] = uploadFloatArray(fbPaint, false);
+        playerRearBumperPaint[type] = uploadFloatArray(rbPaint, false);
+
+        // 6. Exterior glass (fixed windshield/rear + door glass)
+        if (rawGlass != null && rawGlass.length > 0) {
+            disposeIfNonNull(playerWindows[type]);
+            disposeIfNonNull(playerWindowFixed[type]);
+            playerWindows[type] = uploadFloatArray(rawGlass, false);
+            playerWindowFixed[type] = uploadFloatArray(
+                    FlexbodyMeshLoader.filterByRegion(rawGlass, rawGlassReg, FlexbodyMeshLoader.REG_FIXED, false, 0, 0, 0), false);
+            for (int region = 0; region < 4; region++) {
+                float cx = panelCenterX(type, region);
+                float cy = panelCenterY(type, region);
+                float cz = panelCenterZ(type, region);
+                disposeIfNonNull(playerDoorGlass[type][region]);
+                disposeIfNonNull(detachedPanelGlass[type][region]);
+                playerDoorGlass[type][region] = uploadFloatArray(
+                        FlexbodyMeshLoader.filterByRegion(rawGlass, rawGlassReg, region, false, 0, 0, 0), false);
+                detachedPanelGlass[type][region] = uploadFloatArray(
+                        FlexbodyMeshLoader.filterByRegion(rawGlass, rawGlassReg, region, true, cx, cy, cz), false);
+            }
+        }
+
+        // 7. Wheel mesh & exact wheel arch anchors
+        if (rawWheel != null && rawWheel.length > 0) {
+            disposeIfNonNull(playerWheels[type]);
+            playerWheels[type] = uploadFloatArray(rawWheel, false);
+        }
+        flexbodyWheelTrackX[type] = pack.wheelTrackX > 0.4f ? pack.wheelTrackX : entry.wheelTrackX;
+        flexbodyFrontWheelZ[type] = pack.frontWheelZ < -0.5f ? pack.frontWheelZ : entry.frontWheelZ;
+        flexbodyRearWheelZ[type] = pack.rearWheelZ > 0.5f ? pack.rearWheelZ : entry.rearWheelZ;
+
+        // 8. Exterior-visible interior (keep our detailed playerCockpitInterior[type] for cockpit camera!)
+        if (rawInt != null && rawInt.length > 0) {
+            disposeIfNonNull(playerInterior[type]);
+            playerInterior[type] = uploadFloatArray(rawInt, false);
+        }
+
+        // 9. Headlights & taillights (replace if present in pack)
+        if (rawHead != null && rawHead.length > 0) {
+            float[] leftHead = filterSideX(rawHead, -1);
+            float[] rightHead = filterSideX(rawHead, 1);
+            disposeIfNonNull(playerLitHeadlights[type][0]);
+            disposeIfNonNull(playerLitHeadlights[type][1]);
+            playerLitHeadlights[type][0] = uploadFloatArray(leftHead, false);
+            playerLitHeadlights[type][1] = uploadFloatArray(rightHead, false);
+        }
+        if (rawTail != null && rawTail.length > 0) {
+            disposeIfNonNull(playerBrakeLights[type]);
+            disposeIfNonNull(playerRunningTailLights[type]);
+            playerBrakeLights[type] = uploadFloatArray(rawTail, false);
+            playerRunningTailLights[type] = uploadFloatArray(rawTail, false);
+        }
+
+        hasFlexbody[type] = true;
+        // Invalidate cached remote deformed peers of this type so they upgrade immediately
+        for (int s = 0; s < remoteDeformedBodies.length; s++) {
+            if (remoteDeformedType[s] == type) {
+                if (remoteDeformedBodies[s] != null) remoteDeformedBodies[s].dispose(gl);
+                remoteDeformedBodies[s] = null;
+                remoteDeformedType[s] = -1;
+            }
+        }
+        if (vehicleType == type) {
+            body = playerBodies[type];
+            cockpitBody = playerCockpitBodies[type];
+            renderedImpacts = -1;
+            renderedPanelMask = -1;
+            nodeStateValid = false;
+        }
+    }
+
+    private void disposeIfNonNull(Mesh mesh) {
+        if (mesh != null) mesh.dispose(gl);
+    }
+
+    private Mesh uploadFloatArray(float[] verts, boolean dynamic) {
+        Mesh mesh = new Mesh(verts == null ? new float[0] : verts, dynamic);
+        if (mesh.count == 0) return mesh;
+        mesh.vao = gl.glGenVertexArray();
+        gl.glBindVertexArray(mesh.vao);
+        mesh.vbo = gl.glGenBuffer();
+        gl.glBindBuffer(GlApi.GL_ARRAY_BUFFER, mesh.vbo);
+        gl.glBufferDataFloats(GlApi.GL_ARRAY_BUFFER, verts, verts.length,
+                dynamic ? GlApi.GL_DYNAMIC_DRAW : GlApi.GL_STATIC_DRAW);
+        gl.glEnableVertexAttribArray(0); gl.glVertexAttribPointer(0, 3, GlApi.GL_FLOAT, false, BYTES, 0);
+        gl.glEnableVertexAttribArray(1); gl.glVertexAttribPointer(1, 3, GlApi.GL_FLOAT, false, BYTES, 3 * 4);
+        gl.glEnableVertexAttribArray(2); gl.glVertexAttribPointer(2, 4, GlApi.GL_FLOAT, false, BYTES, 6 * 4);
+        gl.glEnableVertexAttribArray(3); gl.glVertexAttribPointer(3, 1, GlApi.GL_FLOAT, false, BYTES, 10 * 4);
+        gl.glBindVertexArray(0);
+        return mesh;
+    }
+
+    private static float[] filterSideX(float[] verts, int sideSign) {
+        int triCount = verts.length / (3 * STRIDE);
+        int keep = 0;
+        for (int t = 0; t < triCount; t++) {
+            int i = t * 3 * STRIDE;
+            float cx = (verts[i] + verts[i + STRIDE] + verts[i + STRIDE * 2]) / 3f;
+            if ((sideSign < 0 && cx <= 0f) || (sideSign > 0 && cx > 0f)) keep++;
+        }
+        float[] out = new float[keep * 3 * STRIDE];
+        int o = 0;
+        for (int t = 0; t < triCount; t++) {
+            int i = t * 3 * STRIDE;
+            float cx = (verts[i] + verts[i + STRIDE] + verts[i + STRIDE * 2]) / 3f;
+            if ((sideSign < 0 && cx <= 0f) || (sideSign > 0 && cx > 0f)) {
+                System.arraycopy(verts, i, out, o, 3 * STRIDE);
+                o += 3 * STRIDE;
+            }
+        }
+        return out;
+    }
+
     public void onDrawFrame() {
+        applyPendingFlexbodyPacks();
         long now = externalFrameTimeNanos != 0L ? externalFrameTimeNanos : System.nanoTime();
         float dt = previousFrameNanos == 0 ? 0.016f
                 : Math.min(0.08f, Math.max(0f, (now - previousFrameNanos) * 1e-9f));
@@ -1013,8 +1255,9 @@ public final class GameRenderer {
                                               float headlightLevel, boolean depthOnly) {
         // The cockpit shell keeps the same deformable hood vertices, but omits
         // the roof and B-pillars that otherwise sit across the driver's eye.
+        boolean flex = hasFlexbody[vehicleType];
         draw(cockpitView ? cockpitBody : body, carModel, r, g, b);
-        if (!depthOnly) {
+        if (!depthOnly && !flex) {
             if (!cockpitView && roofDamage > .18f)
                 draw(panelScars[vehicleType][0], carModel, 1f, 1f, 1f);
             if (leftDoorDamage > .18f && !detachedPartActive[Simulation.PART_LEFT_DOOR])
@@ -1024,7 +1267,9 @@ public final class GameRenderer {
             if (trunkDamage > .18f && !detachedPartActive[Simulation.PART_TRUNK])
                 draw(panelScars[vehicleType][3], carModel, 1f, 1f, 1f);
         }
-        if (renderedPanelMask == 0) {
+        if (cockpitView && flex) {
+            draw(playerCockpitTrim[vehicleType], carModel, 1f, 1f, 1f);
+        } else if (renderedPanelMask == 0) {
             draw(playerTrim[vehicleType], carModel, 1f, 1f, 1f);
         } else {
             draw(playerTrimFixed[vehicleType], carModel, 1f, 1f, 1f);
@@ -1033,9 +1278,11 @@ public final class GameRenderer {
                     draw(playerPanelTrim[vehicleType][region], carModel, 1f, 1f, 1f);
         }
         if (!depthOnly) {
-            for (int side = 0; side < 2; side++)
-                if (frontLampBroken(side))
-                    draw(damagedHeadlights[vehicleType][side], carModel, 1f, 1f, 1f);
+            if (!flex) {
+                for (int side = 0; side < 2; side++)
+                    if (frontLampBroken(side))
+                        draw(damagedHeadlights[vehicleType][side], carModel, 1f, 1f, 1f);
+            }
             if (headlightLevel > .01f) {
                 gl.glUniform1f(uLight, weatherLight + 1.7f * headlightLevel);
                 for (int side = 0; side < 2; side++)
@@ -1051,21 +1298,25 @@ public final class GameRenderer {
             System.arraycopy(carModel, 0, model, 0, 16);
             Mat4.translateM(model, 0, 0f, -.15f * frontBumperDamage, -.02f * frontBumperDamage);
             Mat4.rotateM(model, 0, frontBumperDamage * 7f, 1, 0, 0);
+            if (playerFrontBumperPaint[vehicleType] != null)
+                draw(playerFrontBumperPaint[vehicleType], model, r, g, b);
             draw(playerFrontBumper[vehicleType], model, 1f, 1f, 1f);
-            if (aeroLevel > 0 && aeroDamage < .88f)
+            if (!flex && aeroLevel > 0 && aeroDamage < .88f)
                 draw(aeroFront[vehicleType][aeroLevel], model,
                         1f - .42f * aeroDamage, 1f - .42f * aeroDamage, 1f - .42f * aeroDamage);
-            if (turboLevel > 0) draw(turboFront[vehicleType][turboLevel], model, 1f, 1f, 1f);
+            if (!flex && turboLevel > 0) draw(turboFront[vehicleType][turboLevel], model, 1f, 1f, 1f);
         }
         if (rearBumperDamage < .88f && !detachedPartActive[1]) {
             System.arraycopy(carModel, 0, model, 0, 16);
             Mat4.translateM(model, 0, 0f, -.15f * rearBumperDamage, .02f * rearBumperDamage);
             Mat4.rotateM(model, 0, -rearBumperDamage * 7f, 1, 0, 0);
+            if (playerRearBumperPaint[vehicleType] != null)
+                draw(playerRearBumperPaint[vehicleType], model, r, g, b);
             draw(playerRearBumper[vehicleType], model, 1f, 1f, 1f);
-            if (aeroLevel > 0 && aeroDamage < .88f)
+            if (!flex && aeroLevel > 0 && aeroDamage < .88f)
                 draw(aeroRear[vehicleType][aeroLevel], model,
                         1f - .42f * aeroDamage, 1f - .42f * aeroDamage, 1f - .42f * aeroDamage);
-            if (turboLevel > 0) draw(turboRear[vehicleType][turboLevel], model, 1f, 1f, 1f);
+            if (!flex && turboLevel > 0) draw(turboRear[vehicleType][turboLevel], model, 1f, 1f, 1f);
         }
         draw(cockpitView ? playerCockpitInterior[vehicleType]
                 : playerInterior[vehicleType], carModel, 1f, 1f, 1f);
@@ -1126,7 +1377,7 @@ public final class GameRenderer {
             if (replaying) {
                 dirty = snapshotRecorded(replayFrame);
             } else {
-            int requestedType = Math.max(0, Math.min(2, car.vehicleType));
+            int requestedType = VehicleCatalog.clampId(car.vehicleType);
             if (vehicleType != requestedType) {
                 vehicleType = requestedType;
                 body = playerBodies[vehicleType];
@@ -1317,6 +1568,8 @@ public final class GameRenderer {
             panelMask = detachedPanelMask();
             if (panelMask != renderedPanelMask) dirty = true;
             if (body != null && (dirty || renderedImpacts != impacts.size())) {
+                int needed = (body.rest.length / STRIDE) * 3;
+                if (structuralField.length < needed) structuralField = new float[needed + 4096];
                 for (int i = 0, j = 0; i < body.rest.length; i += STRIDE, j += 3) {
                     if (replaying) replayFrame.sampleStructuralDisplacement(car,
                             body.rest[i], body.rest[i + 1] - 1.075f,
@@ -1329,7 +1582,25 @@ public final class GameRenderer {
         }
         if (body != null && (dirty || renderedImpacts != impacts.size())) {
             body.deform(gl, impacts, structuralField, panelMask);
-            cockpitBody.deform(gl, impacts, structuralField, panelMask);
+            if (cockpitBody != null && cockpitBody.rest != null) {
+                if (cockpitBody.sourceVertices == null && cockpitBody.rest.length > 0) {
+                    int cNeeded = (cockpitBody.rest.length / STRIDE) * 3;
+                    float[] cField = new float[cNeeded];
+                    synchronized (simulation) {
+                        for (int i = 0, j = 0; i < cockpitBody.rest.length; i += STRIDE, j += 3) {
+                            if (snapshotIsReplay) replayFrame.sampleStructuralDisplacement(simulation.car,
+                                    cockpitBody.rest[i], cockpitBody.rest[i + 1] - 1.075f,
+                                    cockpitBody.rest[i + 2], cField, j);
+                            else simulation.car.sampleStructuralDisplacement(cockpitBody.rest[i],
+                                    cockpitBody.rest[i + 1] - 1.075f, cockpitBody.rest[i + 2],
+                                    cField, j);
+                        }
+                    }
+                    cockpitBody.deform(gl, impacts, cField, panelMask);
+                } else {
+                    cockpitBody.deform(gl, impacts, structuralField, panelMask);
+                }
+            }
             renderedImpacts = impacts.size();
             renderedPanelMask = panelMask;
         }
@@ -1365,7 +1636,7 @@ public final class GameRenderer {
         gravelWetness = frame.gravelWetness;
         grassWetness = frame.grassWetness;
         asphaltWaterFilm = frame.asphaltWaterFilmMm;
-        int requestedType = Math.max(0, Math.min(2, frame.vehicleType));
+        int requestedType = VehicleCatalog.clampId(frame.vehicleType);
         if (vehicleType != requestedType) {
             vehicleType = requestedType;
             body = playerBodies[vehicleType];
@@ -1585,6 +1856,10 @@ public final class GameRenderer {
     }
 
     private void drawDetachedBumpers() {
+        int paint = paintColor != 0 ? paintColor : PALETTE[Math.floorMod(paintIndex, PALETTE.length)];
+        float r = ((paint >>> 16) & 255) / 255f;
+        float g = ((paint >>> 8) & 255) / 255f;
+        float b = (paint & 255) / 255f;
         for (int i = 0, j = 0; i < 2;
              i++, j += ReplayBuffer.DETACHED_PART_STRIDE) {
             if (!detachedPartActive[i]) continue;
@@ -1592,9 +1867,12 @@ public final class GameRenderer {
             float dz = detachedPartPose[j + 2] - carZ;
             if (dx * dx + dz * dz > 225f * 225f) continue;
             boolean front = i == 0;
-            float localZ = vehicleType == 1 ? (front ? -2.56f : 2.64f)
-                    : front ? -2.50f : 2.50f;
-            float localY = vehicleType == 2 ? .34f : .43f;
+            VehicleCatalog.Entry entry = VehicleCatalog.get(vehicleType);
+            float localZ = hasFlexbody[vehicleType]
+                    ? (front ? -(entry.bodyFrontZ * 0.92f) : (entry.bodyRearZ * 0.92f))
+                    : (VehicleCatalog.styleOf(vehicleType) == VehicleCatalog.STYLE_UTILITY
+                    ? (front ? -2.56f : 2.64f) : (front ? -2.50f : 2.50f));
+            float localY = VehicleCatalog.styleOf(vehicleType) == VehicleCatalog.STYLE_COUPE ? .34f : .43f;
             Mat4.setIdentityM(model, 0);
             Mat4.translateM(model, 0, detachedPartPose[j],
                     detachedPartPose[j + 1], detachedPartPose[j + 2]);
@@ -1602,6 +1880,8 @@ public final class GameRenderer {
             Mat4.rotateM(model, 0, detachedPartPose[j + 4] * DEG, 1, 0, 0);
             Mat4.rotateM(model, 0, detachedPartPose[j + 5] * DEG, 0, 0, 1);
             Mat4.translateM(model, 0, 0f, -localY, -localZ);
+            Mesh bPaint = front ? playerFrontBumperPaint[vehicleType] : playerRearBumperPaint[vehicleType];
+            if (bPaint != null) draw(bPaint, model, r, g, b);
             draw(front ? playerFrontBumper[vehicleType] : playerRearBumper[vehicleType],
                     model, 1f, 1f, 1f);
         }
@@ -1724,12 +2004,18 @@ public final class GameRenderer {
             for (int i = 0; i < 4; i++) {
                 System.arraycopy(trafficModel, 0, wheelModel, 0, 16);
                 float side = (i & 1) == 0 ? -1f : 1f;
-                Mat4.translateM(wheelModel, 0, side * .88f, .39f, i < 2 ? -1.47f : 1.43f);
+                boolean flex = hasFlexbody[npcType];
+                float wx = flex ? flexbodyWheelTrackX[npcType] : .88f;
+                float wy = flex ? .36f : .39f;
+                float wz = flex ? (i < 2 ? flexbodyFrontWheelZ[npcType] : flexbodyRearWheelZ[npcType])
+                        : (i < 2 ? -1.47f : 1.43f);
+                Mat4.translateM(wheelModel, 0, side * wx, wy, wz);
                 if (npc.damage > .55f) Mat4.rotateM(wheelModel, 0,
                         side * (npc.damage - .55f) * 20f, 0, 0, 1);
-                // Forward is local -Z, so a rolling tire turns about -X.
-                Mat4.rotateM(wheelModel, 0,
-                        wheelVisualDegrees(npc.wheelSpin, npcType), 1, 0, 0);
+                if (flex && side > 0f) Mat4.rotateM(wheelModel, 0, 180f, 0, 1, 0);
+                // Forward is local -Z, so a rolling tire turns about -X (reversed when rotated 180Y).
+                float spinDeg = wheelVisualDegrees(npc.wheelSpin, npcType);
+                Mat4.rotateM(wheelModel, 0, (flex && side > 0f) ? -spinDeg : spinDeg, 1, 0, 0);
                 draw(playerWheels[npcType], wheelModel, 1f, 1f, 1f);
             }
         }
@@ -1816,18 +2102,30 @@ public final class GameRenderer {
             if (peer.brakeLight) {
                 draw(playerBrakeLights[peerType], trafficModel, 1f, 1f, 1f);
             }
-            if (peer.damage > .20f) draw(trafficScars[peerType], trafficModel, 1f, 1f, 1f);
+            if (peer.damage > .20f && !hasFlexbody[peerType]) draw(trafficScars[peerType], trafficModel, 1f, 1f, 1f);
             if ((peer.detachedMask & (1 << Simulation.PART_FRONT_BUMPER)) == 0 && peer.damage < .88f) {
+                if (playerFrontBumperPaint[peerType] != null)
+                    draw(playerFrontBumperPaint[peerType], trafficModel,
+                            weathered * ((paint >>> 16) & 255) / 255f,
+                            weathered * ((paint >>> 8) & 255) / 255f,
+                            weathered * (paint & 255) / 255f);
                 draw(playerFrontBumper[peerType], trafficModel, 1f, 1f, 1f);
             }
             if ((peer.detachedMask & (1 << Simulation.PART_REAR_BUMPER)) == 0 && peer.damage < .88f) {
+                if (playerRearBumperPaint[peerType] != null)
+                    draw(playerRearBumperPaint[peerType], trafficModel,
+                            weathered * ((paint >>> 16) & 255) / 255f,
+                            weathered * ((paint >>> 8) & 255) / 255f,
+                            weathered * (paint & 255) / 255f);
                 draw(playerRearBumper[peerType], trafficModel, 1f, 1f, 1f);
             }
             draw(playerInterior[peerType], trafficModel, 1f, 1f, 1f);
-            System.arraycopy(trafficModel, 0, instrumentModel, 0, 16);
-            Mat4.translateM(instrumentModel, 0, -.35f, steeringWheelY(peerType), -.31f);
-            Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
-            draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+            if (!hasFlexbody[peerType]) {
+                System.arraycopy(trafficModel, 0, instrumentModel, 0, 16);
+                Mat4.translateM(instrumentModel, 0, -.35f, steeringWheelY(peerType), -.31f);
+                Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+                draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+            }
             gl.glDepthMask(false);
             if (panelMask == 0) {
                 draw(playerWindows[peerType], trafficModel, 1f, 1f, 1f);
@@ -1845,12 +2143,18 @@ public final class GameRenderer {
                 if ((peer.detachedMask & (1 << (Simulation.PART_FRONT_LEFT_WHEEL + i))) != 0) continue;
                 System.arraycopy(trafficModel, 0, wheelModel, 0, 16);
                 float side = (i & 1) == 0 ? -1f : 1f;
-                Mat4.translateM(wheelModel, 0, side * .88f, .39f, i < 2 ? -1.47f : 1.43f);
+                boolean flex = hasFlexbody[peerType];
+                float wx = flex ? flexbodyWheelTrackX[peerType] : .88f;
+                float wy = flex ? .36f : .39f;
+                float wz = flex ? (i < 2 ? flexbodyFrontWheelZ[peerType] : flexbodyRearWheelZ[peerType])
+                        : (i < 2 ? -1.47f : 1.43f);
+                Mat4.translateM(wheelModel, 0, side * wx, wy, wz);
                 if (i < 2) Mat4.rotateM(wheelModel, 0, -peer.steer * DEG, 0, 1, 0);
                 if (peer.damage > .55f) Mat4.rotateM(wheelModel, 0,
                         side * (peer.damage - .55f) * 20f, 0, 0, 1);
-                Mat4.rotateM(wheelModel, 0,
-                        wheelVisualDegrees(peer.wheelSpin, peerType), 1, 0, 0);
+                if (flex && side > 0f) Mat4.rotateM(wheelModel, 0, 180f, 0, 1, 0);
+                float spinDeg = wheelVisualDegrees(peer.wheelSpin, peerType);
+                Mat4.rotateM(wheelModel, 0, (flex && side > 0f) ? -spinDeg : spinDeg, 1, 0, 0);
                 draw(playerWheels[peerType], wheelModel, 1f, 1f, 1f);
             }
         }
@@ -1933,29 +2237,56 @@ public final class GameRenderer {
 
     /** Each engine's redline plus the ECU upgrade range keeps the needle in scale. */
     private static float tachometerLimit(int type) {
-        return type==1?6700f:type==2?8100f:7700f;
+        switch (VehicleCatalog.clampId(type)) {
+            case 1: return 6700f;
+            case 2: return 8100f;
+            case 3: return 7100f;
+            case 4: return 7900f;
+            case 5: return 8900f;
+            default: return 7700f;
+        }
+    }
+
+    private static float tachometerRedline(int type) {
+        switch (VehicleCatalog.clampId(type)) {
+            case 1: return 6200f;
+            case 2: return 7600f;
+            case 3: return 6600f;
+            case 4: return 7400f;
+            case 5: return 8400f;
+            default: return 7200f;
+        }
     }
 
     private void drawWheel(int i) {
         if (detachedPartActive[i + 2]) return;
         System.arraycopy(carModel, 0, wheelModel, 0, 16);
         float side = (i & 1) == 0 ? -1f : 1f;
-        float z = i < 2 ? -1.47f : 1.43f;
+        boolean flex = hasFlexbody[vehicleType];
+        float wx = flex ? flexbodyWheelTrackX[vehicleType] : .88f;
+        float wz = flex ? (i < 2 ? flexbodyFrontWheelZ[vehicleType] : flexbodyRearWheelZ[vehicleType])
+                : (i < 2 ? -1.47f : 1.43f);
+        float baseY = flex ? .36f : .43f;
         float compression = clamp(suspension[i], 0f, 1f);
-        Mat4.translateM(wheelModel, 0, side * .88f, .43f - .19f * compression, z);
+        Mat4.translateM(wheelModel, 0, side * wx, baseY - .15f * compression, wz);
         if (i < 2) Mat4.rotateM(wheelModel, 0, -visualSteer * DEG, 0, 1, 0);
         // A bent hub visibly leans and wobbles after suspension or wheel damage.
         Mat4.rotateM(wheelModel, 0, side * wheelDamage[i] * 15f, 0, 0, 1);
-        Mat4.rotateM(wheelModel, 0,
-                wheelVisualDegrees(wheelSpin[i], vehicleType), 1, 0, 0);
+        if (flex && side > 0f) Mat4.rotateM(wheelModel, 0, 180f, 0, 1, 0);
+        float spinDeg = wheelVisualDegrees(wheelSpin[i], vehicleType);
+        Mat4.rotateM(wheelModel, 0, (flex && side > 0f) ? -spinDeg : spinDeg, 1, 0, 0);
         draw(playerWheels[vehicleType], wheelModel, 1f, 1f, 1f);
-        if (wheelVisualLevel > 0)
+        if (!flex && wheelVisualLevel > 0)
             draw(wheelUpgradeTrim[vehicleType][wheelVisualLevel], wheelModel, 1f, 1f, 1f);
     }
 
     /** The rendered tire radii differ by body; the contact model uses 0.36 m. */
-    private static float wheelVisualDegrees(float physicsRadians, int type) {
-        float visibleRadius = type == 1 ? .435f : type == 2 ? .405f : .41f;
+    private float wheelVisualDegrees(float physicsRadians, int type) {
+        if (type >= 0 && type < hasFlexbody.length && hasFlexbody[type]) {
+            return -physicsRadians * DEG;
+        }
+        int style = VehicleCatalog.styleOf(type);
+        float visibleRadius = style == 1 ? .435f : style == 2 ? .405f : .41f;
         // Forward is local -Z, so a rolling tire rotates about local -X.
         return -physicsRadians * DEG * (.36f / visibleRadius);
     }
@@ -3285,15 +3616,16 @@ public final class GameRenderer {
         // 3D cockpit mirror glass quads aligned with each vehicle's interior housing.
         float[][] specs = {
                 { 0.00f, 1.575f, -0.599f, 0.122f, 0.0335f }, // Sedan
-                { 0.00f, 1.662f, -0.555f, 0.122f, 0.0335f }, // Pickup
-                {-0.02f, 1.350f, -0.302f, 0.105f, 0.0270f }  // Sports Coupe
+                { 0.00f, 1.662f, -0.555f, 0.122f, 0.0335f }, // Utility
+                {-0.02f, 1.350f, -0.302f, 0.105f, 0.0270f }  // Coupe / GT
         };
-        for (int type = 0; type < 3; type++) {
-            float cx = specs[type][0];
-            float cy = specs[type][1];
-            float z = specs[type][2];
-            float hw = specs[type][3];
-            float hh = specs[type][4];
+        for (int type = 0; type < VCOUNT; type++) {
+            int style = VehicleCatalog.styleOf(type);
+            float cx = specs[style][0];
+            float cy = specs[style][1];
+            float z = specs[style][2];
+            float hw = specs[style][3];
+            float hh = specs[style][4];
             float[] quad = {
                     cx - hw, cy - hh, z, 1f, 0f,
                     cx + hw, cy - hh, z, 0f, 0f,
@@ -3660,7 +3992,10 @@ public final class GameRenderer {
             "albedo*=(1.0-road*(0.24+0.13*puddle));}" +
             "float rawGloss=emissive>0.5?0.05:abs(vGloss);" +
             "float gloss=clamp(rawGloss+road*(0.21+0.40*puddle),0.0,1.0);" +
-            "float spec=pow(max(dot(n,halfVec),0.0),mix(7.0,48.0,gloss))*gloss*0.44;" +
+            "float spec=pow(max(dot(n,halfVec),0.0),mix(7.0,52.0,gloss))*gloss*0.50;" +
+            "float ndv=max(dot(n,viewDir),0.0);" +
+            "float clearcoat=(1.0-isRoad)*smoothstep(0.55,0.95,gloss)*pow(1.0-ndv,3.4)*0.30;" +
+            "vec3 skyRefl=mix(vec3(0.32,0.38,0.46),vec3(0.86,0.92,1.0),clamp(n.y*0.5+0.5,0.0,1.0));" +
             "float beam=0.0;" +
             "if(uHeadlightPower>0.0){vec3 fromLamp=vPosition-uHeadlightOrigin;" +
             "float distanceToLamp=length(fromLamp);" +
@@ -3670,7 +4005,7 @@ public final class GameRenderer {
             "vec3 hemi=mix(vec3(0.41,0.44,0.49),vec3(0.54,0.57,0.61),n.y*0.5+0.5);" +
             "vec3 lit=albedo*uLight*(hemi+0.64*diffuse)" +
             "+albedo*vec3(1.0,0.93,0.78)*beam*1.9" +
-            "+vec3(spec*(uLight*0.56+beam));" +
+            "+vec3(spec*(uLight*0.56+beam))+skyRefl*clearcoat*max(uLight,0.35);" +
             "if(emissive>0.5){float glow=mix(0.48,1.25,1.0-clamp(uLight,0.0,1.0));lit=max(lit,albedo*glow);}" +
             "float fog=smoothstep(uFogEnd*0.47,uFogEnd,viewDist);" +
             "fragColor=vec4(mix(lit,uFogColor,fog),vColor.a);}\n";
@@ -3816,6 +4151,7 @@ public final class GameRenderer {
         final boolean dynamic;
         byte[] panelRegions;
         int[] sourceVertices;
+        boolean smoothFlexbody;
         int vao, vbo;
         Mesh(float[] vertices, boolean dynamic) {
             // Immutable scenery needs only a GPU buffer after upload. Keeping
@@ -3873,19 +4209,46 @@ public final class GameRenderer {
             }
             for (int i = 0, j = 0; i < data.length; i += STRIDE, j += 3) {
                 int source = sourceVertices == null ? j : sourceVertices[i / STRIDE] * 3;
-                data[i] += structural[source];
-                data[i + 1] += structural[source + 1];
-                data[i + 2] += structural[source + 2];
+                if (source + 2 < structural.length) {
+                    // Anti-spiking clamp keeps imported flexbody meshes crumpled instead of exploding
+                    data[i] += clamp(structural[source], -.58f, .58f);
+                    data[i + 1] += clamp(structural[source + 1], -.58f, .58f);
+                    data[i + 2] += clamp(structural[source + 2], -.58f, .58f);
+                }
             }
             for (int i = 0; i < data.length; i += STRIDE * 3) {
-                float ax = data[i + STRIDE] - data[i], ay = data[i + STRIDE + 1] - data[i + 1], az = data[i + STRIDE + 2] - data[i + 2];
-                float bx = data[i + STRIDE * 2] - data[i], by = data[i + STRIDE * 2 + 1] - data[i + 1], bz = data[i + STRIDE * 2 + 2] - data[i + 2];
-                float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-                float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
-                nx /= length; ny /= length; nz /= length;
-                for (int k = 0; k < 3; k++) {
-                    int j = i + k * STRIDE;
-                    data[j + 3] = nx; data[j + 4] = ny; data[j + 5] = nz;
+                if (smoothFlexbody) {
+                    float move = 0f;
+                    for (int k = 0; k < 3; k++) {
+                        int j = i + k * STRIDE;
+                        float dx = data[j] - rest[j], dy = data[j + 1] - rest[j + 1], dz = data[j + 2] - rest[j + 2];
+                        move = Math.max(move, Math.abs(dx) + Math.abs(dy) + Math.abs(dz));
+                    }
+                    if (move < 0.004f) continue; // Keep pristine smooth curved normals on undamaged panels!
+                    float creaseBlend = clamp((move - 0.004f) / 0.095f, 0f, 0.88f);
+                    float ax = data[i + STRIDE] - data[i], ay = data[i + STRIDE + 1] - data[i + 1], az = data[i + STRIDE + 2] - data[i + 2];
+                    float bx = data[i + STRIDE * 2] - data[i], by = data[i + STRIDE * 2 + 1] - data[i + 1], bz = data[i + STRIDE * 2 + 2] - data[i + 2];
+                    float fnx = ay * bz - az * by, fny = az * bx - ax * bz, fnz = ax * by - ay * bx;
+                    float flen = (float) Math.sqrt(fnx * fnx + fny * fny + fnz * fnz) + 1e-7f;
+                    fnx /= flen; fny /= flen; fnz /= flen;
+                    for (int k = 0; k < 3; k++) {
+                        int j = i + k * STRIDE;
+                        float nx = rest[j + 3] + (fnx - rest[j + 3]) * creaseBlend;
+                        float ny = rest[j + 4] + (fny - rest[j + 4]) * creaseBlend;
+                        float nz = rest[j + 5] + (fnz - rest[j + 5]) * creaseBlend;
+                        float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+                        data[j + 3] = nx / nl; data[j + 4] = ny / nl; data[j + 5] = nz / nl;
+                    }
+                } else {
+                    float ax = data[i + STRIDE] - data[i], ay = data[i + STRIDE + 1] - data[i + 1], az = data[i + STRIDE + 2] - data[i + 2];
+                    float bx = data[i + STRIDE * 2] - data[i], by = data[i + STRIDE * 2 + 1] - data[i + 1], bz = data[i + STRIDE * 2 + 2] - data[i + 2];
+                    float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+                    float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-7f;
+                    nx /= length; ny /= length; nz /= length;
+                    for (int k = 0; k < 3; k++) {
+                        int j = i + k * STRIDE;
+                        data[j + 3] = nx; data[j + 4] = ny; data[j + 5] = nz;
+                    }
                 }
             }
             if (hiddenPanelMask != 0 && panelRegions != null) {
@@ -3909,6 +4272,7 @@ public final class GameRenderer {
         static Mesh cloneDynamic(GlApi gl, Mesh template) {
             Mesh mesh = new Mesh(template.rest, true);
             mesh.panelRegions = template.panelRegions;
+        mesh.smoothFlexbody = template.smoothFlexbody;
             if (template.rest.length == 0) return mesh;
             mesh.vao = gl.glGenVertexArray();
             gl.glBindVertexArray(mesh.vao);
@@ -7125,9 +7489,8 @@ public final class GameRenderer {
                 320f, 10f, 80f, Float.POSITIVE_INFINITY);
         gaugeDial(b, -.255f, gaugeY, -.455f,
                 tachometerLimit(type) / 1000f, .25f, 2f,
-                (type == 1 ? 6200f : type == 2 ? 7600f : 7200f) / 1000f);
-        int accent = type == 2 ? 0xFF78C6DE
-                : type == 1 ? 0xFFE2BD81 : 0xFF89E2D7;
+                tachometerRedline(type) / 1000f);
+        int accent = cockpitAccentColor(type);
         b.box(.285f, 1.17f - drop, -.450f,
                 .114f, .048f, .004f, 0xFF347686, .42f);
         for (int i = 0; i < 4; i++)
@@ -7137,6 +7500,17 @@ public final class GameRenderer {
         b.box(.51f, 1.127f - drop, -.448f,
                 .28f, .006f, .003f, accent, .50f);
         return b;
+    }
+
+    private static int cockpitAccentColor(int type) {
+        switch (VehicleCatalog.clampId(type)) {
+            case 1: return 0xFFE2BD81; // Ridgeline 4x4: rugged warm amber-tan
+            case 2: return 0xFFE63946; // Vortex M4: motorsport crimson
+            case 3: return 0xFFE8A94E; // Stern 300: classic warm gold
+            case 4: return 0xFFEA633F; // Koral 45: retro hot-hatch orange
+            case 5: return 0xFF3E9BFF; // Apex GT: electric sapphire blue
+            default: return 0xFF6CD6DF; // Valley 100: crisp Euro cyan
+        }
     }
 
     private Builder buildVariantGlassCracks(int type) {
@@ -7285,11 +7659,16 @@ public final class GameRenderer {
 
     private Builder buildInterior(int type, boolean cockpitView) {
         Builder b=new Builder();
-        int charcoal=0xFF263237, leather=0xFF354449;
-        int accent=type==2?0xFF74B5C4:type==1?0xFFC9A879:0xFF80C8C7;
+        int style = VehicleCatalog.styleOf(type);
+        int theme = VehicleCatalog.get(type).cockpitTheme;
+        // Bespoke per-car interior material palettes (dash fascia, seats, console trim, accent)
+        int charcoal = theme == 3 ? 0xFF3A2C22 : theme == 5 ? 0xFF151920 : theme == 2 ? 0xFF1B2026 : 0xFF263237;
+        int leather = theme == 3 ? 0xFF7B6348 : theme == 5 ? 0xFF6B232B : theme == 4 ? 0xFF4F575E : theme == 2 ? 0xFF262A32 : 0xFF354449;
+        int trimInlay = theme == 3 ? 0xFF5D381E : theme == 5 ? 0xFF262D38 : theme == 2 ? 0xFF22272F : 0xFF4D5758;
+        int accent = cockpitAccentColor(type);
         float drop=dashboardDrop(type);
-        float floorFront=type==1?-1.13f:type==2?-.99f:-.96f;
-        float floorRear=type==1?.67f:type==2?1.49f:1.06f;
+        float floorFront=style==1?-1.13f:style==2?-.99f:-.96f;
+        float floorRear=style==1?.67f:style==2?1.49f:1.06f;
         // The passenger aperture needs a real floor and footwell. These sit
         // below the sill and leave the hood and road visible through the glass.
         b.box(0,.56f,(floorFront+floorRear)*.5f,1.47f,.07f,
@@ -7317,12 +7696,12 @@ public final class GameRenderer {
         // on the windshield side of the opaque fascia and could not be seen.
         b.box(-.38f,1.35f-drop,-.51f,.51f,.026f,.10f,0xFF151F24,.12f);
         b.box(-.35f,1.18f-drop,-.70f,.09f,.10f,.25f,0xFF172329,.12f);
-        b.box(0,1.00f-drop,-.457f,1.38f,.11f,.030f,0xFF4D5758,.07f);
+        b.box(0,1.00f-drop,-.457f,1.38f,.11f,.030f,trimInlay,theme==3?.44f:.07f);
         float gaugeY=1.265f-drop;
         gaugeDial(b,-.49f,gaugeY,-.457f,320f,10f,80f,Float.POSITIVE_INFINITY);
         gaugeDial(b,-.255f,gaugeY,-.457f,
                 tachometerLimit(type)/1000f,.25f,2f,
-                (type==1?6200f:type==2?7600f:7200f)/1000f);
+                tachometerRedline(type)/1000f);
         // The readout sits within the speed dial and remains readable when
         // the separate HUD speedometer is hidden in cockpit view.
         b.box(-.49f,gaugeY-.035f,-.449f,.056f,.030f,.003f,0xFF07161B,.14f);
@@ -7375,18 +7754,18 @@ public final class GameRenderer {
         b.cylinder(.05f,1.08f,-.39f,.052f,.055f,10,0xFF2B353A,false,.26f);
         for(float z:new float[]{-.17f,-.06f})
             b.cylinder(.05f,.939f,z,.028f,.007f,10,0xFF131C20,false,.10f);
-        b.box(0,.82f,.31f,.23f,.29f,type==1?.78f:type==2?1.12f:1.37f,
+        b.box(0,.82f,.31f,.23f,.29f,style==1?.78f:style==2?1.12f:1.37f,
                 0xFF1B272C,.08f);
-        appendCabinModelDetails(b,type,drop,accent);
+        appendCabinModelDetails(b,style,drop,accent);
         for(float x:new float[]{-.40f,.40f}) {
             appendCabinSeat(b,type,x,false,cockpitView && x < 0f,leather,charcoal);
-            if(type!=1) appendCabinSeat(b,type,x,true,false,leather,charcoal);
+            if(style!=1) appendCabinSeat(b,type,x,true,false,leather,charcoal);
         }
         // Low side trim and armrests frame the driver without filling the windshield.
         for(float side:new float[]{-1f,1f}) {
-            b.box(side*.79f,1.03f,.05f,.085f,.26f,type==1?1.30f:1.56f,
-                    0xFF26343A,.08f);
-            b.box(side*.73f,1.08f,-.06f,.12f,.055f,.51f,0xFF4D5D60,.17f);
+            b.box(side*.79f,1.03f,.05f,.085f,.26f,style==1?1.30f:1.56f,
+                    charcoal,.08f);
+            b.box(side*.73f,1.08f,-.06f,.12f,.055f,.51f,trimInlay,.17f);
             b.box(side*.80f,1.17f,.44f,.045f,.065f,.18f,0xFF9CAEB0,.52f);
             b.box(side*.762f,1.28f,-.31f,.07f,.075f,.76f,
                     0xFF34454A,.12f);

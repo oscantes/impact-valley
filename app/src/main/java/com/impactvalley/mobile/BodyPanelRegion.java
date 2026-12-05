@@ -17,21 +17,20 @@ final class BodyPanelRegion {
      * the roof rails, rocker panels, and the cabin pillars on the main cage.
      */
     static int at(int vehicleType, float x, float y, float z) {
+        int style = VehicleCatalog.styleOf(vehicleType);
         float ax = Math.abs(x);
         if (z > -2.37f && z < -1.16f && ax < .68f && y > .69f)
             return HOOD;
 
-        if (vehicleType == 1) {
-            // The pickup has an open bed, so its rear detachable panel is the
-            // vertical tailgate rather than the floor of that bed.
+        if (style == VehicleCatalog.STYLE_UTILITY) {
             if (z > 2.51f && ax < .83f && y > .60f && y < 1.25f)
                 return TRUNK;
         } else if (z > 1.13f && z < 2.34f && ax < .68f && y > .66f) {
             return TRUNK;
         }
 
-        float doorRear = vehicleType == 1 ? .57f : 1.04f;
-        float doorTop = vehicleType == 2 ? 1.08f : 1.13f;
+        float doorRear = style == VehicleCatalog.STYLE_UTILITY ? .57f : 1.04f;
+        float doorTop = style == VehicleCatalog.STYLE_COUPE ? 1.08f : 1.13f;
         if (z > -1.04f && z < doorRear && ax > .72f
                 && y > .44f && y < doorTop)
             return x < 0f ? LEFT_DOOR : RIGHT_DOOR;
@@ -40,10 +39,12 @@ final class BodyPanelRegion {
 
     /** Side glass follows the detached door; windscreen and rear glass stay. */
     static int sideGlassAt(int vehicleType, float x, float y, float z) {
+        int style = VehicleCatalog.styleOf(vehicleType);
         if (Math.abs(x) < .56f || y < 1.03f || y > 1.77f)
             return NONE;
-        float front = vehicleType == 1 ? -1.02f : -.88f;
-        float rear = vehicleType == 1 ? .58f : vehicleType == 2 ? .61f : .98f;
+        float front = style == VehicleCatalog.STYLE_UTILITY ? -1.02f : -.88f;
+        float rear = style == VehicleCatalog.STYLE_UTILITY ? .58f
+                : style == VehicleCatalog.STYLE_COUPE ? .61f : .98f;
         if (z < front || z > rear)
             return NONE;
         return x < 0f ? LEFT_DOOR : RIGHT_DOOR;

@@ -126,6 +126,16 @@ public final class WebUiCanvas implements UiCanvas {
         jsDrawText(ctx, text, x, y, cssColor(color), cssFont(font, size), cssAlign(align));
     }
 
+    @Override
+    public boolean drawImage(String src, float left, float top, float right, float bottom, float cornerRadius) {
+        if (src == null || src.isEmpty()) return false;
+        float w = right - left;
+        float h = bottom - top;
+        if (w <= 0f || h <= 0f) return false;
+        float r = Math.max(0f, Math.min(cornerRadius, Math.min(w, h) * 0.5f));
+        return jsDrawCachedImage(ctx, src, left, top, w, h, r);
+    }
+
     @JSBody(params = {"ctx", "w", "h"}, script = "ctx.clearRect(0, 0, w, h);")
     private static native void jsClear(JSObject ctx, int w, int h);
 
@@ -211,4 +221,35 @@ public final class WebUiCanvas implements UiCanvas {
                     + "ctx.textBaseline = 'alphabetic'; ctx.fillText(text, x, y);")
     private static native void jsDrawText(JSObject ctx, String text, float x, float y,
                                           String color, String font, String align);
+
+    @JSBody(params = {"ctx", "src", "x", "y", "w", "h", "r"},
+            script = "var cache = window.__ivmImgCache || (window.__ivmImgCache = {});"
+                    + "var entry = cache[src];"
+                    + "if (!entry) {"
+                    + "  var img = new Image();"
+                    + "  entry = { img: img, ready: false, failed: false };"
+                    + "  cache[src] = entry;"
+                    + "  img.onload = function() { entry.ready = true; if (window.__ivmRequestHudRedraw) window.__ivmRequestHudRedraw(); };"
+                    + "  img.onerror = function() { entry.failed = true; };"
+                    + "  img.src = src;"
+                    + "  return false;"
+                    + "}"
+                    + "if (!entry.ready || entry.failed || !entry.img.naturalWidth) return false;"
+                    + "ctx.save();"
+                    + "ctx.beginPath();"
+                    + "ctx.moveTo(x + r, y);"
+                    + "ctx.arcTo(x + w, y, x + w, y + h, r);"
+                    + "ctx.arcTo(x + w, y + h, x, y + h, r);"
+                    + "ctx.arcTo(x, y + h, x, y, r);"
+                    + "ctx.arcTo(x, y, x + w, y, r);"
+                    + "ctx.closePath();"
+                    + "ctx.clip();"
+                    + "var iw = entry.img.naturalWidth, ih = entry.img.naturalHeight;"
+                    + "var scale = Math.max(w / iw, h / ih);"
+                    + "var dw = iw * scale, dh = ih * scale;"
+                    + "ctx.drawImage(entry.img, x + (w - dw) * 0.5, y + (h - dh) * 0.5, dw, dh);"
+                    + "ctx.restore();"
+                    + "return true;")
+    private static native boolean jsDrawCachedImage(JSObject ctx, String src, float x, float y,
+                                                    float w, float h, float r);
 }

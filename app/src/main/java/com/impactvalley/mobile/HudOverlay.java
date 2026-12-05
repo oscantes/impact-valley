@@ -125,24 +125,37 @@ public final class HudOverlay {
             "Better heat control protects sustained power",
             "Faster response and more steering angle"
     };
-    private static final String[] VEHICLE_NAMES = { "SEDAN", "PICKUP", "SPORTS COUPE" };
-    private static final String[] VEHICLE_ROLES = { "BALANCED", "UTILITY", "PERFORMANCE" };
+    private static final String[] VEHICLE_NAMES = {
+            "VALLEY 100", "RIDGELINE 4X4", "VORTEX M4",
+            "STERN 300", "KORAL 45", "APEX GT"
+    };
+    private static final String[] VEHICLE_ROLES = {
+            "EURO SEDAN", "OFF-ROAD 4X4", "SPORT COUPE",
+            "CLASSIC RWD", "HOT HATCH", "SUPERCAR"
+    };
     private static final String[] COMPASS_POINTS = {
             "N", "NE", "E", "SE", "S", "SW", "W", "NW"
     };
     private static final String[] VEHICLE_FULL_NAMES = {
-            "VALLEY SEDAN", "RIDGELINE PICKUP", "VORTEX COUPE"
+            "VALLEY 100 SEDAN", "RIDGELINE 4X4 SUV", "VORTEX M4 COUPE",
+            "STERN 300 CLASSIC", "KORAL 45 HOT HATCH", "APEX GT SUPERCAR"
     };
     private static final String[] VEHICLE_DESCRIPTIONS = {
-            "Balanced road car with independent suspension",
-            "Heavy utility truck built to take harder hits",
-            "Light, quick coupe for top-speed runs"
+            "Balanced Euro sport sedan with crisp turn-in",
+            "Heavy torque-rich 4x4 built for impacts and trails",
+            "Wide-track twin-turbo coupe built for speed & drift",
+            "Plush 80s Euro cruiser with soft travel & long hood",
+            "Featherweight short-wheelbase hatch with snappy turn-in",
+            "Ultra-low aerodynamic GT with 8400 RPM redline"
     };
     /** Comparative showroom bars; in-game physics uses each vehicle's full tuning sheet. */
     private static final float[][] VEHICLE_STATS = {
-            { 0.62f, 0.65f, 0.62f },
-            { 0.44f, 0.49f, 0.83f },
-            { 0.85f, 0.80f, 0.48f }
+            { 0.62f, 0.68f, 0.64f },
+            { 0.48f, 0.52f, 0.88f },
+            { 0.86f, 0.82f, 0.54f },
+            { 0.56f, 0.60f, 0.72f },
+            { 0.58f, 0.76f, 0.44f },
+            { 0.96f, 0.94f, 0.46f }
     };
 
     private static final class MapSpawn {
@@ -945,7 +958,7 @@ public final class HudOverlay {
     public void closeChallenges() { changeScreen(challengesReturnScreen); }
 
     public void setVehicleType(int type) {
-        vehicleType = Math.max(0, Math.min(2, type));
+        vehicleType = VehicleCatalog.clampId(type);
         invalidate();
     }
 
@@ -1446,72 +1459,145 @@ public final class HudOverlay {
                 live ? LIME : MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
+    private static float garageCardLeft(int index) {
+        int col = index % 3;
+        return 120f + col * 333f;
+    }
+
+    private static float garageCardTop(int index) {
+        int row = index / 3;
+        return 282f + row * 254f;
+    }
+
+    private static float garageRightPanelX(float w) {
+        return Math.max(1165f, w - 1080f);
+    }
+
+    private float garagePaintRadius(float rightX) {
+        float spacing = (canvasWidth - 90f - rightX - 140f) * 0.25f;
+        return Math.min(44f, spacing * 0.39f);
+    }
+
+    private float garagePaintX(float rightX, int index) {
+        float panelWidth = canvasWidth - 90f - rightX;
+        return rightX + 70f + index * (panelWidth - 140f) * 0.25f;
+    }
+
     private void drawGarage(UiCanvas canvas) {
-        label(canvas, "GARAGE", 92f, 245f, 68f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
-        round(canvas, 90f, 290f, 1110f, 935f, 32f, PANEL_SOFT);
-        label(canvas, "SELECT VEHICLE", 142f, 323f, 21f, MUTED, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        for (int type = 0; type < VEHICLE_NAMES.length; type++) {
-            float left = 135f + type * 312f;
-            float right = left + 292f;
+        label(canvas, "GARAGE", 92f, 206f, 64f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
+        round(canvas, 404f, 160f, 588f, 202f, 14f, UiCanvas.argb(190, 16, 68, 76));
+        strokeRound(canvas, 404f, 160f, 588f, 202f, 14f, UiCanvas.argb(130, 45, 216, 222), 2f);
+        label(canvas, VehicleCatalog.COUNT + " VEHICLES", 496f, 189f, 21f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+
+        // Left Showroom Gallery Panel (3x2 studio thumbnail grid)
+        round(canvas, 90f, 230f, 1130f, 940f, 30f, PANEL_SOFT);
+        label(canvas, "VEHICLE GALLERY", 122f, 266f, 20f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "CLICK OR USE ARROWS / D-PAD TO SELECT", 1098f, 266f, 16f,
+                UiCanvas.argb(175, 168, 196, 204), faceBold, UiCanvas.ALIGN_RIGHT);
+
+        for (int type = 0; type < VehicleCatalog.COUNT; type++) {
+            VehicleCatalog.Entry entry = VehicleCatalog.get(type);
+            float left = garageCardLeft(type);
+            float top = garageCardTop(type);
+            float right = left + 314f;
+            float bottom = top + 236f;
             boolean selected = vehicleType == type;
-            round(canvas, left, 340f, right, 456f, 17f,
-                    selected ? UiCanvas.argb(222, 20, 85, 93) : PANEL);
-            strokeRound(canvas, left, 340f, right, 456f, 17f,
+
+            round(canvas, left, top, right, bottom, 18f,
+                    selected ? UiCanvas.argb(232, 17, 74, 84) : UiCanvas.argb(215, 13, 21, 28));
+            strokeRound(canvas, left, top, right, bottom, 18f,
                     selected ? CYAN : UiCanvas.argb(92, 91, 139, 148),
                     selected ? 4f : 2f);
-            label(canvas, VEHICLE_NAMES[type], left + 146f, 390f, 27f, WHITE,
-                    faceBold, UiCanvas.ALIGN_CENTER);
-            label(canvas, VEHICLE_ROLES[type], left + 146f, 428f, 19f,
-                    selected ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
-        }
-        label(canvas, VEHICLE_FULL_NAMES[vehicleType], 145f, 518f, 35f, CYAN,
-                faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, VEHICLE_DESCRIPTIONS[vehicleType], 145f, 557f, 22f,
-                WHITE, face, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Each vehicle keeps its own installed upgrade stages.",
-                145f, 591f, 19f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        label(canvas, "COMPARATIVE PERFORMANCE", 145f, 621f, 17f,
-                MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-        float[] stats = VEHICLE_STATS[vehicleType];
-        drawStat(canvas, 145f, 656f, "ACCELERATION", Math.min(1f,
-                stats[0] + 0.018f * (upgradeLevels[0] + upgradeLevels[5])
-                        + 0.012f * (upgradeLevels[6] + upgradeLevels[7]
-                        + upgradeLevels[8])));
-        drawStat(canvas, 145f, 718f, "HANDLING", Math.min(1f,
-                stats[1] + 0.016f * (upgradeLevels[1] + upgradeLevels[2]
-                        + upgradeLevels[11]) + 0.012f * (upgradeLevels[8]
-                        + upgradeLevels[9])));
-        drawStat(canvas, 145f, 780f, "STRUCTURE", Math.min(1f,
-                stats[2] + 0.055f * upgradeLevels[4]));
-        pill(canvas, 145f, 820f, 505f, 900f, "UPGRADE PARTS", false);
-        pill(canvas, 525f, 820f, 900f, 900f, "ASSISTS & TIRE SETUP", false);
 
-        float rightX = Math.max(1200f, canvasWidth - 1120f);
-        round(canvas, rightX, 290f, canvasWidth - 90f, 935f, 32f, PANEL_SOFT);
-        label(canvas, "PAINT", rightX + 54f, 369f, 38f, WHITE, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "Choose an exterior finish", rightX + 54f, 415f, 24f, MUTED,
-                face, UiCanvas.ALIGN_LEFT);
-        float paintRadius = paintCircleRadius(rightX);
-        for (int i = 0; i < 5; i++) {
-            float cx = paintCircleX(rightX, i);
-            float cy = 520f;
-            circle(canvas, cx, cy, paintRadius, palette(i));
-            circleStroke(canvas, cx, cy, paintRadius + 8f, i == paintIndex ? CYAN :
-                    UiCanvas.argb(85, 236, 247, 249), i == paintIndex ? 6f : 2f);
+            // Studio 3D car thumbnail area
+            float imgL = left + 8f, imgT = top + 8f, imgR = right - 8f, imgB = top + 162f;
+            round(canvas, imgL, imgT, imgR, imgB, 12f, UiCanvas.argb(245, 16, 24, 34));
+            boolean drawn = canvas.drawImage(entry.thumbPath, imgL, imgT, imgR, imgB, 12f);
+            if (!drawn) {
+                // Clean vector fallback while thumbnail finishes loading
+                round(canvas, imgL + 36f, imgT + 56f, imgR - 36f, imgB - 34f, 14f,
+                        UiCanvas.argb(180, (entry.previewAccentArgb >>> 16) & 255,
+                                (entry.previewAccentArgb >>> 8) & 255, entry.previewAccentArgb & 255));
+                label(canvas, entry.shortName, (imgL + imgR) * 0.5f, (imgT + imgB) * 0.56f, 20f,
+                        WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+            }
+
+            // Top-right drivetrain badge
+            round(canvas, imgR - 62f, imgT + 8f, imgR - 8f, imgT + 34f, 8f,
+                    UiCanvas.argb(205, 8, 16, 24));
+            strokeRound(canvas, imgR - 62f, imgT + 8f, imgR - 8f, imgT + 34f, 8f,
+                    UiCanvas.argb(130, 45, 216, 222), 1.5f);
+            label(canvas, entry.drivetrain, imgR - 35f, imgT + 27f, 15f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+
+            // Top-left active badge on selected vehicle
+            if (selected) {
+                round(canvas, imgL + 8f, imgT + 8f, imgL + 92f, imgT + 34f, 8f, CYAN);
+                label(canvas, "SELECTED", imgL + 50f, imgT + 26f, 13f,
+                        UiCanvas.rgb(8, 22, 26), faceBold, UiCanvas.ALIGN_CENTER);
+            }
+
+            // Card footer: name & key specs
+            label(canvas, entry.shortName, left + 16f, top + 194f, 24f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, entry.powerHp + " HP  \u2022  " + entry.weightKg + " KG",
+                    left + 16f, top + 220f, 16f, selected ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, VEHICLE_ROLES[type], right - 14f, top + 220f, 14f,
+                    UiCanvas.argb(190, 172, 198, 206), faceBold, UiCanvas.ALIGN_RIGHT);
         }
-        label(canvas, paintName(paintIndex), rightX + 55f, 620f, 29f, WHITE,
-                faceBold, UiCanvas.ALIGN_LEFT);
-        fill(canvas, rightX + 52f, 666f, canvasWidth - 142f, 668f,
-                UiCanvas.argb(95, 144, 171, 181));
-        label(canvas, "TUNE PRESETS", rightX + 54f, 720f, 30f, WHITE, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "Save up to three setups per vehicle and compare test times.",
-                rightX + 54f, 758f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        pill(canvas, rightX + 52f, 816f, canvasWidth - 142f, 900f,
-                "OPEN TUNE PRESETS", false);
+
+        // Selected vehicle tagline + Upgrades / Setup actions under gallery
+        VehicleCatalog.Entry sel = VehicleCatalog.get(vehicleType);
+        label(canvas, sel.tagline, 122f, 814f, 21f, WHITE, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, 120f, 836f, 598f, 914f, "UPGRADE PARTS", false);
+        pill(canvas, 618f, 836f, 1100f, 914f, "VEHICLE SETUP", false);
+
+        // Right Details, Stats, Paint & Presets Panel
+        float rightX = garageRightPanelX(canvasWidth);
+        float panelR = canvasWidth - 90f;
+        round(canvas, rightX, 230f, panelR, 940f, 30f, PANEL_SOFT);
+        label(canvas, sel.fullName, rightX + 42f, 286f, 33f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, sel.category + "  \u2022  " + sel.drivetrain + "  \u2022  "
+                        + sel.powerHp + " HP  \u2022  " + sel.weightKg + " KG",
+                rightX + 42f, 322f, 19f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Each car stores its own upgrades, tune slots, and setup.",
+                rightX + 42f, 354f, 17f, MUTED, face, UiCanvas.ALIGN_LEFT);
+
+        label(canvas, "PERFORMANCE", rightX + 42f, 394f, 17f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        float[] stats = VEHICLE_STATS[vehicleType];
+        float barL = rightX + 195f;
+        float barR = panelR - 42f;
+        drawGarageStat(canvas, rightX + 42f, barL, barR, 434f, "ACCEL", Math.min(1f,
+                stats[0] + 0.018f * (upgradeLevels[0] + upgradeLevels[5])
+                        + 0.012f * (upgradeLevels[6] + upgradeLevels[7] + upgradeLevels[8])));
+        drawGarageStat(canvas, rightX + 42f, barL, barR, 484f, "HANDLING", Math.min(1f,
+                stats[1] + 0.016f * (upgradeLevels[1] + upgradeLevels[2] + upgradeLevels[11])
+                        + 0.012f * (upgradeLevels[8] + upgradeLevels[9])));
+        drawGarageStat(canvas, rightX + 42f, barL, barR, 534f, "STRUCTURE", Math.min(1f,
+                stats[2] + 0.055f * upgradeLevels[4]));
+
+        fill(canvas, rightX + 42f, 566f, panelR - 42f, 568f, UiCanvas.argb(85, 144, 171, 181));
+        label(canvas, "EXTERIOR PAINT", rightX + 42f, 608f, 24f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, paintName(paintIndex), panelR - 42f, 608f, 22f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
+        float paintRadius = garagePaintRadius(rightX);
+        for (int i = 0; i < 5; i++) {
+            float cx = garagePaintX(rightX, i);
+            float cy = 684f;
+            circle(canvas, cx, cy, paintRadius, palette(i));
+            circleStroke(canvas, cx, cy, paintRadius + 7f, i == paintIndex ? CYAN :
+                    UiCanvas.argb(85, 236, 247, 249), i == paintIndex ? 5f : 2f);
+        }
+
+        fill(canvas, rightX + 42f, 756f, panelR - 42f, 758f, UiCanvas.argb(85, 144, 171, 181));
+        label(canvas, "TUNE PRESETS", rightX + 42f, 796f, 24f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Save up to 3 builds & compare proving-ground times.",
+                rightX + 42f, 822f, 17f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        pill(canvas, rightX + 42f, 840f, panelR - 42f, 914f, "OPEN TUNE PRESETS", false);
         pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
+    }
+
+    private void drawGarageStat(UiCanvas canvas, float labelX, float barL, float barR,
+                                float y, String name, float value) {
+        label(canvas, name, labelX, y, 19f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        meter(canvas, barL, y - 19f, barR, value, CYAN);
     }
 
     private void drawPresets(UiCanvas canvas) {
@@ -5774,31 +5860,30 @@ public final class HudOverlay {
                 actions.onDamageRequested();
             }
         } else if (screen == Screen.GARAGE) {
-            float rightX = Math.max(1200f, w - 1120f);
+            float rightX = garageRightPanelX(w);
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
                 menuClick(); closeGarage();
-            } else if (in(x, y, 145f, 820f, 505f, 900f)) {
+            } else if (in(x, y, 120f, 836f, 598f, 914f)) {
                 menuClick(); changeScreen(Screen.UPGRADES);
-            } else if (in(x, y, 525f, 820f, 900f, 900f)) {
+            } else if (in(x, y, 618f, 836f, 1100f, 914f)) {
                 menuClick(); showSetup();
-            } else if (in(x, y, rightX + 52f, 816f, w - 142f, 900f)) {
+            } else if (in(x, y, rightX + 42f, 840f, w - 132f, 914f)) {
                 menuClick(); changeScreen(Screen.PRESETS);
-            }
-            else if (x <= 1110f && y >= 340f && y <= 456f) {
-                for (int type = 0; type < VEHICLE_NAMES.length; type++) {
-                    float left = 135f + type * 312f;
-                    if (in(x, y, left, 340f, left + 292f, 456f) && type != vehicleType) {
+            } else if (x <= 1130f && y >= 275f && y <= 780f) {
+                for (int type = 0; type < VehicleCatalog.COUNT; type++) {
+                    float left = garageCardLeft(type);
+                    float top = garageCardTop(type);
+                    if (in(x, y, left, top, left + 314f, top + 236f) && type != vehicleType) {
                         menuClick();
                         vehicleType = type;
                         actions.onVehicleChanged(type);
                         break;
                     }
                 }
-            }
-            else if (y > 445f && y < 595f) {
+            } else if (x >= rightX && y > 620f && y < 748f) {
+                float pr = garagePaintRadius(rightX);
                 for (int i = 0; i < 5; i++) {
-                    if (distance(x, y, paintCircleX(rightX, i), 520f)
-                            <= paintCircleRadius(rightX) + 16f) {
+                    if (distance(x, y, garagePaintX(rightX, i), 684f) <= pr + 16f) {
                         menuClick();
                         paintIndex = i;
                         actions.onPaintChanged(i);
@@ -6492,20 +6577,21 @@ public final class HudOverlay {
             }
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
         } else if (screen == Screen.GARAGE) {
-            for (int type = 0; type < VEHICLE_NAMES.length; type++) {
-                float left = 135f + type * 312f;
-                addMenuTarget(type, left, 340f, left + 292f, 456f, 17f, false, false);
+            for (int type = 0; type < VehicleCatalog.COUNT; type++) {
+                float left = garageCardLeft(type);
+                float top = garageCardTop(type);
+                addMenuTarget(type, left, top, left + 314f, top + 236f, 18f, false, false);
             }
-            addMenuTarget(20, 145f, 820f, 505f, 900f, 21f, false, false);
-            addMenuTarget(21, 525f, 820f, 900f, 900f, 21f, false, false);
-            float rightX = Math.max(1200f, w - 1120f);
-            float paintRadius = paintCircleRadius(rightX);
+            addMenuTarget(20, 120f, 836f, 598f, 914f, 21f, false, false);
+            addMenuTarget(21, 618f, 836f, 1100f, 914f, 21f, false, false);
+            float rightX = garageRightPanelX(w);
+            float paintRadius = garagePaintRadius(rightX);
             for (int i = 0; i < 5; i++) {
-                float cx = paintCircleX(rightX, i);
-                addMenuTarget(10 + i, cx - paintRadius, 520f - paintRadius,
-                        cx + paintRadius, 520f + paintRadius, paintRadius, true, false);
+                float cx = garagePaintX(rightX, i);
+                addMenuTarget(10 + i, cx - paintRadius, 684f - paintRadius,
+                        cx + paintRadius, 684f + paintRadius, paintRadius, true, false);
             }
-            addMenuTarget(22, rightX + 52f, 816f, w - 142f, 900f, 21f, false, false);
+            addMenuTarget(22, rightX + 42f, 840f, w - 132f, 914f, 21f, false, false);
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
         } else if (screen == Screen.PRESETS) {
             float right = w - 120f;

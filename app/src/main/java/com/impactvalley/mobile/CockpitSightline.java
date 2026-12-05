@@ -5,18 +5,20 @@ final class CockpitSightline {
     private CockpitSightline() {}
 
     static float eyeY(int type) {
-        return type == 1 ? 1.57f : type == 2 ? 1.30f : 1.45f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? 1.57f : s == 2 ? 1.30f : 1.45f;
     }
 
     static float eyeZ() { return .06f; }
 
     static float dashboardDrop(int type) {
-        // The raised instrument hood previously reached into the road view.
-        return type == 1 ? .04f : type == 2 ? .26f : .14f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? .04f : s == 2 ? .26f : .14f;
     }
 
     static float steeringWheelY(int type) {
-        return type == 1 ? 1.14f : type == 2 ? .91f : 1.03f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? 1.14f : s == 2 ? .91f : 1.03f;
     }
 
     static float binnacleTopY(int type) {
@@ -24,10 +26,21 @@ final class CockpitSightline {
     }
 
     static float windshieldSillY(int type) {
-        return type == 1 ? 1.12f : type == 2 ? 1.04f : 1.10f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? 1.12f : s == 2 ? 1.04f : 1.10f;
     }
 
     static float windshieldSillZ(int type) {
-        return type == 1 ? -1.13f : type == 2 ? -.99f : -.98f;
+        int s = VehicleCatalog.styleOf(type);
+        return s == 1 ? -1.13f : s == 2 ? -.99f : -.98f;
+    }
+
+    /** Eye Y adjusted for imported flexbody shells whose real roof height differs from procedural shells. */
+    static float flexbodyEyeY(int type, boolean hasFlexbody) {
+        return hasFlexbody ? VehicleCatalog.get(type).eyeY : eyeY(type);
+    }
+
+    static float flexbodyEyeZ(int type, boolean hasFlexbody) {
+        return hasFlexbody ? VehicleCatalog.get(type).eyeZ : eyeZ();
     }
 }
