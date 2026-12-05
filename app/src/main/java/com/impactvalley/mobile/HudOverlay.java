@@ -36,7 +36,9 @@ public final class HudOverlay {
         void onMenuClick();
         void onMenuClicksChanged(boolean enabled);
         void onQualityChanged(int quality);
+        default void onGraphicsSettingsChanged(GraphicsSettings settings) { }
         void onRearViewMirrorChanged(boolean enabled);
+        default void onSideMirrorsChanged(boolean enabled) { }
         void onAutoWipersChanged(boolean enabled);
         void onPaintChanged(int paint);
         void onControlModeChanged(int mode);
@@ -76,6 +78,7 @@ public final class HudOverlay {
         default void onHudLayoutSaved(boolean telemetry, boolean electronics,
                                       boolean performance, boolean weather,
                                       boolean minimap, boolean mirror,
+                                      boolean sideMirrors,
                                       boolean speedometer, boolean controls,
                                       float minimapWidth, float minimapHeight,
                                       float[] offsetX, float[] offsetY) { }
@@ -247,7 +250,9 @@ public final class HudOverlay {
     public static final int HUD_MIRROR = 5;
     public static final int HUD_SPEEDOMETER = 6;
     public static final int HUD_CONTROLS = 7;
-    public static final int HUD_ELEMENT_COUNT = 8;
+    public static final int HUD_LEFT_MIRROR = 8;
+    public static final int HUD_RIGHT_MIRROR = 9;
+    public static final int HUD_ELEMENT_COUNT = 10;
     private static final float HUD_SNAP_THRESHOLD = 14f;
     private static final float HUD_SNAP_GAP = 12f;
 
@@ -297,6 +302,8 @@ public final class HudOverlay {
     private static final int SETTINGS_TAB_GAMEPAD = 3;
     private static final int SETTINGS_TAB_AUDIO = 4;
     private static final float SETTINGS_CTRL_X = 1140f;
+    private static final float GFX_ROW_TOP = 392f;
+    private static final float GFX_ROW_STEP = 64f;
     private static final float SETTINGS_SLIDER_RIGHT = 2110f;
     private static final float SETTINGS_SLIDER_WIDTH = SETTINGS_SLIDER_RIGHT - SETTINGS_CTRL_X;
 
@@ -309,7 +316,9 @@ public final class HudOverlay {
     private int selectedChallenge;
     private int upgradePage;
     private int quality = 2;
+    private final GraphicsSettings graphicsSettings = new GraphicsSettings();
     private boolean rearViewMirrorEnabled = true;
+    private boolean sideMirrorsEnabled = true;
     private boolean autoWipersEnabled = true;
     private boolean menuClicksEnabled = true;
     private boolean hudShowTelemetry = true;
@@ -327,6 +336,7 @@ public final class HudOverlay {
     private boolean draftHudShowWeather = true;
     private boolean draftHudShowMinimap = true;
     private boolean draftHudShowMirror = true;
+    private boolean draftHudShowSideMirrors = true;
     private boolean draftHudShowSpeedometer = true;
     private boolean draftHudShowControls = true;
     private float draftHudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
@@ -467,6 +477,7 @@ public final class HudOverlay {
                             float sensitivity, float volume, boolean manualGearbox,
                             boolean autoWipersEnabled, boolean menuClicksEnabled) {
         this.quality = Math.max(0, Math.min(2, quality));
+        this.graphicsSettings.applyPreset(this.quality);
         this.paintIndex = Math.max(0, Math.min(4, paintIndex));
         this.controlMode = Math.max(0, Math.min(CONTROLS_GAMEPAD, controlMode));
         this.controlLayout = Math.max(0, Math.min(2, controlLayout));
@@ -479,9 +490,23 @@ public final class HudOverlay {
     }
 
     public int getQuality() { return quality; }
+    public GraphicsSettings getGraphicsSettings() { return new GraphicsSettings(graphicsSettings); }
+    public void setGraphicsSettings(GraphicsSettings settings) {
+        if (settings != null) {
+            this.graphicsSettings.copyFrom(settings);
+            int preset = this.graphicsSettings.matchingPreset();
+            if (preset >= 0) this.quality = preset;
+            invalidate();
+        }
+    }
     public boolean isRearViewMirrorEnabled() { return rearViewMirrorEnabled; }
     public void setRearViewMirrorEnabled(boolean enabled) {
         this.rearViewMirrorEnabled = enabled;
+        invalidate();
+    }
+    public boolean areSideMirrorsEnabled() { return sideMirrorsEnabled; }
+    public void setSideMirrorsEnabled(boolean enabled) {
+        this.sideMirrorsEnabled = enabled;
         invalidate();
     }
     public boolean areAutoWipersEnabled() { return autoWipersEnabled; }
@@ -780,6 +805,7 @@ public final class HudOverlay {
         draftHudShowWeather = hudShowWeather;
         draftHudShowMinimap = hudShowMinimap;
         draftHudShowMirror = rearViewMirrorEnabled;
+        draftHudShowSideMirrors = sideMirrorsEnabled;
         draftHudShowSpeedometer = hudShowSpeedometer;
         draftHudShowControls = hudShowControls;
         draftHudMinimapWidthScale = hudMinimapWidthScale;
@@ -827,6 +853,10 @@ public final class HudOverlay {
     private void syncVirtualMirrorOffset() {
         renderer.virtualMirrorOffsetX = activeHudOffsetX(HUD_MIRROR);
         renderer.virtualMirrorOffsetY = activeHudOffsetY(HUD_MIRROR);
+        renderer.virtualLeftMirrorOffsetX = activeHudOffsetX(HUD_LEFT_MIRROR);
+        renderer.virtualLeftMirrorOffsetY = activeHudOffsetY(HUD_LEFT_MIRROR);
+        renderer.virtualRightMirrorOffsetX = activeHudOffsetX(HUD_RIGHT_MIRROR);
+        renderer.virtualRightMirrorOffsetY = activeHudOffsetY(HUD_RIGHT_MIRROR);
     }
     private void commitHudEditor() {
         hudShowTelemetry = draftHudShowTelemetry;
@@ -835,6 +865,7 @@ public final class HudOverlay {
         hudShowWeather = draftHudShowWeather;
         hudShowMinimap = draftHudShowMinimap;
         rearViewMirrorEnabled = draftHudShowMirror;
+        sideMirrorsEnabled = draftHudShowSideMirrors;
         hudShowSpeedometer = draftHudShowSpeedometer;
         hudShowControls = draftHudShowControls;
         hudMinimapWidthScale = clamp(draftHudMinimapWidthScale, MINIMAP_WIDTH_MIN, MINIMAP_WIDTH_MAX);
@@ -847,7 +878,7 @@ public final class HudOverlay {
         syncVirtualMirrorOffset();
         actions.onHudLayoutSaved(hudShowTelemetry, hudShowElectronics,
                 hudShowPerformance, hudShowWeather,
-                hudShowMinimap, rearViewMirrorEnabled,
+                hudShowMinimap, rearViewMirrorEnabled, sideMirrorsEnabled,
                 hudShowSpeedometer, hudShowControls,
                 hudMinimapWidthScale, hudMinimapHeightScale,
                 hudOffsetX, hudOffsetY);
@@ -1094,6 +1125,10 @@ public final class HudOverlay {
     private static final float VIRTUAL_MIRROR_H = 152f;
     private static final float VIRTUAL_MIRROR_TOP = 112f;
     private static final float VIRTUAL_MIRROR_INSET = 6f;
+    private static final float VIRTUAL_SIDE_MIRROR_W = 224f;
+    private static final float VIRTUAL_SIDE_MIRROR_H = 112f;
+    private static final float VIRTUAL_SIDE_MIRROR_TOP = 132f;
+    private static final float VIRTUAL_SIDE_MIRROR_GAP = 16f;
 
     private static final float LOCAL_MAP_TOP = 112f;
     private static final float LOCAL_MAP_RIGHT_MARGIN = 14f;
@@ -1140,6 +1175,35 @@ public final class HudOverlay {
         float right = cWidth * 0.5f + VIRTUAL_MIRROR_W * 0.5f + offsetX - VIRTUAL_MIRROR_INSET;
         float top = VIRTUAL_MIRROR_TOP + offsetY + VIRTUAL_MIRROR_INSET;
         float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H + offsetY - VIRTUAL_MIRROR_INSET;
+        float pxL = safeL + left * scale;
+        float pxR = safeL + right * scale;
+        float pyT = safeT + top * scale;
+        float pyB = safeT + bottom * scale;
+        outNdc[0] = (pxL / viewW) * 2f - 1f;
+        outNdc[1] = 1f - (pyB / viewH) * 2f;
+        outNdc[2] = (pxR / viewW) * 2f - 1f;
+        outNdc[3] = 1f - (pyT / viewH) * 2f;
+        return true;
+    }
+
+    /** Shared virtual left (side=0) or right (side=1) side-mirror NDC rect [left, bottom, right, top]. */
+    static boolean computeVirtualSideMirrorNdc(int side, int viewW, int viewH,
+                                               int safeL, int safeT, int safeR, int safeB,
+                                               float offsetX, float offsetY,
+                                               float[] outNdc) {
+        float usableW = viewW - safeL - safeR;
+        float usableH = viewH - safeT - safeB;
+        if (usableW <= 0f || usableH <= 0f || viewW <= 0 || viewH <= 0) return false;
+        float scale = Math.min(usableW / 2400f, usableH / 1080f);
+        if (scale <= 0f) return false;
+        float cWidth = usableW / scale;
+        float baseLeft = side == 0
+                ? (cWidth * 0.5f - VIRTUAL_MIRROR_W * 0.5f - VIRTUAL_SIDE_MIRROR_GAP - VIRTUAL_SIDE_MIRROR_W)
+                : (cWidth * 0.5f + VIRTUAL_MIRROR_W * 0.5f + VIRTUAL_SIDE_MIRROR_GAP);
+        float left = baseLeft + offsetX + VIRTUAL_MIRROR_INSET;
+        float right = baseLeft + VIRTUAL_SIDE_MIRROR_W + offsetX - VIRTUAL_MIRROR_INSET;
+        float top = VIRTUAL_SIDE_MIRROR_TOP + offsetY + VIRTUAL_MIRROR_INSET;
+        float bottom = VIRTUAL_SIDE_MIRROR_TOP + VIRTUAL_SIDE_MIRROR_H + offsetY - VIRTUAL_MIRROR_INSET;
         float pxL = safeL + left * scale;
         float pxR = safeL + right * scale;
         float pyT = safeT + top * scale;
@@ -2182,18 +2246,53 @@ public final class HudOverlay {
         float cardR = panelR - 40f;
 
         if (settingsCategory == SETTINGS_TAB_GRAPHICS) {
-            drawSettingCard(canvas, cardL, 406f, cardR, 530f,
-                    "GRAPHICS QUALITY", "Render distance, sky clouds & detail");
-            optionRow(canvas, SETTINGS_CTRL_X, 442f,
-                    new String[]{"LOW", "MEDIUM", "HIGH"}, quality);
+            float y0 = GFX_ROW_TOP;
+            drawCompactSettingCard(canvas, cardL, y0, cardR, y0 + 58f,
+                    "QUALITY PRESET",
+                    graphicsSettings.isCustom()
+                            ? "Custom mix — pick a preset to reset all"
+                            : "Sets all graphics options below");
+            compactOptionRow(canvas, SETTINGS_CTRL_X, y0 + 8f,
+                    GraphicsSettings.THREE_LEVEL_LABELS, graphicsSettings.matchingPreset());
 
-            drawSettingCard(canvas, cardL, 552f, cardR, 676f,
+            float y1 = GFX_ROW_TOP + GFX_ROW_STEP;
+            drawCompactSettingCard(canvas, cardL, y1, cardR, y1 + 58f,
+                    "VIEW DISTANCE", "Fog, terrain horizon, traffic & buildings");
+            compactOptionRow(canvas, SETTINGS_CTRL_X, y1 + 8f,
+                    GraphicsSettings.VIEW_DISTANCE_LABELS, graphicsSettings.viewDistance);
+
+            float y2 = GFX_ROW_TOP + GFX_ROW_STEP * 2f;
+            drawCompactSettingCard(canvas, cardL, y2, cardR, y2 + 58f,
+                    "TERRAIN DETAIL", "Ground mesh density & road surface wear");
+            compactOptionRow(canvas, SETTINGS_CTRL_X, y2 + 8f,
+                    GraphicsSettings.THREE_LEVEL_LABELS, graphicsSettings.terrainDetail);
+
+            float y3 = GFX_ROW_TOP + GFX_ROW_STEP * 3f;
+            drawCompactSettingCard(canvas, cardL, y3, cardR, y3 + 58f,
+                    "WORLD SCENERY", "Trees, street lamps, gantries & props");
+            compactOptionRow(canvas, SETTINGS_CTRL_X, y3 + 8f,
+                    GraphicsSettings.THREE_LEVEL_LABELS, graphicsSettings.worldScenery);
+
+            float y4 = GFX_ROW_TOP + GFX_ROW_STEP * 4f;
+            drawCompactSettingCard(canvas, cardL, y4, cardR, y4 + 58f,
+                    "SKY & WEATHER FX", "Sky clouds, rain density & wheel spray");
+            compactOptionRow(canvas, SETTINGS_CTRL_X, y4 + 8f,
+                    GraphicsSettings.THREE_LEVEL_LABELS, graphicsSettings.skyAndWeather);
+
+            float y5 = GFX_ROW_TOP + GFX_ROW_STEP * 5f;
+            drawCompactSettingCard(canvas, cardL, y5, cardR, y5 + 58f,
                     "REAR-VIEW MIRROR", "Live 3D cockpit & virtual rear camera");
-            optionTwo(canvas, SETTINGS_CTRL_X, 588f, "OFF", "ON", rearViewMirrorEnabled);
+            compactOptionTwo(canvas, SETTINGS_CTRL_X, y5 + 8f, "OFF", "ON", rearViewMirrorEnabled);
 
-            drawSettingCard(canvas, cardL, 698f, cardR, 822f,
+            float y6 = GFX_ROW_TOP + GFX_ROW_STEP * 6f;
+            drawCompactSettingCard(canvas, cardL, y6, cardR, y6 + 58f,
+                    "SIDE MIRRORS", "Live 3D wing mirrors & blind-spot view");
+            compactOptionTwo(canvas, SETTINGS_CTRL_X, y6 + 8f, "OFF", "ON", sideMirrorsEnabled);
+
+            float y7 = GFX_ROW_TOP + GFX_ROW_STEP * 7f;
+            drawCompactSettingCard(canvas, cardL, y7, cardR, y7 + 58f,
                     "AUTO WIPERS", "Clears rain off the cockpit windshield");
-            optionTwo(canvas, SETTINGS_CTRL_X, 734f, "OFF", "ON", autoWipersEnabled);
+            compactOptionTwo(canvas, SETTINGS_CTRL_X, y7 + 8f, "OFF", "ON", autoWipersEnabled);
         } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
             drawSettingCard(canvas, cardL, 406f, cardR, 508f,
                     "STEERING MODE", "Touch buttons, wheel, tilt or gamepad");
@@ -3010,6 +3109,7 @@ public final class HudOverlay {
         boolean showWeather = editing ? draftHudShowWeather : hudShowWeather;
         boolean showMinimap = editing ? draftHudShowMinimap : hudShowMinimap;
         boolean showMirror = editing ? draftHudShowMirror : rearViewMirrorEnabled;
+        boolean showSideMirrors = editing ? draftHudShowSideMirrors : sideMirrorsEnabled;
         boolean showSpeedometer = editing ? draftHudShowSpeedometer : hudShowSpeedometer;
         boolean showControls = editing ? draftHudShowControls : hudShowControls;
         if (showTelemetry) {
@@ -3083,6 +3183,28 @@ public final class HudOverlay {
             drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
                     16f, "REAR-VIEW MIRROR", showMirror, false, dragHudElement == HUD_MIRROR);
         }
+        if (showSideMirrors && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
+            if (editing || renderer.isSideMirrorAttached(0)) {
+                canvas.save();
+                canvas.translate(activeHudOffsetX(HUD_LEFT_MIRROR), activeHudOffsetY(HUD_LEFT_MIRROR));
+                drawVirtualSideMirrorBezel(canvas, w, 0);
+                canvas.restore();
+            }
+            if (editing || renderer.isSideMirrorAttached(1)) {
+                canvas.save();
+                canvas.translate(activeHudOffsetX(HUD_RIGHT_MIRROR), activeHudOffsetY(HUD_RIGHT_MIRROR));
+                drawVirtualSideMirrorBezel(canvas, w, 1);
+                canvas.restore();
+            }
+        }
+        if (editing) {
+            hudActiveRect(HUD_LEFT_MIRROR, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    14f, "LEFT MIRROR", showSideMirrors, true, dragHudElement == HUD_LEFT_MIRROR);
+            hudActiveRect(HUD_RIGHT_MIRROR, tmpHudRect);
+            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                    14f, "RIGHT MIRROR", showSideMirrors, false, dragHudElement == HUD_RIGHT_MIRROR);
+        }
         drawNavigationHud(canvas, w);
         drawChallengeHud(canvas, w);
         if (RoadNetwork.isCircuitMap() && !editing) {
@@ -3152,6 +3274,23 @@ public final class HudOverlay {
                 out[3] = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
                 return;
             }
+            case HUD_LEFT_MIRROR: {
+                float leftL = w * 0.5f - VIRTUAL_MIRROR_W * 0.5f
+                        - VIRTUAL_SIDE_MIRROR_GAP - VIRTUAL_SIDE_MIRROR_W;
+                out[0] = leftL;
+                out[1] = VIRTUAL_SIDE_MIRROR_TOP;
+                out[2] = leftL + VIRTUAL_SIDE_MIRROR_W;
+                out[3] = VIRTUAL_SIDE_MIRROR_TOP + VIRTUAL_SIDE_MIRROR_H;
+                return;
+            }
+            case HUD_RIGHT_MIRROR: {
+                float rightL = w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + VIRTUAL_SIDE_MIRROR_GAP;
+                out[0] = rightL;
+                out[1] = VIRTUAL_SIDE_MIRROR_TOP;
+                out[2] = rightL + VIRTUAL_SIDE_MIRROR_W;
+                out[3] = VIRTUAL_SIDE_MIRROR_TOP + VIRTUAL_SIDE_MIRROR_H;
+                return;
+            }
             case HUD_SPEEDOMETER: {
                 float cx = hudGaugeCenterX(w);
                 float cy = h - 206f;
@@ -3180,7 +3319,7 @@ public final class HudOverlay {
     }
 
     private static boolean hudCheckboxOnLeft(int element) {
-        return element == HUD_MINIMAP || element == HUD_SPEEDOMETER;
+        return element == HUD_MINIMAP || element == HUD_SPEEDOMETER || element == HUD_LEFT_MIRROR;
     }
 
     private void hudCheckboxRect(float l, float t, float r, float b,
@@ -3216,6 +3355,8 @@ public final class HudOverlay {
             case HUD_WEATHER: draftHudShowWeather = !draftHudShowWeather; break;
             case HUD_MINIMAP: draftHudShowMinimap = !draftHudShowMinimap; break;
             case HUD_MIRROR: draftHudShowMirror = !draftHudShowMirror; break;
+            case HUD_LEFT_MIRROR:
+            case HUD_RIGHT_MIRROR: draftHudShowSideMirrors = !draftHudShowSideMirrors; break;
             case HUD_SPEEDOMETER: draftHudShowSpeedometer = !draftHudShowSpeedometer; break;
             case HUD_CONTROLS: draftHudShowControls = !draftHudShowControls; break;
             default: break;
@@ -3316,7 +3457,9 @@ public final class HudOverlay {
         draftHudOffsetY[element] = t - baseT;
         snapGuideX = bestSnapX;
         snapGuideY = bestSnapY;
-        if (element == HUD_MIRROR) syncVirtualMirrorOffset();
+        if (element == HUD_MIRROR || element == HUD_LEFT_MIRROR || element == HUD_RIGHT_MIRROR) {
+            syncVirtualMirrorOffset();
+        }
     }
 
     private float hudGaugeCenterX(float w) {
@@ -4208,18 +4351,52 @@ public final class HudOverlay {
                 faceBold, UiCanvas.ALIGN_CENTER);
     }
 
+    private void drawVirtualSideMirrorBezel(UiCanvas canvas, float width, int side) {
+        float left = side == 0
+                ? (width * 0.5f - VIRTUAL_MIRROR_W * 0.5f - VIRTUAL_SIDE_MIRROR_GAP - VIRTUAL_SIDE_MIRROR_W)
+                : (width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + VIRTUAL_SIDE_MIRROR_GAP);
+        float right = left + VIRTUAL_SIDE_MIRROR_W;
+        float top = VIRTUAL_SIDE_MIRROR_TOP;
+        float bottom = top + VIRTUAL_SIDE_MIRROR_H;
+        strokeRound(canvas, left + 2f, top + 2f, right - 2f, bottom - 2f,
+                12f, UiCanvas.argb(242, 7, 19, 26), 10f);
+        strokeRound(canvas, left - 2.5f, top - 2.5f, right + 2.5f, bottom + 2.5f,
+                14f, UiCanvas.argb(115, 45, 216, 222), 1.6f);
+        float cx = (left + right) * 0.5f;
+        float tagHalf = 42f;
+        round(canvas, cx - tagHalf, top - 8f, cx + tagHalf, top + 8f,
+                7f, UiCanvas.argb(235, 8, 22, 30));
+        strokeRound(canvas, cx - tagHalf, top - 8f, cx + tagHalf, top + 8f,
+                7f, UiCanvas.argb(110, 45, 216, 222), 1.2f);
+        label(canvas, side == 0 ? "L MIRROR" : "R MIRROR", cx, top + 4f, 11f, CYAN,
+                faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private boolean virtualSideMirrorsShowing() {
+        boolean show = screen == Screen.HUD_EDIT ? draftHudShowSideMirrors : sideMirrorsEnabled;
+        return show && renderer.cameraMode != 2 && !renderer.isFreeCameraActive();
+    }
+
     private void drawNavigationHud(UiCanvas canvas, float width) {
         RouteNavigator route = navigator;
         boolean hasActiveRoute = route != null && route.hasRoute();
         if (!hasActiveRoute && navArrivedToastSeconds <= 0f) return;
 
-        float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f;
-        float right = width - LOCAL_MAP_RIGHT_MARGIN - localMapPanelW() - 14f;
-        if (right - left < 316f) {
-            left = right - 316f;
+        float left, right, top, bottom;
+        if (virtualSideMirrorsShowing()) {
+            left = width * 0.5f - 210f;
+            right = width * 0.5f + 210f;
+            top = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H + 12f;
+            bottom = top + 128f;
+        } else {
+            left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f;
+            right = width - LOCAL_MAP_RIGHT_MARGIN - localMapPanelW() - 14f;
+            if (right - left < 316f) {
+                left = right - 316f;
+            }
+            top = VIRTUAL_MIRROR_TOP;
+            bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
         }
-        float top = VIRTUAL_MIRROR_TOP;
-        float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
 
         if (!hasActiveRoute) {
             float fade = clamp(navArrivedToastSeconds / 0.55f, 0f, 1f);
@@ -4702,6 +4879,45 @@ public final class HudOverlay {
                 33f, enabled ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
     }
 
+    private void drawCompactSettingCard(UiCanvas canvas, float l, float t, float r, float b,
+                                        String title, String subtitle) {
+        round(canvas, l, t, r, b, 15f, PANEL);
+        strokeRound(canvas, l, t, r, b, 15f, UiCanvas.argb(65, 118, 155, 166), 1.5f);
+        label(canvas, title, l + 24f, t + 25f, 20.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, subtitle, l + 24f, t + 47f, 14f, MUTED, face, UiCanvas.ALIGN_LEFT);
+    }
+
+    private void compactOptionRow(UiCanvas canvas, float x, float y, String[] labels, int selected) {
+        float step = labels.length == 4 ? 260f : 340f;
+        float width = labels.length == 4 ? 245f : 310f;
+        for (int i = 0; i < labels.length; i++) {
+            float left = x + i * step;
+            float right = left + width;
+            round(canvas, left, y, right, y + 42f, 12f,
+                    i == selected ? UiCanvas.rgb(20, 103, 111) : PANEL);
+            strokeRound(canvas, left, y, right, y + 42f, 12f,
+                    i == selected ? CYAN : UiCanvas.argb(90, 98, 143, 153), 2f);
+            label(canvas, labels[i], (left + right) * 0.5f, y + 28f,
+                    19.5f, i == selected ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        }
+    }
+
+    private void compactOptionTwo(UiCanvas canvas, float x, float y, String first,
+                                  String second, boolean selectedSecond) {
+        for (int i = 0; i < 2; i++) {
+            float left = x + i * 510f;
+            float right = left + 475f;
+            boolean selected = selectedSecond == (i == 1);
+            round(canvas, left, y, right, y + 42f, 12f,
+                    selected ? UiCanvas.rgb(20, 103, 111) : PANEL);
+            strokeRound(canvas, left, y, right, y + 42f, 12f,
+                    selected ? CYAN : UiCanvas.argb(90, 98, 143, 153), 2f);
+            label(canvas, i == 0 ? first : second, (left + right) * .5f,
+                    y + 28f, 19.5f, selected ? WHITE : MUTED,
+                    faceBold, UiCanvas.ALIGN_CENTER);
+        }
+    }
+
     private void optionRow(UiCanvas canvas, float x, float y, String[] labels, int selected) {
         float step = labels.length == 5 ? 208f : labels.length == 4 ? 260f : 340f;
         float width = labels.length == 5 ? 196f : labels.length == 4 ? 245f : 310f;
@@ -4952,9 +5168,19 @@ public final class HudOverlay {
             return;
         }
         if (navigator != null && navigator.hasRoute()) {
-            float navR = mapPanelL - 14f;
-            float navL = Math.min(navR - 316f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f);
-            if (in(x, y, navL, VIRTUAL_MIRROR_TOP, navR, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H)) {
+            float navL, navR, navT, navB;
+            if (virtualSideMirrorsShowing()) {
+                navL = w * 0.5f - 210f;
+                navR = w * 0.5f + 210f;
+                navT = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H + 12f;
+                navB = navT + 128f;
+            } else {
+                navR = mapPanelL - 14f;
+                navL = Math.min(navR - 316f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f);
+                navT = VIRTUAL_MIRROR_TOP;
+                navB = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
+            }
+            if (in(x, y, navL, navT, navR, navB)) {
                 menuClick();
                 actions.onMapRequested();
                 return;
@@ -5073,6 +5299,7 @@ public final class HudOverlay {
                 draftHudShowWeather = true;
                 draftHudShowMinimap = true;
                 draftHudShowMirror = true;
+                draftHudShowSideMirrors = true;
                 draftHudShowSpeedometer = true;
                 draftHudShowControls = true;
                 return;
@@ -5601,29 +5828,72 @@ public final class HudOverlay {
             float cardL = 620f;
             float cardR = w - 130f;
             if (settingsCategory == SETTINGS_TAB_GRAPHICS) {
-                if (between(y, 442f, 494f) && x >= cx && x <= cx + 990f) {
-                    int column = (int) ((x - cx) / 340f);
-                    if (column >= 0 && column < 3 && x <= cx + column * 340f + 310f) {
-                        menuClick();
-                        quality = column;
-                        actions.onQualityChanged(quality);
+                for (int row = 0; row < 8; row++) {
+                    float btnTop = GFX_ROW_TOP + row * GFX_ROW_STEP + 8f;
+                    if (!between(y, btnTop, btnTop + 42f)) continue;
+                    if (row == 0 && x >= cx && x <= cx + 990f) {
+                        int col = (int) ((x - cx) / 340f);
+                        if (col >= 0 && col < 3 && x <= cx + col * 340f + 310f) {
+                            menuClick();
+                            quality = col;
+                            graphicsSettings.applyPreset(col);
+                            actions.onQualityChanged(quality);
+                            actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                        }
+                    } else if (row == 1 && x >= cx && x <= cx + 1025f) {
+                        int col = (int) ((x - cx) / 260f);
+                        if (col >= 0 && col < 4 && x <= cx + col * 260f + 245f) {
+                            menuClick();
+                            graphicsSettings.setViewDistance(col);
+                            actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                        }
+                    } else if (row == 2 && x >= cx && x <= cx + 990f) {
+                        int col = (int) ((x - cx) / 340f);
+                        if (col >= 0 && col < 3 && x <= cx + col * 340f + 310f) {
+                            menuClick();
+                            graphicsSettings.setTerrainDetail(col);
+                            actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                        }
+                    } else if (row == 3 && x >= cx && x <= cx + 990f) {
+                        int col = (int) ((x - cx) / 340f);
+                        if (col >= 0 && col < 3 && x <= cx + col * 340f + 310f) {
+                            menuClick();
+                            graphicsSettings.setWorldScenery(col);
+                            actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                        }
+                    } else if (row == 4 && x >= cx && x <= cx + 990f) {
+                        int col = (int) ((x - cx) / 340f);
+                        if (col >= 0 && col < 3 && x <= cx + col * 340f + 310f) {
+                            menuClick();
+                            graphicsSettings.setSkyAndWeather(col);
+                            actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                        }
+                    } else if (row == 5) {
+                        boolean next = rearViewMirrorEnabled;
+                        if (between(x, cx, cx + 475f)) { menuClick(); next = false; }
+                        else if (between(x, cx + 510f, cx + 985f)) { menuClick(); next = true; }
+                        if (next != rearViewMirrorEnabled) {
+                            rearViewMirrorEnabled = next;
+                            actions.onRearViewMirrorChanged(next);
+                        }
+                    } else if (row == 6) {
+                        boolean next = sideMirrorsEnabled;
+                        if (between(x, cx, cx + 475f)) { menuClick(); next = false; }
+                        else if (between(x, cx + 510f, cx + 985f)) { menuClick(); next = true; }
+                        if (next != sideMirrorsEnabled) {
+                            sideMirrorsEnabled = next;
+                            actions.onSideMirrorsChanged(next);
+                        }
+                    } else if (row == 7) {
+                        boolean next = autoWipersEnabled;
+                        if (between(x, cx, cx + 475f)) { menuClick(); next = false; }
+                        else if (between(x, cx + 510f, cx + 985f)) { menuClick(); next = true; }
+                        if (next != autoWipersEnabled) {
+                            autoWipersEnabled = next;
+                            actions.onAutoWipersChanged(next);
+                        }
                     }
-                } else if (between(y, 588f, 640f)) {
-                    boolean next = rearViewMirrorEnabled;
-                    if (between(x, cx, cx + 475f)) { menuClick(); next = false; }
-                    else if (between(x, cx + 510f, cx + 985f)) { menuClick(); next = true; }
-                    if (next != rearViewMirrorEnabled) {
-                        rearViewMirrorEnabled = next;
-                        actions.onRearViewMirrorChanged(next);
-                    }
-                } else if (between(y, 734f, 786f)) {
-                    boolean next = autoWipersEnabled;
-                    if (between(x, cx, cx + 475f)) { menuClick(); next = false; }
-                    else if (between(x, cx + 510f, cx + 985f)) { menuClick(); next = true; }
-                    if (next != autoWipersEnabled) {
-                        autoWipersEnabled = next;
-                        actions.onAutoWipersChanged(next);
-                    }
+                    break;
                 }
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
                 if (between(y, 431f, 483f) && x >= cx && x <= cx + 1028f) {
@@ -6164,13 +6434,35 @@ public final class HudOverlay {
             float cardL = 620f;
             float cardR = w - 130f;
             if (settingsCategory == SETTINGS_TAB_GRAPHICS) {
+                float b0 = GFX_ROW_TOP + 8f;
                 for (int i = 0; i < 3; i++) {
-                    addMenuTarget(200 + i, cx + i * 340f, 442f, cx + i * 340f + 310f, 494f, 15f, false, false);
+                    addMenuTarget(200 + i, cx + i * 340f, b0, cx + i * 340f + 310f, b0 + 42f, 12f, false, false);
                 }
-                addMenuTarget(210, cx, 588f, cx + 475f, 640f, 15f, false, false);
-                addMenuTarget(211, cx + 510f, 588f, cx + 985f, 640f, 15f, false, false);
-                addMenuTarget(220, cx, 734f, cx + 475f, 786f, 15f, false, false);
-                addMenuTarget(221, cx + 510f, 734f, cx + 985f, 786f, 15f, false, false);
+                float b1 = GFX_ROW_TOP + GFX_ROW_STEP + 8f;
+                for (int i = 0; i < 4; i++) {
+                    addMenuTarget(230 + i, cx + i * 260f, b1, cx + i * 260f + 245f, b1 + 42f, 12f, false, false);
+                }
+                float b2 = GFX_ROW_TOP + GFX_ROW_STEP * 2f + 8f;
+                for (int i = 0; i < 3; i++) {
+                    addMenuTarget(240 + i, cx + i * 340f, b2, cx + i * 340f + 310f, b2 + 42f, 12f, false, false);
+                }
+                float b3 = GFX_ROW_TOP + GFX_ROW_STEP * 3f + 8f;
+                for (int i = 0; i < 3; i++) {
+                    addMenuTarget(250 + i, cx + i * 340f, b3, cx + i * 340f + 310f, b3 + 42f, 12f, false, false);
+                }
+                float b4 = GFX_ROW_TOP + GFX_ROW_STEP * 4f + 8f;
+                for (int i = 0; i < 3; i++) {
+                    addMenuTarget(260 + i, cx + i * 340f, b4, cx + i * 340f + 310f, b4 + 42f, 12f, false, false);
+                }
+                float b5 = GFX_ROW_TOP + GFX_ROW_STEP * 5f + 8f;
+                addMenuTarget(210, cx, b5, cx + 475f, b5 + 42f, 12f, false, false);
+                addMenuTarget(211, cx + 510f, b5, cx + 985f, b5 + 42f, 12f, false, false);
+                float b6 = GFX_ROW_TOP + GFX_ROW_STEP * 6f + 8f;
+                addMenuTarget(215, cx, b6, cx + 475f, b6 + 42f, 12f, false, false);
+                addMenuTarget(216, cx + 510f, b6, cx + 985f, b6 + 42f, 12f, false, false);
+                float b7 = GFX_ROW_TOP + GFX_ROW_STEP * 7f + 8f;
+                addMenuTarget(220, cx, b7, cx + 475f, b7 + 42f, 12f, false, false);
+                addMenuTarget(221, cx + 510f, b7, cx + 985f, b7 + 42f, 12f, false, false);
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
                 for (int i = 0; i < 5; i++) {
                     addMenuTarget(200 + i, cx + i * 208f, 431f, cx + i * 208f + 196f, 483f, 15f, false, false);
@@ -6399,6 +6691,7 @@ public final class HudOverlay {
             else if (id == 5) draftHudShowMirror = !draftHudShowMirror;
             else if (id == 6) draftHudShowSpeedometer = !draftHudShowSpeedometer;
             else if (id == 7) draftHudShowControls = !draftHudShowControls;
+            else if (id == 8 || id == 9) draftHudShowSideMirrors = !draftHudShowSideMirrors;
             else if (id == 20) {
                 draftHudMinimapWidthScale = clamp(
                         Math.round((draftHudMinimapWidthScale - MINIMAP_SIZE_STEP) * 20f) / 20f,
@@ -6430,6 +6723,7 @@ public final class HudOverlay {
                 draftHudShowWeather = true;
                 draftHudShowMinimap = true;
                 draftHudShowMirror = true;
+                draftHudShowSideMirrors = true;
                 draftHudShowSpeedometer = true;
                 draftHudShowControls = true;
             } else if (id == 11) {
@@ -6673,13 +6967,38 @@ public final class HudOverlay {
                 if (id >= 200 && id <= 202) {
                     menuClick();
                     quality = id - 200;
+                    graphicsSettings.applyPreset(quality);
                     actions.onQualityChanged(quality);
+                    actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                } else if (id >= 230 && id <= 233) {
+                    menuClick();
+                    graphicsSettings.setViewDistance(id - 230);
+                    actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                } else if (id >= 240 && id <= 242) {
+                    menuClick();
+                    graphicsSettings.setTerrainDetail(id - 240);
+                    actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                } else if (id >= 250 && id <= 252) {
+                    menuClick();
+                    graphicsSettings.setWorldScenery(id - 250);
+                    actions.onGraphicsSettingsChanged(getGraphicsSettings());
+                } else if (id >= 260 && id <= 262) {
+                    menuClick();
+                    graphicsSettings.setSkyAndWeather(id - 260);
+                    actions.onGraphicsSettingsChanged(getGraphicsSettings());
                 } else if (id == 210 || id == 211) {
                     boolean next = id == 211;
                     menuClick();
                     if (next != rearViewMirrorEnabled) {
                         rearViewMirrorEnabled = next;
                         actions.onRearViewMirrorChanged(next);
+                    }
+                } else if (id == 215 || id == 216) {
+                    boolean next = id == 216;
+                    menuClick();
+                    if (next != sideMirrorsEnabled) {
+                        sideMirrorsEnabled = next;
+                        actions.onSideMirrorsChanged(next);
                     }
                 } else if (id == 220 || id == 221) {
                     boolean next = id == 221;

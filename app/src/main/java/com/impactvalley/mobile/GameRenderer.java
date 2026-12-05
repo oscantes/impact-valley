@@ -40,16 +40,25 @@ public final class GameRenderer {
     private float snapshotInterpolation = 1f;
     private volatile int poseResetGeneration;
     private int appliedPoseResetGeneration;
-    public volatile int quality = 1;
+    public volatile GraphicsSettings graphics = new GraphicsSettings();
+    public volatile int quality = GraphicsSettings.HIGH;
     public volatile int paintIndex = 0;
     /** The controls menu may park the blades even while rain is falling. */
     public volatile boolean autoWipersEnabled = true;
     /** Renders live 3D cockpit mirror and virtual rear-view camera when enabled. */
     public volatile boolean rearViewMirrorEnabled = true;
+    /** Renders live 3D side mirrors (left & right) and virtual side mirrors when enabled. */
+    public volatile boolean sideMirrorsEnabled = true;
     /** Set by HudOverlay while on the driving HUD so the virtual mirror matches its bezel. */
     public volatile boolean virtualMirrorVisible = false;
     public volatile float virtualMirrorOffsetX = 0f;
     public volatile float virtualMirrorOffsetY = 0f;
+    public volatile float virtualLeftMirrorOffsetX = 0f;
+    public volatile float virtualLeftMirrorOffsetY = 0f;
+    public volatile float virtualRightMirrorOffsetX = 0f;
+    public volatile float virtualRightMirrorOffsetY = 0f;
+    private volatile boolean leftSideMirrorAttached = true;
+    private volatile boolean rightSideMirrorAttached = true;
     private volatile int safeLeftPixels, safeTopPixels, safeRightPixels, safeBottomPixels;
     /** Set to a nonzero ARGB value to override paintIndex. */
     public volatile int paintColor = 0;
@@ -58,6 +67,14 @@ public final class GameRenderer {
 
     private static final int MIRROR_WIDTH = 360;
     private static final int MIRROR_HEIGHT = 100;
+    private static final int SIDE_MIRROR_WIDTH = 224;
+    private static final int SIDE_MIRROR_HEIGHT = 112;
+    // { absX, centerY, glassZ, halfW, halfH } for Sedan (0), Pickup (1), Sports Coupe (2).
+    private static final float[][] SIDE_MIRROR_SPECS = {
+            { 0.82f, 1.185f, -0.580f, 0.0725f, 0.0335f },
+            { 0.92f, 1.227f, -0.590f, 0.0750f, 0.0375f },
+            { 0.88f, 1.077f, -0.550f, 0.0750f, 0.0375f }
+    };
 
     private int program, uMvp, uModel, uCamera, uTint, uAlpha, uFog, uFogColor, uLight, uWetness;
     private int uHeadlightOrigin, uHeadlightDirection, uHeadlightPower;
@@ -65,9 +82,15 @@ public final class GameRenderer {
             uSkyPitch, uSkyTime, uSkyLight;
     private int mirrorProgram, uMirrorMvp, uMirrorTex, uMirrorTint;
     private int mirrorFbo, mirrorTex, mirrorDepthRb;
+    private final int[] sideMirrorFbos = new int[2];
+    private final int[] sideMirrorTexs = new int[2];
+    private final int[] sideMirrorDepthRbs = new int[2];
     private int virtualMirrorVao, virtualMirrorVbo;
     private final int[] cockpitMirrorVaos = new int[3];
     private final int[] cockpitMirrorVbos = new int[3];
+    private final int[][] cockpitSideMirrorVaos = new int[3][2];
+    private final int[][] cockpitSideMirrorVbos = new int[3][2];
+    private final float[] sideMirrorModel = new float[16];
     private final float[] mirrorView = new float[16];
     private final float[] mirrorProjection = new float[16];
     private final float[] savedViewProjection = new float[16];
@@ -132,6 +155,7 @@ public final class GameRenderer {
     private final Mesh[] playerCockpitInterior = new Mesh[3];
     private final Mesh[] playerFrontBumper = new Mesh[3], playerRearBumper = new Mesh[3];
     private final Mesh[] playerCockpitFrame = new Mesh[3], playerCockpitGlass = new Mesh[3];
+    private final Mesh[][] playerCockpitSideMirrorHousing = new Mesh[3][2];
     private final Mesh[] playerInstrumentBacklight = new Mesh[3];
     private final Mesh[][] playerLitHeadlights = new Mesh[3][2];
     private final Mesh[] playerRunningTailLights = new Mesh[3];
@@ -151,9 +175,11 @@ public final class GameRenderer {
     private final Mesh[][] wheelUpgradeTrim = new Mesh[3][6], cabinStructure = new Mesh[3][6];
     private int vehicleType = -1;
     private int terrainQuality = -1;
+    private int terrainRadius = -1;
     private int loadedMapId = -1;
     private int highwayDetailsTileZ = Integer.MIN_VALUE;
     private int highwayDetailsQuality = -1;
+    private int highwayDetailsRadius = -1;
     private Mesh frontBumper, rearBumper, glassCracks;
     private Mesh cockpitFrame, cockpitGlass, steeringWheel, gaugeNeedle;
     private final Mesh[] gaugeDigits = new Mesh[10];
@@ -443,6 +469,10 @@ public final class GameRenderer {
         poseResetGeneration++;
     }
 
+    public boolean isSideMirrorAttached(int side) {
+        return side == 0 ? leftSideMirrorAttached : rightSideMirrorAttached;
+    }
+
     /** Shares safe display insets so the virtual mirror aligns pixel-for-pixel with the HUD bezel. */
     public void setSafeInsets(int left, int top, int right, int bottom) {
         safeLeftPixels = Math.max(0, left);
@@ -485,9 +515,11 @@ public final class GameRenderer {
         terrainTiles = new Mesh[0];
         terrainTileXs = terrainTileZs = new int[0];
         terrainQuality = -1;
+        terrainRadius = -1;
         terrainCenterTileX = terrainCenterTileZ = Integer.MIN_VALUE;
         highwayDetailsTileZ = Integer.MIN_VALUE;
         highwayDetailsQuality = -1;
+        highwayDetailsRadius = -1;
         highwayDetailTiles = new Mesh[0];
         highwayDetailTileZs = new int[0];
         loadedMapId = RoadNetwork.activeMap();
@@ -568,6 +600,10 @@ public final class GameRenderer {
             playerGlassCracks[type] = buildVariantGlassCracks(type).upload(gl, false);
         }
         for (int type = 0; type < 3; type++) {
+            for (int side = 0; side < 2; side++) {
+                playerCockpitSideMirrorHousing[type][side] =
+                        buildCockpitSideMirrorHousing(type, side == 0 ? -1f : 1f).upload(gl, false);
+            }
             playerBrakeLights[type] = buildBrakeLights(type).upload(gl, false);
             playerRunningTailLights[type] = buildRunningTailLights(type).upload(gl, false);
             playerInstrumentBacklight[type] = buildInstrumentBacklight(type).upload(gl, false);
@@ -773,18 +809,37 @@ public final class GameRenderer {
         float horizonB = mix(.067f, .91f - .32f * storm, daylight);
         float headlightLevel = ignitionOn ? clamp((.50f - weatherLight) / .17f, 0f, 1f) : 0f;
         headlightVisualLevel = headlightLevel;
-        if (!freeCamActive && rearViewMirrorEnabled && mirrorFbo != 0
-                && (cockpitView || virtualMirrorVisible)) {
-            renderRearViewMirror(horizonR, horizonG, horizonB, headlightLevel);
+        if (!freeCamActive && (cockpitView || virtualMirrorVisible)) {
+            boolean needRear = rearViewMirrorEnabled && mirrorFbo != 0;
+            boolean needLeftSide = sideMirrorsEnabled && sideMirrorFbos[0] != 0
+                    && !detachedPartActive[Simulation.PART_LEFT_DOOR];
+            boolean needRightSide = sideMirrorsEnabled && sideMirrorFbos[1] != 0
+                    && !detachedPartActive[Simulation.PART_RIGHT_DOOR];
+            if (needRear || needLeftSide || needRightSide) {
+                System.arraycopy(viewProjection, 0, savedViewProjection, 0, 16);
+                if (needRear) {
+                    renderRearViewMirror(horizonR, horizonG, horizonB);
+                }
+                if (needLeftSide) {
+                    renderSideMirror(0, horizonR, horizonG, horizonB);
+                }
+                if (needRightSide) {
+                    renderSideMirror(1, horizonR, horizonG, horizonB);
+                }
+                gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, 0);
+                gl.glViewport(0, 0, width, height);
+                System.arraycopy(savedViewProjection, 0, viewProjection, 0, 16);
+            }
         }
         gl.glClearColor(horizonR, horizonG, horizonB, 1f);
+        GraphicsSettings gfx = graphics;
         gl.glClear(GlApi.GL_COLOR_BUFFER_BIT | GlApi.GL_DEPTH_BUFFER_BIT);
-        if (quality > 0) drawSky(horizonR, horizonG, horizonB);
+        if (gfx.skyAndWeather > GraphicsSettings.LOW) drawSky(horizonR, horizonG, horizonB);
         gl.glUseProgram(program);
         gl.glUniform1f(uAlpha, 1f);
         gl.glUniform3f(uCamera, camera[0], camera[1], camera[2]);
-        float baseFog = quality <= 0 ? 105f : quality >= 2 ? 190f : 145f;
-        if (RoadNetwork.isCircuitMap()) baseFog *= 1.45f;
+        float baseFog = gfx.baseFogDistance();
+        if (RoadNetwork.isCircuitMap()) baseFog *= 1.35f;
         float visibility = clamp(weatherVisibility / 4300f, 0f, 1f);
         gl.glUniform1f(uFog, baseFog * (.54f + .46f * visibility)
                 * (1f - .23f * weatherRain));
@@ -815,7 +870,7 @@ public final class GameRenderer {
         }
         draw(details, model, 1f, 1f, 1f);
         if (!RoadNetwork.isCircuitMap()) {
-            drawCityChunks(model, focusX, focusZ, 860f);
+            drawCityChunks(model, focusX, focusZ, gfx.cityChunkDistance());
         }
         drawEffects(skidMesh);
         if (navMesh != null && navMesh.count > 0) {
@@ -841,7 +896,7 @@ public final class GameRenderer {
             boolean fixture = obstacle.kind >= Simulation.Obstacle.ROAD_SIGN;
             if (fixture) {
                 float dx=obstacleX[i]-focusX,dz=obstacleZ[i]-focusZ;
-                float range=quality<=0?150f:quality>=2?340f:230f;
+                float range=gfx.fixtureVisibleRange();
                 if(dx*dx+dz*dz>range*range) continue;
             }
             Mat4.setIdentityM(model, 0);
@@ -931,8 +986,18 @@ public final class GameRenderer {
         drawEffects(particleMesh);
         drawEffects(weatherMesh);
         gl.glDepthMask(true);
-        if (!freeCamActive && !cockpitView && rearViewMirrorEnabled && virtualMirrorVisible && mirrorTex != 0) {
-            drawVirtualRearViewMirror();
+        if (!freeCamActive && !cockpitView && virtualMirrorVisible) {
+            if (rearViewMirrorEnabled && mirrorTex != 0) {
+                drawVirtualRearViewMirror();
+            }
+            if (sideMirrorsEnabled) {
+                if (sideMirrorTexs[0] != 0 && !detachedPartActive[Simulation.PART_LEFT_DOOR]) {
+                    drawVirtualSideMirror(0);
+                }
+                if (sideMirrorTexs[1] != 0 && !detachedPartActive[Simulation.PART_RIGHT_DOOR]) {
+                    drawVirtualSideMirror(1);
+                }
+            }
         }
     }
 
@@ -1005,6 +1070,15 @@ public final class GameRenderer {
         if (structureLevel > 0) draw(cabinStructure[vehicleType][structureLevel], carModel, 1f, 1f, 1f);
         if (cockpitView) {
             draw(playerCockpitFrame[vehicleType], carModel, 1f, 1f, 1f);
+            for (int side = 0; side < 2; side++) {
+                int doorPart = side == 0 ? Simulation.PART_LEFT_DOOR : Simulation.PART_RIGHT_DOOR;
+                if (detachedPartActive[doorPart]) continue;
+                float[] mMatrix = sideMirrorMatrix(side);
+                draw(playerCockpitSideMirrorHousing[vehicleType][side], mMatrix, 1f, 1f, 1f);
+                if (!depthOnly && sideMirrorsEnabled && sideMirrorTexs[side] != 0) {
+                    drawCockpitSideMirror(side, mMatrix);
+                }
+            }
             if (!depthOnly && rearViewMirrorEnabled && mirrorTex != 0) {
                 drawCockpitRearViewMirror();
             }
@@ -1078,6 +1152,8 @@ public final class GameRenderer {
                 detachedPartPose[j + 4] = part.pitch;
                 detachedPartPose[j + 5] = part.roll;
             }
+            leftSideMirrorAttached = !detachedPartActive[Simulation.PART_LEFT_DOOR];
+            rightSideMirrorAttached = !detachedPartActive[Simulation.PART_RIGHT_DOOR];
             roofDamage = car.roofDamage;
             leftDoorDamage = car.leftDoorDamage;
             rightDoorDamage = car.rightDoorDamage;
@@ -1390,7 +1466,8 @@ public final class GameRenderer {
             Mat4.setLookAtM(view, 0, camera[0], camera[1], camera[2], target[0], target[1], target[2],
                     cameraUp[0], cameraUp[1], cameraUp[2]);
             float fov = clamp(baseFovForMode(0) + fovOffset, MIN_FOV, MAX_FOV);
-            Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f, 240f);
+            Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f,
+                graphics.farClipDistance());
             Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
             return;
         }
@@ -1469,7 +1546,8 @@ public final class GameRenderer {
         float fov = clamp(baseFovForMode(mode) + fovOffset, MIN_FOV, MAX_FOV);
         fov = clamp(fov + 6f * clamp((Math.abs(speed) - 85f) / 150f, 0f, 1f),
                 MIN_FOV, MAX_FOV + 6f);
-        Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f, 240f);
+        Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f,
+                graphics.farClipDistance());
         Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
     }
 
@@ -1557,7 +1635,7 @@ public final class GameRenderer {
     }
 
     private void drawTraffic() {
-        float visibleRadius = quality <= 0 ? 130f : quality >= 2 ? 215f : 170f;
+        float visibleRadius = graphics.trafficVisibleRadius();
         float visibleRadiusSquared = visibleRadius * visibleRadius;
         float refX = freeCamActive ? camera[0] : carX;
         float refZ = freeCamActive ? camera[2] : carZ;
@@ -1661,7 +1739,7 @@ public final class GameRenderer {
 
     /** Draws active multiplayer peer vehicles with full 3D pose, steer, paint, visible deformation, and detached panels. */
     private void drawRemotePlayers() {
-        float visibleRadius = quality <= 0 ? 320f : quality >= 2 ? 620f : 460f;
+        float visibleRadius = graphics.remotePlayerVisibleRadius();
         float visibleRadiusSquared = visibleRadius * visibleRadius;
         for (int slot = 0; slot < remotes.length; slot++) {
             RemoteSnapshot peer = remotes[slot];
@@ -2267,7 +2345,7 @@ public final class GameRenderer {
 
     private void prepareEffectMeshes() {
         skidMesh.begin();
-        float maxSkidDistance=quality<=0?125f:quality>=2?210f:165f;
+        float maxSkidDistance = graphics.effectVisibleDistance();
         float maxSkidDistanceSquared=maxSkidDistance*maxSkidDistance;
         for(SkidSegment mark:skidSegments) {
             float age=effectTime-mark.born;
@@ -2323,7 +2401,8 @@ public final class GameRenderer {
             float inv = 1f / ((float) Math.sqrt(dirX * dirX + dirZ * dirZ) + 1e-5f);
             dirX *= inv; dirZ *= inv;
             float rightX = -dirZ, rightZ = dirX;
-            int budget = quality <= 0 ? 42 : quality >= 2 ? MAX_RAIN_STREAKS : 70;
+            int skyWeather = graphics.skyAndWeather;
+            int budget = skyWeather <= 0 ? 42 : skyWeather >= 2 ? MAX_RAIN_STREAKS : 70;
             int count = Math.min(budget, Math.max(1,
                     (int) (budget * (.20f + .80f * weatherRain))));
             float minDepth = (!freeCamActive && cameraMode == 2) ? 2.6f : 2.8f;
@@ -2358,7 +2437,7 @@ public final class GameRenderer {
                 || grassWetness > .035f) {
             appendWheelSpray(carX, carY, carZ, carYaw, speed);
             int nearbyTraffic = 0;
-            int trafficLimit = quality <= 0 ? 2 : 4;
+            int trafficLimit = graphics.skyAndWeather <= 0 ? 2 : 4;
             for (TrafficSnapshot npc : traffic) {
                 if (!npc.active || Math.abs(npc.speedKmh) < 15f) continue;
                 float dx = npc.x - camera[0], dz = npc.z - camera[2];
@@ -2388,7 +2467,8 @@ public final class GameRenderer {
         float upperZ = vehicleType == 1 ? -.59f : vehicleType == 2 ? -.25f : -.61f;
         float lowerHalf = vehicleType == 1 ? .80f : vehicleType == 2 ? .77f : .78f;
         if (!freeCamActive && cameraMode == 2 && weatherRain > .03f) {
-            int budget = quality <= 0 ? 38 : quality >= 2 ? 88 : 62;
+            int skyWeather = graphics.skyAndWeather;
+            int budget = skyWeather <= 0 ? 38 : skyWeather >= 2 ? 88 : 62;
             int count = Math.max(12, (int) (budget * (.25f + .75f * weatherRain)));
             for (int i = 0; i < count; i++) {
                 int hash = weatherHash(i * 0x5F356495 + 0x614F1A5D);
@@ -3154,37 +3234,16 @@ public final class GameRenderer {
         uMirrorTex = gl.glGetUniformLocation(mirrorProgram, "uMirrorTex");
         uMirrorTint = gl.glGetUniformLocation(mirrorProgram, "uTintStrength");
 
-        mirrorTex = gl.glGenTexture();
-        gl.glBindTexture(GlApi.GL_TEXTURE_2D, mirrorTex);
-        gl.glTexImage2DEmpty(GlApi.GL_TEXTURE_2D, 0, GlApi.GL_RGBA,
-                MIRROR_WIDTH, MIRROR_HEIGHT, GlApi.GL_RGBA, GlApi.GL_UNSIGNED_BYTE);
-        gl.glTexParameteri(GlApi.GL_TEXTURE_2D, GlApi.GL_TEXTURE_MIN_FILTER, GlApi.GL_LINEAR);
-        gl.glTexParameteri(GlApi.GL_TEXTURE_2D, GlApi.GL_TEXTURE_MAG_FILTER, GlApi.GL_LINEAR);
-        gl.glTexParameteri(GlApi.GL_TEXTURE_2D, GlApi.GL_TEXTURE_WRAP_S, GlApi.GL_CLAMP_TO_EDGE);
-        gl.glTexParameteri(GlApi.GL_TEXTURE_2D, GlApi.GL_TEXTURE_WRAP_T, GlApi.GL_CLAMP_TO_EDGE);
-        gl.glBindTexture(GlApi.GL_TEXTURE_2D, 0);
-
-        mirrorDepthRb = gl.glGenRenderbuffer();
-        gl.glBindRenderbuffer(GlApi.GL_RENDERBUFFER, mirrorDepthRb);
-        gl.glRenderbufferStorage(GlApi.GL_RENDERBUFFER, GlApi.GL_DEPTH_COMPONENT16,
-                MIRROR_WIDTH, MIRROR_HEIGHT);
-        gl.glBindRenderbuffer(GlApi.GL_RENDERBUFFER, 0);
-
-        mirrorFbo = gl.glGenFramebuffer();
-        gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, mirrorFbo);
-        gl.glFramebufferTexture2D(GlApi.GL_FRAMEBUFFER, GlApi.GL_COLOR_ATTACHMENT0,
-                GlApi.GL_TEXTURE_2D, mirrorTex, 0);
-        gl.glFramebufferRenderbuffer(GlApi.GL_FRAMEBUFFER, GlApi.GL_DEPTH_ATTACHMENT,
-                GlApi.GL_RENDERBUFFER, mirrorDepthRb);
-        if (gl.glCheckFramebufferStatus(GlApi.GL_FRAMEBUFFER) != GlApi.GL_FRAMEBUFFER_COMPLETE) {
-            gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, 0);
-            gl.glDeleteFramebuffer(mirrorFbo);
-            gl.glDeleteRenderbuffer(mirrorDepthRb);
-            gl.glDeleteTexture(mirrorTex);
-            mirrorFbo = mirrorDepthRb = mirrorTex = 0;
-            return;
+        int[] rearFbo = createMirrorFramebuffer(MIRROR_WIDTH, MIRROR_HEIGHT);
+        mirrorFbo = rearFbo[0];
+        mirrorTex = rearFbo[1];
+        mirrorDepthRb = rearFbo[2];
+        for (int side = 0; side < 2; side++) {
+            int[] sideFbo = createMirrorFramebuffer(SIDE_MIRROR_WIDTH, SIDE_MIRROR_HEIGHT);
+            sideMirrorFbos[side] = sideFbo[0];
+            sideMirrorTexs[side] = sideFbo[1];
+            sideMirrorDepthRbs[side] = sideFbo[2];
         }
-        gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, 0);
 
         // Unit quad in NDC [-1..1] with horizontally flipped U (real mirror reflection).
         float[] virtualQuad = {
@@ -3222,7 +3281,61 @@ public final class GameRenderer {
             int[] pair = uploadMirrorQuad(quad);
             cockpitMirrorVaos[type] = pair[0];
             cockpitMirrorVbos[type] = pair[1];
+
+            float[] sideSpec = SIDE_MIRROR_SPECS[type];
+            for (int side = 0; side < 2; side++) {
+                float sx = (side == 0 ? -1f : 1f) * sideSpec[0];
+                float sy = sideSpec[1];
+                float sz = sideSpec[2];
+                float shw = sideSpec[3];
+                float shh = sideSpec[4];
+                float[] sideQuad = {
+                        sx - shw, sy - shh, sz, 1f, 0f,
+                        sx + shw, sy - shh, sz, 0f, 0f,
+                        sx + shw, sy + shh, sz, 0f, 1f,
+                        sx - shw, sy - shh, sz, 1f, 0f,
+                        sx + shw, sy + shh, sz, 0f, 1f,
+                        sx - shw, sy + shh, sz, 1f, 1f
+                };
+                int[] sPair = uploadMirrorQuad(sideQuad);
+                cockpitSideMirrorVaos[type][side] = sPair[0];
+                cockpitSideMirrorVbos[type][side] = sPair[1];
+            }
         }
+    }
+
+    private int[] createMirrorFramebuffer(int fbWidth, int fbHeight) {
+        int tex = gl.glGenTexture();
+        gl.glBindTexture(GlApi.GL_TEXTURE_2D, tex);
+        gl.glTexImage2DEmpty(GlApi.GL_TEXTURE_2D, 0, GlApi.GL_RGBA,
+                fbWidth, fbHeight, GlApi.GL_RGBA, GlApi.GL_UNSIGNED_BYTE);
+        gl.glTexParameteri(GlApi.GL_TEXTURE_2D, GlApi.GL_TEXTURE_MIN_FILTER, GlApi.GL_LINEAR);
+        gl.glTexParameteri(GlApi.GL_TEXTURE_2D, GlApi.GL_TEXTURE_MAG_FILTER, GlApi.GL_LINEAR);
+        gl.glTexParameteri(GlApi.GL_TEXTURE_2D, GlApi.GL_TEXTURE_WRAP_S, GlApi.GL_CLAMP_TO_EDGE);
+        gl.glTexParameteri(GlApi.GL_TEXTURE_2D, GlApi.GL_TEXTURE_WRAP_T, GlApi.GL_CLAMP_TO_EDGE);
+        gl.glBindTexture(GlApi.GL_TEXTURE_2D, 0);
+
+        int depthRb = gl.glGenRenderbuffer();
+        gl.glBindRenderbuffer(GlApi.GL_RENDERBUFFER, depthRb);
+        gl.glRenderbufferStorage(GlApi.GL_RENDERBUFFER, GlApi.GL_DEPTH_COMPONENT16,
+                fbWidth, fbHeight);
+        gl.glBindRenderbuffer(GlApi.GL_RENDERBUFFER, 0);
+
+        int fbo = gl.glGenFramebuffer();
+        gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, fbo);
+        gl.glFramebufferTexture2D(GlApi.GL_FRAMEBUFFER, GlApi.GL_COLOR_ATTACHMENT0,
+                GlApi.GL_TEXTURE_2D, tex, 0);
+        gl.glFramebufferRenderbuffer(GlApi.GL_FRAMEBUFFER, GlApi.GL_DEPTH_ATTACHMENT,
+                GlApi.GL_RENDERBUFFER, depthRb);
+        if (gl.glCheckFramebufferStatus(GlApi.GL_FRAMEBUFFER) != GlApi.GL_FRAMEBUFFER_COMPLETE) {
+            gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, 0);
+            gl.glDeleteFramebuffer(fbo);
+            gl.glDeleteRenderbuffer(depthRb);
+            gl.glDeleteTexture(tex);
+            return new int[]{0, 0, 0};
+        }
+        gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, 0);
+        return new int[]{fbo, tex, depthRb};
     }
 
     private int[] uploadMirrorQuad(float[] data) {
@@ -3239,14 +3352,36 @@ public final class GameRenderer {
         return new int[]{vao, vbo};
     }
 
-    /** Lightweight offscreen rear-facing pass into a 360x100 FBO for both mirror views. */
-    private void renderRearViewMirror(float horizonR, float horizonG, float horizonB,
-                                      float headlightLevel) {
-        System.arraycopy(viewProjection, 0, savedViewProjection, 0, 16);
-
+    /** Lightweight offscreen rear-facing pass into a 360x100 FBO for center mirror views. */
+    private void renderRearViewMirror(float horizonR, float horizonG, float horizonB) {
         float camY = vehicleType == 1 ? 1.72f : vehicleType == 2 ? 1.40f : 1.56f;
         transformCarPoint(0f, camY, 1.35f, mirrorCam);
         transformCarPoint(0f, camY - 0.14f, 18f, mirrorTarget);
+        renderMirrorScene(mirrorFbo, MIRROR_WIDTH, MIRROR_HEIGHT, 32f,
+                horizonR, horizonG, horizonB);
+    }
+
+    /** Offscreen wing-mirror pass for left (side=0) or right (side=1) side mirror. */
+    private void renderSideMirror(int side, float horizonR, float horizonG, float horizonB) {
+        float s = side == 0 ? -1f : 1f;
+        float[] spec = SIDE_MIRROR_SPECS[vehicleType];
+        float doorDamage = side == 0 ? leftDoorDamage : rightDoorDamage;
+        float camX = s * (spec[0] + 0.09f);
+        float camY = spec[1] + 0.02f;
+        float camZ = spec[2] + 0.10f;
+        // BeamNG-style outward blind-spot aim; door damage subtly deflects the mirror downward/outward.
+        float outward = s * (1.85f + doorDamage * 1.4f);
+        float drop = 0.16f + doorDamage * 1.2f;
+        transformCarPoint(camX, camY, camZ, mirrorCam);
+        transformCarPoint(camX + outward, camY - drop, camZ + 18f, mirrorTarget);
+        // Driver side (left) is flatter for accurate distance judgement; passenger side (right) is wider convex.
+        float fov = side == 0 ? 38f : 44f;
+        renderMirrorScene(sideMirrorFbos[side], SIDE_MIRROR_WIDTH, SIDE_MIRROR_HEIGHT, fov,
+                horizonR, horizonG, horizonB);
+    }
+
+    private void renderMirrorScene(int fbo, int fbWidth, int fbHeight, float fov,
+                                   float horizonR, float horizonG, float horizonB) {
         if (cameraMode == 2) {
             mirrorUp[0] = carModel[4];
             mirrorUp[1] = carModel[5];
@@ -3260,15 +3395,15 @@ public final class GameRenderer {
                 mirrorCam[0], mirrorCam[1], mirrorCam[2],
                 mirrorTarget[0], mirrorTarget[1], mirrorTarget[2],
                 mirrorUp[0], mirrorUp[1], mirrorUp[2]);
-        Mat4.perspectiveM(mirrorProjection, 0, 32f,
-                (float) MIRROR_WIDTH / MIRROR_HEIGHT, 0.25f, 135f);
+        Mat4.perspectiveM(mirrorProjection, 0, fov,
+                (float) fbWidth / fbHeight, 0.25f, 135f);
         Mat4.multiplyMM(viewProjection, 0, mirrorProjection, 0, mirrorView, 0);
 
-        gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, mirrorFbo);
-        gl.glViewport(0, 0, MIRROR_WIDTH, MIRROR_HEIGHT);
+        gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, fbo);
+        gl.glViewport(0, 0, fbWidth, fbHeight);
         gl.glClearColor(horizonR, horizonG, horizonB, 1f);
         gl.glClear(GlApi.GL_COLOR_BUFFER_BIT | GlApi.GL_DEPTH_BUFFER_BIT);
-        if (quality > 0) {
+        if (graphics.skyAndWeather > GraphicsSettings.LOW) {
             drawSkyWithView(horizonR, horizonG, horizonB,
                     mirrorTarget[0] - mirrorCam[0],
                     mirrorTarget[1] - mirrorCam[1],
@@ -3338,10 +3473,39 @@ public final class GameRenderer {
         int paint = paintColor != 0 ? paintColor : PALETTE[Math.floorMod(paintIndex, PALETTE.length)];
         drawDetachedPanels(((paint >>> 16) & 255) / 255f,
                 ((paint >>> 8) & 255) / 255f, (paint & 255) / 255f);
+    }
 
-        gl.glBindFramebuffer(GlApi.GL_FRAMEBUFFER, 0);
-        gl.glViewport(0, 0, width, height);
-        System.arraycopy(savedViewProjection, 0, viewProjection, 0, 16);
+    private float[] sideMirrorMatrix(int side) {
+        float doorDamage = side == 0 ? leftDoorDamage : rightDoorDamage;
+        if (doorDamage <= 0.04f) return carModel;
+        float s = side == 0 ? -1f : 1f;
+        float[] spec = SIDE_MIRROR_SPECS[vehicleType];
+        float px = s * (spec[0] - 0.08f);
+        float py = spec[1];
+        float pz = spec[2];
+        System.arraycopy(carModel, 0, sideMirrorModel, 0, 16);
+        Mat4.translateM(sideMirrorModel, 0, px, py, pz);
+        Mat4.rotateM(sideMirrorModel, 0, -s * doorDamage * 14f, 0f, 0f, 1f);
+        Mat4.rotateM(sideMirrorModel, 0, s * doorDamage * 10f, 0f, 1f, 0f);
+        Mat4.translateM(sideMirrorModel, 0, -px, -py, -pz);
+        return sideMirrorModel;
+    }
+
+    private void drawCockpitSideMirror(int side, float[] modelMatrix) {
+        int vao = cockpitSideMirrorVaos[vehicleType][side];
+        if (vao == 0) return;
+        Mat4.multiplyMM(mirrorMatrix, 0, viewProjection, 0, modelMatrix, 0);
+        gl.glUseProgram(mirrorProgram);
+        gl.glUniformMatrix4fv(uMirrorMvp, mirrorMatrix);
+        gl.glUniform1f(uMirrorTint, 0.26f);
+        gl.glActiveTexture(GlApi.GL_TEXTURE0);
+        gl.glBindTexture(GlApi.GL_TEXTURE_2D, sideMirrorTexs[side]);
+        gl.glUniform1i(uMirrorTex, 0);
+        gl.glBindVertexArray(vao);
+        gl.glDrawArrays(GlApi.GL_TRIANGLES, 0, 6);
+        gl.glBindVertexArray(0);
+        gl.glBindTexture(GlApi.GL_TEXTURE_2D, 0);
+        gl.glUseProgram(program);
     }
 
     private void drawCockpitRearViewMirror() {
@@ -3385,6 +3549,41 @@ public final class GameRenderer {
         gl.glUniform1f(uMirrorTint, 0.22f);
         gl.glActiveTexture(GlApi.GL_TEXTURE0);
         gl.glBindTexture(GlApi.GL_TEXTURE_2D, mirrorTex);
+        gl.glUniform1i(uMirrorTex, 0);
+        gl.glBindVertexArray(virtualMirrorVao);
+        gl.glDrawArrays(GlApi.GL_TRIANGLES, 0, 6);
+        gl.glBindVertexArray(0);
+        gl.glBindTexture(GlApi.GL_TEXTURE_2D, 0);
+        gl.glDepthMask(true);
+        gl.glEnable(GlApi.GL_DEPTH_TEST);
+    }
+
+    private void drawVirtualSideMirror(int side) {
+        if (virtualMirrorVao == 0) return;
+        float ox = side == 0 ? virtualLeftMirrorOffsetX : virtualRightMirrorOffsetX;
+        float oy = side == 0 ? virtualLeftMirrorOffsetY : virtualRightMirrorOffsetY;
+        if (!HudOverlay.computeVirtualSideMirrorNdc(side, width, height,
+                safeLeftPixels, safeTopPixels, safeRightPixels, safeBottomPixels,
+                ox, oy, mirrorNdc)) {
+            return;
+        }
+        float cx = (mirrorNdc[0] + mirrorNdc[2]) * 0.5f;
+        float sx = (mirrorNdc[2] - mirrorNdc[0]) * 0.5f;
+        float cy = (mirrorNdc[1] + mirrorNdc[3]) * 0.5f;
+        float sy = (mirrorNdc[3] - mirrorNdc[1]) * 0.5f;
+        Mat4.setIdentityM(mirrorMatrix, 0);
+        mirrorMatrix[0] = sx;
+        mirrorMatrix[5] = sy;
+        mirrorMatrix[12] = cx;
+        mirrorMatrix[13] = cy;
+
+        gl.glDisable(GlApi.GL_DEPTH_TEST);
+        gl.glDepthMask(false);
+        gl.glUseProgram(mirrorProgram);
+        gl.glUniformMatrix4fv(uMirrorMvp, mirrorMatrix);
+        gl.glUniform1f(uMirrorTint, 0.22f);
+        gl.glActiveTexture(GlApi.GL_TEXTURE0);
+        gl.glBindTexture(GlApi.GL_TEXTURE_2D, sideMirrorTexs[side]);
         gl.glUniform1i(uMirrorTex, 0);
         gl.glBindVertexArray(virtualMirrorVao);
         gl.glDrawArrays(GlApi.GL_TRIANGLES, 0, 6);
@@ -4002,11 +4201,13 @@ public final class GameRenderer {
         terrainTileXs = terrainTileZs = new int[0];
         terrainCenterTileX = terrainCenterTileZ = Integer.MIN_VALUE;
         terrainQuality = -1;
+        terrainRadius = -1;
         for (Mesh old : highwayDetailTiles) if (old != null) old.dispose(gl);
         highwayDetailTiles = new Mesh[0];
         highwayDetailTileZs = new int[0];
         highwayDetailsTileZ = Integer.MIN_VALUE;
         highwayDetailsQuality = -1;
+        highwayDetailsRadius = -1;
         if (details != null) details.dispose(gl);
         details = (RoadNetwork.isCircuitMap()
                 ? buildNurburgringGpDetails() : buildDetails()).upload(gl, false);
@@ -4020,47 +4221,66 @@ public final class GameRenderer {
     private void streamTerrain(float x, float z) {
         int centerX = Math.round(x / TERRAIN_TILE_SIZE);
         int centerZ = Math.round(z / TERRAIN_TILE_SIZE);
-        int wantedQuality = Math.max(0, Math.min(2, quality));
-        if (centerX == terrainCenterTileX && centerZ == terrainCenterTileZ
-                && wantedQuality == terrainQuality) return;
-        Mesh[] previous = terrainTiles;
-        int[] previousXs = terrainTileXs, previousZs = terrainTileZs;
-        boolean reuse = wantedQuality == terrainQuality;
-        Mesh[] next = new Mesh[25];
-        int[] nextXs = new int[25], nextZs = new int[25];
-        int index = 0;
-        for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) {
-            int tx = centerX + dx, tz = centerZ + dz;
-            Mesh existing = null;
-            if (reuse) for (int i = 0; i < previous.length; i++) {
-                if (previous[i] != null && previousXs[i] == tx && previousZs[i] == tz) {
-                    existing = previous[i];
-                    previous[i] = null;
-                    break;
+        GraphicsSettings gfx = graphics;
+        int wantedTerrainQuality = Math.max(0, Math.min(2, gfx.terrainDetail));
+        int wantedRadius = gfx.terrainTileRadius();
+        int wantedDetailRadius = gfx.highwayDetailRadius();
+        int wantedDetailQuality = (wantedTerrainQuality << 4)
+                | Math.max(0, Math.min(2, gfx.worldScenery));
+        boolean terrainDirty = centerX != terrainCenterTileX
+                || centerZ != terrainCenterTileZ
+                || wantedTerrainQuality != terrainQuality
+                || wantedRadius != terrainRadius;
+        if (terrainDirty) {
+            Mesh[] previous = terrainTiles;
+            int[] previousXs = terrainTileXs, previousZs = terrainTileZs;
+            boolean reuse = wantedTerrainQuality == terrainQuality;
+            int span = wantedRadius * 2 + 1;
+            int count = span * span;
+            Mesh[] next = new Mesh[count];
+            int[] nextXs = new int[count], nextZs = new int[count];
+            int index = 0;
+            for (int dz = -wantedRadius; dz <= wantedRadius; dz++) {
+                for (int dx = -wantedRadius; dx <= wantedRadius; dx++) {
+                    int tx = centerX + dx, tz = centerZ + dz;
+                    Mesh existing = null;
+                    if (reuse) for (int i = 0; i < previous.length; i++) {
+                        if (previous[i] != null && previousXs[i] == tx && previousZs[i] == tz) {
+                            existing = previous[i];
+                            previous[i] = null;
+                            break;
+                        }
+                    }
+                    next[index] = existing == null
+                            ? buildTerrainTile(tx, tz, wantedTerrainQuality).upload(gl, false)
+                            : existing;
+                    nextXs[index] = tx;
+                    nextZs[index] = tz;
+                    index++;
                 }
             }
-            next[index] = existing == null ? buildTerrainTile(tx, tz, wantedQuality).upload(gl, false) : existing;
-            nextXs[index] = tx;
-            nextZs[index] = tz;
-            index++;
+            for (Mesh old : previous) if (old != null) old.dispose(gl);
+            terrainTiles = next;
+            terrainTileXs = nextXs;
+            terrainTileZs = nextZs;
+            terrainCenterTileX = centerX;
+            terrainCenterTileZ = centerZ;
+            terrainQuality = wantedTerrainQuality;
+            terrainRadius = wantedRadius;
         }
-        for (Mesh old : previous) if (old != null) old.dispose(gl);
-        terrainTiles = next;
-        terrainTileXs = nextXs;
-        terrainTileZs = nextZs;
-        terrainCenterTileX = centerX;
-        terrainCenterTileZ = centerZ;
-        terrainQuality = wantedQuality;
         if (!RoadNetwork.isCircuitMap()
                 && (centerZ != highwayDetailsTileZ || highwayDetailTiles.length == 0
-                || wantedQuality != highwayDetailsQuality)) {
+                || wantedDetailQuality != highwayDetailsQuality
+                || wantedDetailRadius != highwayDetailsRadius)) {
             Mesh[] previousDetails = highwayDetailTiles;
             int[] previousDetailZs = highwayDetailTileZs;
-            Mesh[] nextDetails = new Mesh[6];
-            int[] nextDetailZs = new int[6];
-            boolean reuseDetails = wantedQuality == highwayDetailsQuality;
+            int detailSpan = wantedDetailRadius * 2 + 1;
+            Mesh[] nextDetails = new Mesh[detailSpan];
+            int[] nextDetailZs = new int[detailSpan];
+            boolean reuseDetails = wantedDetailQuality == highwayDetailsQuality;
+            int sceneryLevel = Math.max(0, Math.min(2, gfx.worldScenery));
             for (int i = 0; i < nextDetails.length; i++) {
-                int tileZ = centerZ + i - 3;
+                int tileZ = centerZ + i - wantedDetailRadius;
                 Mesh existing = null;
                 if (reuseDetails) for (int old = 0; old < previousDetails.length; old++) {
                     if (previousDetails[old] != null && previousDetailZs[old] == tileZ) {
@@ -4070,7 +4290,7 @@ public final class GameRenderer {
                     }
                 }
                 nextDetails[i] = existing == null
-                        ? buildHighwayDetails(tileZ, wantedQuality).upload(gl, false)
+                        ? buildHighwayDetails(tileZ, wantedTerrainQuality, sceneryLevel).upload(gl, false)
                         : existing;
                 nextDetailZs[i] = tileZ;
             }
@@ -4078,7 +4298,8 @@ public final class GameRenderer {
             highwayDetailTiles = nextDetails;
             highwayDetailTileZs = nextDetailZs;
             highwayDetailsTileZ = centerZ;
-            highwayDetailsQuality = wantedQuality;
+            highwayDetailsQuality = wantedDetailQuality;
+            highwayDetailsRadius = wantedDetailRadius;
         }
     }
 
@@ -4159,7 +4380,7 @@ public final class GameRenderer {
         return 0xFF000000 | red << 16 | green << 8 | blue;
     }
 
-    private Builder buildHighwayDetails(int tileZ, int qualityLevel) {
+    private Builder buildHighwayDetails(int tileZ, int terrainDetailLevel, int sceneryLevel) {
         Builder b = new Builder();
         int start = tileZ * TERRAIN_TILE_SIZE;
         int end = start + TERRAIN_TILE_SIZE;
@@ -4200,7 +4421,7 @@ public final class GameRenderer {
                             .11f,.016f,7.96f,0xFFE9C64D,.025f);
             }
         }
-        if (qualityLevel >= 2) appendHighwaySurfaceWear(b, start, end);
+        if (terrainDetailLevel >= 2) appendHighwaySurfaceWear(b, start, end);
         // Short, breakaway reflectors add speed cues without constructing
         // non-physical walls alongside the indefinitely long road.
         for (int z = Math.floorDiv(start, 40) * 40; z < end; z += 40) {
@@ -4215,10 +4436,10 @@ public final class GameRenderer {
                         side < 0 ? 0xFFFFBC46 : 0xFFEDE9D8,.2f);
             }
         }
-        appendHighwayGantries(b, start, end, qualityLevel);
-        appendHighwayVegetation(b, start, end, qualityLevel);
-        appendHighwayLandmarks(b, start, end, qualityLevel);
-        appendHighwayScenery(b, start, end, qualityLevel);
+        appendHighwayGantries(b, start, end, sceneryLevel);
+        appendHighwayVegetation(b, start, end, sceneryLevel);
+        appendHighwayLandmarks(b, start, end, sceneryLevel);
+        appendHighwayScenery(b, start, end, sceneryLevel);
         appendFrontageDetails(b, start, end);
         return b;
     }
@@ -5697,7 +5918,7 @@ public final class GameRenderer {
             }
 
             // 5. Runoff aprons, gravel traps & Armco guardrails / tire barriers
-            boolean inPitOpen = x0 > -15f && x0 < 40f && z0 > -315f * NurburgringGpTrack.SCALE_XZ && z0 < 305f * NurburgringGpTrack.SCALE_XZ;
+            boolean inPitOpen = NurburgringGpTrack.isPitOpenZone(x0, z0);
             for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
                 float side = sideIdx == 0 ? -1f : 1f;
                 if (inPitOpen && side > 0f) continue;
@@ -6484,7 +6705,7 @@ public final class GameRenderer {
                 b.box(side*.62f,.54f,-2.56f,.25f,.055f,.02f,0xFFF0B867,.67f);
                 b.box(side*.78f,.78f,2.595f,.22f,.39f,.04f,0xFFB84240,.71f);
                 b.box(side*.83f,1.19f,1.60f,.14f,.055f,1.92f,silver,.58f);
-                b.box(side*.92f,1.15f,-.70f,.22f,.10f,.31f,dark,.46f);
+                b.box(side*.92f,1.15f,-.74f,.22f,.10f,.22f,dark,.46f);
                 b.box(side*.98f,.84f,-.05f,.018f,.61f,.016f,dark,.12f);
                 b.box(side*.99f,1.16f,-.05f,.018f,.016f,1.18f,dark,.12f);
                 for(float wz:new float[]{-1.47f,1.43f})
@@ -6511,7 +6732,7 @@ public final class GameRenderer {
                         0xFFB43138,1,.87f);
                 b.box(side*.85f,.38f,2.47f,.22f,.08f,.065f,dark,.15f);
                 b.box(side*.94f,.31f,.03f,.075f,.09f,1.87f,dark,.21f);
-                b.box(side*.91f,1.07f,-.66f,.18f,.07f,.30f,dark,.68f);
+                b.box(side*.91f,1.07f,-.70f,.18f,.07f,.22f,dark,.68f);
                 b.box(side*.96f,.81f,.06f,.018f,.015f,1.58f,0xFF7A9AA5,.60f);
                 b.box(side*.97f,.71f,.02f,.014f,.58f,.014f,dark,.09f);
                 for(float wz:new float[]{-1.47f,1.43f})
@@ -6965,7 +7186,7 @@ public final class GameRenderer {
             b.quad(p(s*.49f,.78f,-2.447f),p(s*.81f,.76f,-2.41f),p(s*.78f,.96f,-2.31f),p(s*.43f,.94f,-2.37f),0xFFE9F2E3,1,.95f);
             b.box(s*.65f,.55f,-2.445f,.22f,.10f,.04f,0xFFE5C875,.8f);
             b.quad(p(s*.48f,.77f,2.43f),p(s*.82f,.75f,2.40f),p(s*.78f,.95f,2.31f),p(s*.44f,.94f,2.38f),0xFFBE3F42,1,.85f);
-            b.box(s*.89f,1.11f,-.65f,.18f,.08f,.34f,dark,.6f);
+            b.box(s*.89f,1.11f,-.72f,.18f,.08f,.22f,dark,.6f);
             b.box(s*.40f,.89f,2.441f,.26f,.045f,.028f,0xFFE1E1D1,.5f);
             for(float z:new float[]{-.55f,.66f}) b.box(s*.928f,.94f,z,.035f,.034f,.24f,silver,.7f);
             // Door grooves, belt trim and wheel-arch dark liners.
@@ -7506,12 +7727,6 @@ public final class GameRenderer {
         for(float side:new float[]{-1f,1f}) {
             b.quad(p(side*.83f,1.10f,-1.00f),p(side*.77f,1.10f,-1.00f),
                     p(side*.62f,1.64f,-.60f),p(side*.68f,1.64f,-.60f),trimColor,1,.12f);
-            b.box(side*.80f,1.17f,-.73f,.20f,.10f,.30f,0xFF1C282D,.14f);
-            b.box(side*.82f,1.18f,-.70f,.18f,.075f,.22f,0xFF8DA5AB,.63f);
-            b.box(side*.82f,1.185f,-.585f,.145f,.067f,.006f,
-                    0xFF5F8793,.81f);
-            b.box(side*.82f,1.225f,-.58f,.15f,.006f,.008f,
-                    0xFFDAE4E1,.67f);
             b.box(side*.43f,1.63f,-.50f,.34f,.04f,.16f,0xFF475358,.06f);
         }
         b.box(0,1.65f,-.60f,1.23f,.038f,.067f,trimColor,.08f);
@@ -7552,17 +7767,6 @@ public final class GameRenderer {
             b.box(side*(lowerHalf-.04f),lowerY+.06f,lowerZ+.11f,
                     .15f,.10f,.24f,0xFF1B282C,.14f);
         }
-        float mirrorX=type==1?.92f:.88f;
-        float mirrorY=type==1?1.22f:1.07f;
-        float mirrorZ=type==1?-.70f:-.66f;
-        for(float side:new float[]{-1f,1f}) {
-            b.box(side*mirrorX,mirrorY,mirrorZ,.19f,.11f,.20f,
-                    0xFF203138,.46f);
-            b.box(side*mirrorX,mirrorY+.007f,mirrorZ+.105f,
-                    .15f,.075f,.005f,0xFF648D99,.82f);
-            b.box(side*mirrorX,mirrorY+.049f,mirrorZ+.109f,
-                    .155f,.005f,.006f,0xFFD7E2E0,.60f);
-        }
         b.box(0,upperY+.01f,upperZ,upperHalf*2f,.038f,.065f,dark,.10f);
         b.box(0,lowerY-.015f,lowerZ,lowerHalf*2f,.038f,.055f,dark,.10f);
         if (type == 1) {
@@ -7575,6 +7779,24 @@ public final class GameRenderer {
             b.box(-.02f,1.396f,-.290f,.020f,.058f,.072f,0xFF2B3439,.13f);
         }
         addSunVisors(b,upperY,upperZ);
+        return b;
+    }
+
+    private Builder buildCockpitSideMirrorHousing(int type, float side) {
+        Builder b = new Builder();
+        if (type == 0) {
+            b.box(side*.80f,1.17f,-.73f,.20f,.10f,.30f,0xFF1C282D,.14f);
+            b.box(side*.82f,1.18f,-.70f,.18f,.075f,.22f,0xFF8DA5AB,.63f);
+            b.box(side*.82f,1.185f,-.585f,.145f,.067f,.006f,0xFF5F8793,.81f);
+            b.box(side*.82f,1.225f,-.58f,.15f,.006f,.008f,0xFFDAE4E1,.67f);
+        } else {
+            float mirrorX = type == 1 ? .92f : .88f;
+            float mirrorY = type == 1 ? 1.22f : 1.07f;
+            float mirrorZ = type == 1 ? -.70f : -.66f;
+            b.box(side*mirrorX,mirrorY,mirrorZ,.19f,.11f,.20f,0xFF203138,.46f);
+            b.box(side*mirrorX,mirrorY+.007f,mirrorZ+.105f,.15f,.075f,.005f,0xFF648D99,.82f);
+            b.box(side*mirrorX,mirrorY+.049f,mirrorZ+.109f,.155f,.005f,.006f,0xFFD7E2E0,.60f);
+        }
         return b;
     }
 

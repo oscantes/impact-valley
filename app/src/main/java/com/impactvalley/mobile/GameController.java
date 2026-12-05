@@ -211,8 +211,10 @@ public final class GameController implements HudOverlay.Actions {
         if (RoadNetwork.isCircuitMap()) {
             simulation.configureTraffic(circuitTrafficDensity, circuitTrafficMode, nextTrafficSeed());
         }
+        int savedQuality = clampInt(preferences.getInt("quality", GraphicsSettings.HIGH),
+                GraphicsSettings.LOW, GraphicsSettings.HIGH);
         overlay.setSettings(
-                preferences.getInt("quality", 2),
+                savedQuality,
                 preferences.getInt("paint", 0),
                 preferences.getInt("control_mode", 0),
                 preferences.getInt("control_layout", 1),
@@ -221,6 +223,12 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("manual_gearbox", false),
                 preferences.getBoolean("auto_wipers", true),
                 preferences.getBoolean("menu_clicks", true));
+        GraphicsSettings savedGraphics = new GraphicsSettings(savedQuality);
+        savedGraphics.setViewDistance(preferences.getInt("gfx_view_distance", savedQuality));
+        savedGraphics.setTerrainDetail(preferences.getInt("gfx_terrain_detail", savedQuality));
+        savedGraphics.setWorldScenery(preferences.getInt("gfx_world_scenery", savedQuality));
+        savedGraphics.setSkyAndWeather(preferences.getInt("gfx_sky_weather", savedQuality));
+        overlay.setGraphicsSettings(savedGraphics);
         overlay.setRearViewMirrorEnabled(preferences.getBoolean("rear_view_mirror", true));
         overlay.setSideMirrorsEnabled(preferences.getBoolean("side_mirrors", true));
         float legacyMinimapSize = preferences.getFloat("hud_minimap_size", 1.0f);
@@ -277,6 +285,7 @@ public final class GameController implements HudOverlay.Actions {
         renderer.setReplayBuffer(replay);
         overlay.setReplayBuffer(replay);
         renderer.quality = overlay.getQuality();
+        renderer.graphics = overlay.getGraphicsSettings();
         renderer.autoWipersEnabled = overlay.areAutoWipersEnabled();
         renderer.rearViewMirrorEnabled = overlay.isRearViewMirrorEnabled();
         renderer.sideMirrorsEnabled = overlay.areSideMirrorsEnabled();
@@ -1694,6 +1703,22 @@ public final class GameController implements HudOverlay.Actions {
     public void onQualityChanged(int quality) {
         renderer.quality = quality;
         preferences.putInt("quality", quality);
+        preferences.flush();
+    }
+
+    @Override
+    public void onGraphicsSettingsChanged(GraphicsSettings settings) {
+        GraphicsSettings copy = new GraphicsSettings(settings);
+        renderer.graphics = copy;
+        int preset = copy.matchingPreset();
+        if (preset >= 0) {
+            renderer.quality = preset;
+            preferences.putInt("quality", preset);
+        }
+        preferences.putInt("gfx_view_distance", copy.viewDistance);
+        preferences.putInt("gfx_terrain_detail", copy.terrainDetail);
+        preferences.putInt("gfx_world_scenery", copy.worldScenery);
+        preferences.putInt("gfx_sky_weather", copy.skyAndWeather);
         preferences.flush();
     }
 
