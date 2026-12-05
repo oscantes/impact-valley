@@ -97,6 +97,10 @@ public final class GameRenderer {
     private final int[] cockpitMirrorVbos = new int[VCOUNT];
     private final int[][] cockpitSideMirrorVaos = new int[VCOUNT][2];
     private final int[][] cockpitSideMirrorVbos = new int[VCOUNT][2];
+    private final int[] flexCockpitMirrorVaos = new int[VCOUNT];
+    private final int[] flexCockpitMirrorVbos = new int[VCOUNT];
+    private final int[][] flexCockpitSideMirrorVaos = new int[VCOUNT][2];
+    private final int[][] flexCockpitSideMirrorVbos = new int[VCOUNT][2];
     private final float[] sideMirrorModel = new float[16];
     private final float[] mirrorView = new float[16];
     private final float[] mirrorProjection = new float[16];
@@ -172,6 +176,10 @@ public final class GameRenderer {
     private final Mesh[] playerCockpitInterior = new Mesh[VCOUNT];
     private final Mesh[] playerFrontBumper = new Mesh[VCOUNT], playerRearBumper = new Mesh[VCOUNT];
     private final Mesh[] playerCockpitFrame = new Mesh[VCOUNT], playerCockpitGlass = new Mesh[VCOUNT];
+    private final Mesh[] playerFlexCockpitGlass = new Mesh[VCOUNT];
+    private final Mesh[] playerSteeringWheels = new Mesh[VCOUNT];
+    private final Mesh[] playerFlexGaugeCluster = new Mesh[VCOUNT];
+    private final Mesh[] playerFlexGaugeBacklight = new Mesh[VCOUNT];
     private final Mesh[][] playerCockpitSideMirrorHousing = new Mesh[VCOUNT][2];
     private final Mesh[] playerInstrumentBacklight = new Mesh[VCOUNT];
     private final Mesh[][] playerLitHeadlights = new Mesh[VCOUNT][2];
@@ -586,6 +594,11 @@ public final class GameRenderer {
             remoteDeformedPanels[i] = 0;
         }
         steeringWheel = buildSteeringWheel().upload(gl, false);
+        for (int type = 0; type < VCOUNT; type++) {
+            playerSteeringWheels[type] = buildVehicleSteeringWheel(type).upload(gl, false);
+            playerFlexGaugeCluster[type] = buildFlexGaugeCluster(type, false).upload(gl, false);
+            playerFlexGaugeBacklight[type] = buildFlexGaugeCluster(type, true).upload(gl, false);
+        }
         gaugeNeedle = buildGaugeNeedle().upload(gl, false);
         for (int digit = 0; digit < gaugeDigits.length; digit++)
             gaugeDigits[digit] = buildGaugeDigit(digit).upload(gl, false);
@@ -855,13 +868,24 @@ public final class GameRenderer {
         playerFrontBumperPaint[type] = uploadFloatArray(fbPaint, false);
         playerRearBumperPaint[type] = uploadFloatArray(rbPaint, false);
 
-        // 6. Exterior glass (fixed windshield/rear + door glass)
+        // 6. Exterior glass (fixed windshield/rear + door glass) + crystal-clear cockpit glass from the REAL 3D glass mesh
         if (rawGlass != null && rawGlass.length > 0) {
             disposeIfNonNull(playerWindows[type]);
             disposeIfNonNull(playerWindowFixed[type]);
+            disposeIfNonNull(playerFlexCockpitGlass[type]);
             playerWindows[type] = uploadFloatArray(rawGlass, false);
             playerWindowFixed[type] = uploadFloatArray(
                     FlexbodyMeshLoader.filterByRegion(rawGlass, rawGlassReg, FlexbodyMeshLoader.REG_FIXED, false, 0, 0, 0), false);
+            float[] clearCockpitGlass = new float[rawGlass.length];
+            System.arraycopy(rawGlass, 0, clearCockpitGlass, 0, rawGlass.length);
+            for (int k = 0; k + 10 < clearCockpitGlass.length; k += STRIDE) {
+                clearCockpitGlass[k + 6] = 0.68f;
+                clearCockpitGlass[k + 7] = 0.84f;
+                clearCockpitGlass[k + 8] = 0.92f;
+                clearCockpitGlass[k + 9] = 0.13f; // crisp transparent cockpit tint with specular sheen
+                clearCockpitGlass[k + 10] = 0.90f;
+            }
+            playerFlexCockpitGlass[type] = uploadFloatArray(clearCockpitGlass, false);
             for (int region = 0; region < 4; region++) {
                 float cx = panelCenterX(type, region);
                 float cy = panelCenterY(type, region);
@@ -1228,7 +1252,11 @@ public final class GameRenderer {
             if (!ghostCar) gl.glDepthMask(true);
         } else {
             gl.glDepthMask(false);
-            draw(playerCockpitGlass[vehicleType], carModel, 1f, 1f, 1f);
+            if (hasFlexbody[vehicleType] && playerFlexCockpitGlass[vehicleType] != null) {
+                draw(playerFlexCockpitGlass[vehicleType], carModel, 1f, 1f, 1f);
+            } else {
+                draw(playerCockpitGlass[vehicleType], carModel, 1f, 1f, 1f);
+            }
             if (glassDamage > .18f) draw(playerGlassCracks[vehicleType], carModel, 1f, 1f, 1f);
             if (!ghostCar) gl.glDepthMask(true);
         }
@@ -1256,7 +1284,9 @@ public final class GameRenderer {
         // The cockpit shell keeps the same deformable hood vertices, but omits
         // the roof and B-pillars that otherwise sit across the driver's eye.
         boolean flex = hasFlexbody[vehicleType];
-        draw(cockpitView ? cockpitBody : body, carModel, r, g, b);
+        // For real 3D flexbody cars, sit INSIDE the actual 3D shell (real hood, A-pillars, roofline, doors & mirrors)
+        // instead of the legacy procedural cutout shell.
+        draw((cockpitView && !flex) ? cockpitBody : body, carModel, r, g, b);
         if (!depthOnly && !flex) {
             if (!cockpitView && roofDamage > .18f)
                 draw(panelScars[vehicleType][0], carModel, 1f, 1f, 1f);
@@ -1267,9 +1297,7 @@ public final class GameRenderer {
             if (trunkDamage > .18f && !detachedPartActive[Simulation.PART_TRUNK])
                 draw(panelScars[vehicleType][3], carModel, 1f, 1f, 1f);
         }
-        if (cockpitView && flex) {
-            draw(playerCockpitTrim[vehicleType], carModel, 1f, 1f, 1f);
-        } else if (renderedPanelMask == 0) {
+        if (renderedPanelMask == 0) {
             draw(playerTrim[vehicleType], carModel, 1f, 1f, 1f);
         } else {
             draw(playerTrimFixed[vehicleType], carModel, 1f, 1f, 1f);
@@ -1318,9 +1346,9 @@ public final class GameRenderer {
                         1f - .42f * aeroDamage, 1f - .42f * aeroDamage, 1f - .42f * aeroDamage);
             if (!flex && turboLevel > 0) draw(turboRear[vehicleType][turboLevel], model, 1f, 1f, 1f);
         }
-        draw(cockpitView ? playerCockpitInterior[vehicleType]
+        draw((cockpitView && !flex) ? playerCockpitInterior[vehicleType]
                 : playerInterior[vehicleType], carModel, 1f, 1f, 1f);
-        if (!depthOnly && cockpitView && ignitionOn) {
+        if (!depthOnly && cockpitView && !flex && ignitionOn) {
             gl.glUniform1f(uLight,
                     mix(Math.max(weatherLight, 0.96f), 1.22f, headlightLevel));
             draw(playerInstrumentBacklight[vehicleType], carModel, 1f, 1f, 1f);
@@ -1328,12 +1356,16 @@ public final class GameRenderer {
         }
         if (structureLevel > 0) draw(cabinStructure[vehicleType][structureLevel], carModel, 1f, 1f, 1f);
         if (cockpitView) {
-            draw(playerCockpitFrame[vehicleType], carModel, 1f, 1f, 1f);
+            if (!flex) {
+                draw(playerCockpitFrame[vehicleType], carModel, 1f, 1f, 1f);
+            }
             for (int side = 0; side < 2; side++) {
                 int doorPart = side == 0 ? Simulation.PART_LEFT_DOOR : Simulation.PART_RIGHT_DOOR;
                 if (detachedPartActive[doorPart]) continue;
                 float[] mMatrix = sideMirrorMatrix(side);
-                draw(playerCockpitSideMirrorHousing[vehicleType][side], mMatrix, 1f, 1f, 1f);
+                if (!flex) {
+                    draw(playerCockpitSideMirrorHousing[vehicleType][side], mMatrix, 1f, 1f, 1f);
+                }
                 if (!depthOnly && sideMirrorsEnabled && sideMirrorTexs[side] != 0) {
                     drawCockpitSideMirror(side, mMatrix);
                 }
@@ -1788,10 +1820,12 @@ public final class GameRenderer {
         } else if (mode == 2) {
             // The eye stays at the driver's seat while swipes/stick turn the head 360 degrees.
             // Chassis yaw, pitch, and roll still carry both points and up.
-            float eyeY = CockpitSightline.eyeY(vehicleType);
-            float eyeZ = CockpitSightline.eyeZ();
-            transformCarPoint(-.35f, eyeY, eyeZ, desiredCamera);
-            CameraPoseModel.cockpitLocalTarget(-.35f, eyeY, eyeZ,
+            boolean flex = hasFlexbody[vehicleType];
+            float eyeX = CockpitSightline.flexbodyEyeX(vehicleType, flex);
+            float eyeY = CockpitSightline.flexbodyEyeY(vehicleType, flex);
+            float eyeZ = CockpitSightline.flexbodyEyeZ(vehicleType, flex);
+            transformCarPoint(eyeX, eyeY, eyeZ, desiredCamera);
+            CameraPoseModel.cockpitLocalTarget(eyeX, eyeY, eyeZ,
                     lookBack ? (float) Math.PI : orbitYaw,
                     lookBack ? .24f : orbitPitch, 12f, cockpitLocalLook);
             transformCarPoint(cockpitLocalLook[0], cockpitLocalLook[1],
@@ -1993,10 +2027,18 @@ public final class GameRenderer {
             }
             draw(playerInterior[npcType], trafficModel, 1f, 1f, 1f);
             System.arraycopy(trafficModel, 0, instrumentModel, 0, 16);
-            Mat4.translateM(instrumentModel, 0, -.35f,
-                    steeringWheelY(npcType), -.31f);
-            Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
-            draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+            if (hasFlexbody[npcType]) {
+                VehicleCatalog.Entry ne = VehicleCatalog.get(npcType);
+                Mat4.translateM(instrumentModel, 0, ne.steerX, ne.steerY, ne.steerZ);
+                Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+                Mat4.scaleM(instrumentModel, 0, ne.steerScale, ne.steerScale, ne.steerScale);
+                draw(playerSteeringWheels[npcType], instrumentModel, 1f, 1f, 1f);
+            } else {
+                Mat4.translateM(instrumentModel, 0, -.35f,
+                        steeringWheelY(npcType), -.31f);
+                Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+                draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+            }
             gl.glDepthMask(false);
             draw(playerWindows[npcType], trafficModel, 1f, 1f, 1f);
             if (npc.damage > .45f) draw(playerGlassCracks[npcType], trafficModel, 1f, 1f, 1f);
@@ -2120,8 +2162,15 @@ public final class GameRenderer {
                 draw(playerRearBumper[peerType], trafficModel, 1f, 1f, 1f);
             }
             draw(playerInterior[peerType], trafficModel, 1f, 1f, 1f);
-            if (!hasFlexbody[peerType]) {
-                System.arraycopy(trafficModel, 0, instrumentModel, 0, 16);
+            System.arraycopy(trafficModel, 0, instrumentModel, 0, 16);
+            if (hasFlexbody[peerType]) {
+                VehicleCatalog.Entry pe = VehicleCatalog.get(peerType);
+                Mat4.translateM(instrumentModel, 0, pe.steerX, pe.steerY, pe.steerZ);
+                Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+                Mat4.rotateM(instrumentModel, 0, -peer.steer * DEG * 2.5f, 0, 0, 1);
+                Mat4.scaleM(instrumentModel, 0, pe.steerScale, pe.steerScale, pe.steerScale);
+                draw(playerSteeringWheels[peerType], instrumentModel, 1f, 1f, 1f);
+            } else {
                 Mat4.translateM(instrumentModel, 0, -.35f, steeringWheelY(peerType), -.31f);
                 Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
                 draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
@@ -2176,18 +2225,82 @@ public final class GameRenderer {
     }
 
     private void drawPlayerInstruments() {
+        boolean flex = hasFlexbody[vehicleType];
+        VehicleCatalog.Entry entry = VehicleCatalog.get(vehicleType);
         System.arraycopy(carModel, 0, instrumentModel, 0, 16);
-        Mat4.translateM(instrumentModel, 0, -.35f,
-                steeringWheelY(vehicleType), -.31f);
-        Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
-        Mat4.rotateM(instrumentModel, 0, -visualSteer * DEG * 2.5f, 0, 0, 1);
-        Mat4.scaleM(instrumentModel, 0, .90f, .90f, .90f);
-        draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+        if (flex) {
+            Mat4.translateM(instrumentModel, 0, entry.steerX, entry.steerY, entry.steerZ);
+            Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+            Mat4.rotateM(instrumentModel, 0, -visualSteer * DEG * 2.5f, 0, 0, 1);
+            Mat4.scaleM(instrumentModel, 0, entry.steerScale, entry.steerScale, entry.steerScale);
+            draw(playerSteeringWheels[vehicleType], instrumentModel, 1f, 1f, 1f);
+        } else {
+            Mat4.translateM(instrumentModel, 0, -.35f,
+                    steeringWheelY(vehicleType), -.31f);
+            Mat4.rotateM(instrumentModel, 0, -17f, 1, 0, 0);
+            Mat4.rotateM(instrumentModel, 0, -visualSteer * DEG * 2.5f, 0, 0, 1);
+            Mat4.scaleM(instrumentModel, 0, .90f, .90f, .90f);
+            draw(steeringWheel, instrumentModel, 1f, 1f, 1f);
+        }
         if (freeCamActive || cameraMode != 2) return;
         float gaugeLight = ignitionOn
                 ? Math.max(weatherLight,
-                mix(0.96f, 1.12f, clamp((.50f - weatherLight) / .17f, 0f, 1f)))
+                mix(0.96f, 1.18f, clamp((.50f - weatherLight) / .17f, 0f, 1f)))
                 : weatherLight * 0.62f;
+        if (flex) {
+            float gs = entry.gaugeScale;
+            System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+            Mat4.translateM(instrumentModel, 0, entry.gaugeX, entry.gaugeY, entry.gaugeZ);
+            Mat4.scaleM(instrumentModel, 0, gs, gs, gs);
+            draw(playerFlexGaugeCluster[vehicleType], instrumentModel, 1f, 1f, 1f);
+            if (ignitionOn) {
+                gl.glUniform1f(uLight, Math.max(weatherLight, 1.15f));
+                draw(playerFlexGaugeBacklight[vehicleType], instrumentModel, 1f, 1f, 1f);
+            }
+            gl.glUniform1f(uLight, gaugeLight);
+            // Left Speedometer needle (center -0.095, radius 0.056 -> needle scale 0.58)
+            System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+            Mat4.translateM(instrumentModel, 0, entry.gaugeX - 0.095f * gs, entry.gaugeY, entry.gaugeZ + 0.005f * gs);
+            Mat4.scaleM(instrumentModel, 0, gs * 0.58f, gs * 0.58f, gs);
+            Mat4.rotateM(instrumentModel, 0, gaugeNeedleAngle(Math.abs(speed), 320f), 0, 0, 1);
+            draw(gaugeNeedle, instrumentModel, 1f, 1f, 1f);
+            // Right Tachometer needle (center +0.095, radius 0.056 -> needle scale 0.58)
+            System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+            Mat4.translateM(instrumentModel, 0, entry.gaugeX + 0.095f * gs, entry.gaugeY, entry.gaugeZ + 0.005f * gs);
+            Mat4.scaleM(instrumentModel, 0, gs * 0.58f, gs * 0.58f, gs);
+            Mat4.rotateM(instrumentModel, 0, gaugeNeedleAngle(rpm, tachometerLimit(vehicleType)), 0, 0, 1);
+            draw(gaugeNeedle, instrumentModel, 1f, 1f, 1f);
+            if (ignitionOn) {
+                int shownSpeed = Math.min(999, Math.round(Math.abs(speed)));
+                int digits = shownSpeed >= 100 ? 3 : shownSpeed >= 10 ? 2 : 1;
+                gl.glUniform1f(uLight, Math.max(weatherLight, 1.25f));
+                for (int place = 0; place < digits; place++) {
+                    int divisor = place == 0 && digits == 3 ? 100
+                            : place == digits - 1 ? 1 : 10;
+                    int digit = shownSpeed / divisor % 10;
+                    System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+                    Mat4.translateM(instrumentModel, 0,
+                            entry.gaugeX + (place - (digits - 1) * .5f) * 0.0115f * gs,
+                            entry.gaugeY - 0.025f * gs, entry.gaugeZ + 0.006f * gs);
+                    Mat4.scaleM(instrumentModel, 0, gs * 0.72f, gs * 0.72f, gs);
+                    draw(gaugeDigits[digit], instrumentModel, 1f, 1f, 1f);
+                }
+                // Central GEAR indicator
+                System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+                Mat4.translateM(instrumentModel, 0, entry.gaugeX, entry.gaugeY + 0.022f * gs, entry.gaugeZ + 0.006f * gs);
+                Mat4.scaleM(instrumentModel, 0, gs * 1.05f, gs * 1.05f, gs);
+                draw(gear < 0 ? gaugeReverse : gear == 0 ? gaugeNeutral
+                        : gaugeDigits[Math.min(gear, 9)], instrumentModel, 1f, 1f, 1f);
+                // Ignition / engine status lamp
+                System.arraycopy(carModel, 0, instrumentModel, 0, 16);
+                Mat4.translateM(instrumentModel, 0, entry.gaugeX, entry.gaugeY - 0.003f * gs, entry.gaugeZ + 0.006f * gs);
+                Mat4.scaleM(instrumentModel, 0, gs * 0.75f, gs * 0.75f, gs);
+                gl.glUniform1f(uLight, Math.max(weatherLight, 1.38f));
+                draw(engineRunning ? ignitionLampOn : ignitionLampWarn, instrumentModel, 1f, 1f, 1f);
+            }
+            gl.glUniform1f(uLight, weatherLight);
+            return;
+        }
         gl.glUniform1f(uLight, gaugeLight);
         float gaugeY = 1.265f - dashboardDrop(vehicleType);
         System.arraycopy(carModel, 0, instrumentModel, 0, 16);
@@ -2430,26 +2543,44 @@ public final class GameRenderer {
     }
 
     private void spawnExhaustBackfireParticles(float intensity) {
-        float tail = (vehicleType == 1 ? 2.72f : vehicleType == 2 ? 2.57f : 2.55f)
-                + 0.068f + 0.008f * turboLevel;
-        float tipY = vehicleType == 1 ? 0.35f : vehicleType == 2 ? 0.27f : 0.34f;
-        float spread = vehicleType == 1 ? 0.56f : vehicleType == 2 ? 0.56f : 0.52f;
         // Local +Z is rearward along the car's tailpipe axis
         float backX = carModel[8], backY = carModel[9], backZ = carModel[10];
         float carSpeedMps = speed / 3.6f;
         float carVx = -backX * carSpeedMps, carVy = -backY * carSpeedMps, carVz = -backZ * carSpeedMps;
-        boolean dualPipes = vehicleType == 2 || turboLevel >= 1;
-        int pipeCount = turboLevel >= 4 ? 4 : (dualPipes ? 2 : 1);
+        boolean flex = hasFlexbody[vehicleType];
+        float[][] flexTips = flex ? VehicleCatalog.get(vehicleType).exhaustTips : null;
+        int pipeCount;
+        float tail = 0f, tipY = 0f, spread = 0f;
+        if (flexTips != null && flexTips.length > 0) {
+            pipeCount = flexTips.length;
+        } else {
+            tail = (vehicleType == 1 ? 2.72f : vehicleType == 2 ? 2.57f : 2.55f)
+                    + 0.068f + 0.008f * turboLevel;
+            tipY = vehicleType == 1 ? 0.35f : vehicleType == 2 ? 0.27f : 0.34f;
+            spread = vehicleType == 1 ? 0.56f : vehicleType == 2 ? 0.56f : 0.52f;
+            boolean dualPipes = vehicleType == 2 || turboLevel >= 1;
+            pipeCount = turboLevel >= 4 ? 4 : (dualPipes ? 2 : 1);
+        }
+        // Keep tight quad/clustered tips crisp and distinct instead of merging into one wide blob
+        float tipSizeFactor = pipeCount >= 4 ? 0.72f : (pipeCount == 2 && vehicleType == 0) ? 0.76f : 1.0f;
         for (int pipe = 0; pipe < pipeCount; pipe++) {
-            float localX;
-            if (pipeCount == 1) localX = spread;
-            else if (pipe == 0) localX = -spread;
-            else if (pipe == 1) localX = spread;
-            else if (pipe == 2) localX = -(spread - 0.17f);
-            else localX = spread - 0.17f;
+            float localX, localY, localZ;
+            if (flexTips != null && flexTips.length > 0) {
+                localX = flexTips[pipe][0];
+                localY = flexTips[pipe][1];
+                localZ = flexTips[pipe][2];
+            } else {
+                if (pipeCount == 1) localX = spread;
+                else if (pipe == 0) localX = -spread;
+                else if (pipe == 1) localX = spread;
+                else if (pipe == 2) localX = -(spread - 0.17f);
+                else localX = spread - 0.17f;
+                localY = tipY;
+                localZ = tail;
+            }
 
-            transformCarPoint(localX, tipY, tail, exhaustTipWorld);
-            float scale = 0.72f + 0.75f * intensity;
+            transformCarPoint(localX, localY, localZ, exhaustTipWorld);
+            float scale = (0.72f + 0.75f * intensity) * tipSizeFactor;
 
             // Blue-white hot inner core right at the tailpipe mouth
             Particle core = nextParticle();
@@ -2816,11 +2947,13 @@ public final class GameRenderer {
         float cycle = wiperPhase - (float) Math.floor(wiperPhase);
         float sweep = (1f - Math.abs(2f * cycle - 1f))
                 * .86f * wiperAmplitude;
-        float lowerY = vehicleType == 1 ? 1.12f : vehicleType == 2 ? 1.04f : 1.13f;
-        float upperY = vehicleType == 1 ? 1.73f : vehicleType == 2 ? 1.43f : 1.61f;
-        float lowerZ = vehicleType == 1 ? -1.13f : vehicleType == 2 ? -.99f : -.96f;
-        float upperZ = vehicleType == 1 ? -.59f : vehicleType == 2 ? -.25f : -.61f;
-        float lowerHalf = vehicleType == 1 ? .80f : vehicleType == 2 ? .77f : .78f;
+        boolean flex = hasFlexbody[vehicleType];
+        VehicleCatalog.Entry wsEntry = VehicleCatalog.get(vehicleType);
+        float lowerY = flex ? wsEntry.windshieldSillY : (vehicleType == 1 ? 1.12f : vehicleType == 2 ? 1.04f : 1.13f);
+        float upperY = flex ? wsEntry.windshieldTopY : (vehicleType == 1 ? 1.73f : vehicleType == 2 ? 1.43f : 1.61f);
+        float lowerZ = flex ? wsEntry.windshieldSillZ : (vehicleType == 1 ? -1.13f : vehicleType == 2 ? -.99f : -.96f);
+        float upperZ = flex ? wsEntry.windshieldTopZ : (vehicleType == 1 ? -.59f : vehicleType == 2 ? -.25f : -.61f);
+        float lowerHalf = flex ? (wsEntry.bodyHalfWidth * 0.78f) : (vehicleType == 1 ? .80f : vehicleType == 2 ? .77f : .78f);
         if (!freeCamActive && cameraMode == 2 && weatherRain > .03f) {
             int skyWeather = graphics.skyAndWeather;
             int budget = skyWeather <= 0 ? 38 : skyWeather >= 2 ? 88 : 62;
@@ -3657,6 +3790,39 @@ public final class GameRenderer {
                 cockpitSideMirrorVaos[type][side] = sPair[0];
                 cockpitSideMirrorVbos[type][side] = sPair[1];
             }
+
+            // Flexbody live mirror quads mounted directly on each car's REAL 3D rear-view & wing mirrors
+            VehicleCatalog.Entry e = VehicleCatalog.get(type);
+            float[] flexRearQuad = {
+                    e.rearMirrorX - e.rearMirrorHalfW, e.rearMirrorY - e.rearMirrorHalfH, e.rearMirrorZ, 1f, 0f,
+                    e.rearMirrorX + e.rearMirrorHalfW, e.rearMirrorY - e.rearMirrorHalfH, e.rearMirrorZ, 0f, 0f,
+                    e.rearMirrorX + e.rearMirrorHalfW, e.rearMirrorY + e.rearMirrorHalfH, e.rearMirrorZ, 0f, 1f,
+                    e.rearMirrorX - e.rearMirrorHalfW, e.rearMirrorY - e.rearMirrorHalfH, e.rearMirrorZ, 1f, 0f,
+                    e.rearMirrorX + e.rearMirrorHalfW, e.rearMirrorY + e.rearMirrorHalfH, e.rearMirrorZ, 0f, 1f,
+                    e.rearMirrorX - e.rearMirrorHalfW, e.rearMirrorY + e.rearMirrorHalfH, e.rearMirrorZ, 1f, 1f
+            };
+            int[] frPair = uploadMirrorQuad(flexRearQuad);
+            flexCockpitMirrorVaos[type] = frPair[0];
+            flexCockpitMirrorVbos[type] = frPair[1];
+
+            for (int side = 0; side < 2; side++) {
+                float sx = (side == 0 ? -1f : 1f) * e.mirrorAbsX;
+                float sy = e.mirrorY;
+                float sz = e.mirrorZ;
+                float shw = e.mirrorHalfW;
+                float shh = e.mirrorHalfH;
+                float[] fSideQuad = {
+                        sx - shw, sy - shh, sz, 1f, 0f,
+                        sx + shw, sy - shh, sz, 0f, 0f,
+                        sx + shw, sy + shh, sz, 0f, 1f,
+                        sx - shw, sy - shh, sz, 1f, 0f,
+                        sx + shw, sy + shh, sz, 0f, 1f,
+                        sx - shw, sy + shh, sz, 1f, 1f
+                };
+                int[] fsPair = uploadMirrorQuad(fSideQuad);
+                flexCockpitSideMirrorVaos[type][side] = fsPair[0];
+                flexCockpitSideMirrorVbos[type][side] = fsPair[1];
+            }
         }
     }
 
@@ -3710,8 +3876,11 @@ public final class GameRenderer {
 
     /** Lightweight offscreen rear-facing pass into a 360x100 FBO for center mirror views. */
     private void renderRearViewMirror(float horizonR, float horizonG, float horizonB) {
-        float camY = vehicleType == 1 ? 1.72f : vehicleType == 2 ? 1.40f : 1.56f;
-        transformCarPoint(0f, camY, 1.35f, mirrorCam);
+        boolean flex = hasFlexbody[vehicleType];
+        VehicleCatalog.Entry entry = VehicleCatalog.get(vehicleType);
+        float camY = flex ? (entry.roofHeight - 0.12f) : (vehicleType == 1 ? 1.72f : vehicleType == 2 ? 1.40f : 1.56f);
+        float camZ = flex ? (entry.bodyRearZ * 0.62f) : 1.35f;
+        transformCarPoint(0f, camY, camZ, mirrorCam);
         transformCarPoint(0f, camY - 0.14f, 18f, mirrorTarget);
         renderMirrorScene(mirrorFbo, MIRROR_WIDTH, MIRROR_HEIGHT, 32f,
                 horizonR, horizonG, horizonB);
@@ -3720,11 +3889,13 @@ public final class GameRenderer {
     /** Offscreen wing-mirror pass for left (side=0) or right (side=1) side mirror. */
     private void renderSideMirror(int side, float horizonR, float horizonG, float horizonB) {
         float s = side == 0 ? -1f : 1f;
+        boolean flex = hasFlexbody[vehicleType];
+        VehicleCatalog.Entry entry = VehicleCatalog.get(vehicleType);
         float[] spec = SIDE_MIRROR_SPECS[vehicleType];
         float doorDamage = side == 0 ? leftDoorDamage : rightDoorDamage;
-        float camX = s * (spec[0] + 0.09f);
-        float camY = spec[1] + 0.02f;
-        float camZ = spec[2] + 0.10f;
+        float camX = s * ((flex ? entry.mirrorAbsX : spec[0]) + 0.09f);
+        float camY = (flex ? entry.mirrorY : spec[1]) + 0.02f;
+        float camZ = (flex ? entry.mirrorZ : spec[2]) + 0.10f;
         // BeamNG-style outward blind-spot aim; door damage subtly deflects the mirror downward/outward.
         float outward = s * (1.85f + doorDamage * 1.4f);
         float drop = 0.16f + doorDamage * 1.2f;
@@ -3835,10 +4006,12 @@ public final class GameRenderer {
         float doorDamage = side == 0 ? leftDoorDamage : rightDoorDamage;
         if (doorDamage <= 0.04f) return carModel;
         float s = side == 0 ? -1f : 1f;
+        boolean flex = hasFlexbody[vehicleType];
+        VehicleCatalog.Entry entry = VehicleCatalog.get(vehicleType);
         float[] spec = SIDE_MIRROR_SPECS[vehicleType];
-        float px = s * (spec[0] - 0.08f);
-        float py = spec[1];
-        float pz = spec[2];
+        float px = s * ((flex ? entry.mirrorAbsX : spec[0]) - 0.08f);
+        float py = flex ? entry.mirrorY : spec[1];
+        float pz = flex ? entry.mirrorZ : spec[2];
         System.arraycopy(carModel, 0, sideMirrorModel, 0, 16);
         Mat4.translateM(sideMirrorModel, 0, px, py, pz);
         Mat4.rotateM(sideMirrorModel, 0, -s * doorDamage * 14f, 0f, 0f, 1f);
@@ -3848,7 +4021,8 @@ public final class GameRenderer {
     }
 
     private void drawCockpitSideMirror(int side, float[] modelMatrix) {
-        int vao = cockpitSideMirrorVaos[vehicleType][side];
+        int vao = hasFlexbody[vehicleType] ? flexCockpitSideMirrorVaos[vehicleType][side]
+                : cockpitSideMirrorVaos[vehicleType][side];
         if (vao == 0) return;
         Mat4.multiplyMM(mirrorMatrix, 0, viewProjection, 0, modelMatrix, 0);
         gl.glUseProgram(mirrorProgram);
@@ -3865,7 +4039,8 @@ public final class GameRenderer {
     }
 
     private void drawCockpitRearViewMirror() {
-        int vao = cockpitMirrorVaos[vehicleType];
+        int vao = hasFlexbody[vehicleType] ? flexCockpitMirrorVaos[vehicleType]
+                : cockpitMirrorVaos[vehicleType];
         if (vao == 0) return;
         Mat4.multiplyMM(mirrorMatrix, 0, viewProjection, 0, carModel, 0);
         gl.glUseProgram(mirrorProgram);
@@ -8244,6 +8419,185 @@ public final class GameRenderer {
         }
         b.box(0,0,.030f,.047f,.016f,.006f,0xFF6FBDC1,.62f);
         return b;
+    }
+
+    /** High-detail 3D tubular-torus steering wheel bespoke to each vehicle's cockpit era & style. */
+    private Builder buildVehicleSteeringWheel(int type) {
+        Builder b = new Builder();
+        boolean sportFlatBottom = (type == 2 || type == 5);
+        boolean woodClassic = (type == 3);
+        boolean rugged4x4 = (type == 1);
+        boolean retroTwoSpoke = (type == 4);
+
+        int rimColor = woodClassic ? 0xFF6A3B1A : (type == 5 ? 0xFF1A1E24 : type == 2 ? 0xFF1C2026 : 0xFF23282E);
+        float rimGloss = woodClassic ? 0.76f : (sportFlatBottom ? 0.28f : 0.24f);
+        int spokeColor = woodClassic ? 0xFFBAC0C6 : (type == 2 ? 0xFF8A929A : type == 5 ? 0xFF2A3038 : type == 0 ? 0xFF646C74 : 0xFF343A40);
+        float spokeGloss = woodClassic ? 0.85f : (type == 2 ? 0.68f : 0.45f);
+        int hubColor = woodClassic ? 0xFF28201B : 0xFF1A1F24;
+        int accent = cockpitAccentColor(type);
+
+        float majorR = woodClassic ? 0.184f : (sportFlatBottom ? 0.168f : 0.174f);
+        float baseMinorR = woodClassic ? 0.0135f : (sportFlatBottom ? 0.0185f : 0.0160f);
+        int sectors = 28;
+        int tubeSegs = 8;
+        float[][] ringX = new float[sectors][tubeSegs];
+        float[][] ringY = new float[sectors][tubeSegs];
+        float[][] ringZ = new float[sectors][tubeSegs];
+        for (int i = 0; i < sectors; i++) {
+            float a = (float) (i * 2.0 * Math.PI / sectors);
+            float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
+            float cx = majorR * ca, cy = majorR * sa;
+            if (sportFlatBottom && cy < -majorR * 0.84f) cy = -majorR * 0.84f;
+            float thumbBump = sportFlatBottom && Math.abs(ca) > 0.78f && sa > -0.15f && sa < 0.42f ? 1.18f : 1.0f;
+            float mr = baseMinorR * thumbBump;
+            float rLen = (float) Math.sqrt(cx * cx + cy * cy) + 1e-6f;
+            float rx = cx / rLen, ry = cy / rLen;
+            for (int j = 0; j < tubeSegs; j++) {
+                float phi = (float) (j * 2.0 * Math.PI / tubeSegs);
+                float cp = (float) Math.cos(phi), sp = (float) Math.sin(phi);
+                ringX[i][j] = cx + rx * cp * mr;
+                ringY[i][j] = cy + ry * cp * mr;
+                ringZ[i][j] = sp * mr;
+            }
+        }
+        for (int i = 0; i < sectors; i++) {
+            int ni = (i + 1) % sectors;
+            float aMid = (float) ((i + 0.5) * 2.0 * Math.PI / sectors);
+            boolean topStripe = sportFlatBottom && Math.abs(aMid - Math.PI * 0.5) < 0.13;
+            int segCol = topStripe ? accent : rimColor;
+            for (int j = 0; j < tubeSegs; j++) {
+                int nj = (j + 1) % tubeSegs;
+                b.quad(p(ringX[i][j], ringY[i][j], ringZ[i][j]),
+                        p(ringX[ni][j], ringY[ni][j], ringZ[ni][j]),
+                        p(ringX[ni][nj], ringY[ni][nj], ringZ[ni][nj]),
+                        p(ringX[i][nj], ringY[i][nj], ringZ[i][nj]),
+                        segCol, 1f, topStripe ? 0.45f : rimGloss);
+            }
+        }
+        // Classic chrome horn ring on Stern 300
+        if (woodClassic) {
+            for (int i = 0; i < 20; i++) {
+                float a0 = (float) (i * 2.0 * Math.PI / 20), a1 = (float) ((i + 1) * 2.0 * Math.PI / 20);
+                bar(b, 0.105f * (float) Math.cos(a0), 0.105f * (float) Math.sin(a0), 0.015f,
+                        0.105f * (float) Math.cos(a1), 0.105f * (float) Math.sin(a1), 0.015f, 0.0045f, 0xFFD0D5DC);
+            }
+        }
+        // Sculpted spokes per archetype
+        float[] spokeAngles = retroTwoSpoke
+                ? new float[]{-0.22f, (float) Math.PI + 0.22f}
+                : woodClassic
+                ? new float[]{-0.32f, (float) Math.PI + 0.32f, -1.15f, -1.99f}
+                : rugged4x4
+                ? new float[]{-0.18f, (float) Math.PI + 0.18f, (float) (-Math.PI * 0.5)}
+                : new float[]{-0.10f, (float) Math.PI + 0.10f, (float) (-Math.PI * 0.5)};
+        float spokeW = sportFlatBottom ? 0.018f : (rugged4x4 ? 0.022f : 0.015f);
+        for (float ang : spokeAngles) {
+            float dx = (float) Math.cos(ang), dy = (float) Math.sin(ang);
+            float nx = -dy * spokeW, ny = dx * spokeW;
+            float rOut = majorR - baseMinorR * 0.4f;
+            float endY = dy * rOut;
+            if (sportFlatBottom && endY < -majorR * 0.84f) endY = -majorR * 0.84f;
+            b.quad(p(dx * 0.045f - nx, dy * 0.045f - ny, 0.014f),
+                    p(dx * rOut - nx * 0.75f, endY - ny * 0.75f, 0.004f),
+                    p(dx * rOut + nx * 0.75f, endY + ny * 0.75f, 0.004f),
+                    p(dx * 0.045f + nx, dy * 0.045f + ny, 0.014f),
+                    spokeColor, 1f, spokeGloss);
+            b.quad(p(dx * 0.045f + nx, dy * 0.045f + ny, -0.010f),
+                    p(dx * rOut + nx * 0.75f, endY + ny * 0.75f, -0.006f),
+                    p(dx * rOut - nx * 0.75f, endY - ny * 0.75f, -0.006f),
+                    p(dx * 0.045f - nx, dy * 0.045f - ny, -0.010f),
+                    hubColor, 1f, 0.22f);
+        }
+        // Sculpted 3D center airbag/horn boss (beveled disc + subtle metallic ring)
+        float hubR = retroTwoSpoke ? 0.052f : 0.062f;
+        for (int i = 0; i < 18; i++) {
+            float a0 = (float) (i * 2.0 * Math.PI / 18), a1 = (float) ((i + 1) * 2.0 * Math.PI / 18);
+            float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+            float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+            b.tri(p(0, 0, 0.028f), p(hubR * 0.82f * c0, hubR * 0.82f * s0, 0.024f),
+                    p(hubR * 0.82f * c1, hubR * 0.82f * s1, 0.024f), hubColor, 1f, 0.30f);
+            b.quad(p(hubR * 0.82f * c0, hubR * 0.82f * s0, 0.024f),
+                    p(hubR * c0, hubR * s0, 0.012f),
+                    p(hubR * c1, hubR * s1, 0.012f),
+                    p(hubR * 0.82f * c1, hubR * 0.82f * s1, 0.024f), spokeColor, 1f, 0.55f);
+            b.quad(p(hubR * c0, hubR * s0, 0.012f), p(hubR * c0, hubR * s0, -0.022f),
+                    p(hubR * c1, hubR * s1, -0.022f), p(hubR * c1, hubR * s1, 0.012f), hubColor, 1f, 0.22f);
+        }
+        // Clean de-badged geometric accent bar in center boss
+        b.box(0f, 0f, 0.029f, 0.034f, 0.008f, 0.004f, accent, 0.65f);
+        // Sculpted metallic shift paddles on modern sport/supercar wheels
+        if (sportFlatBottom || type == 0) {
+            for (float side : new float[]{-1f, 1f}) {
+                b.box(side * 0.145f, 0.026f, -0.028f, 0.024f, 0.068f, 0.007f,
+                        type == 5 ? accent : 0xFFA4AEB6, 0.72f);
+            }
+        }
+        return b;
+    }
+
+    /** Crisp fitted dual-dial + digital telemetry instrument cluster in local space around (0,0,0). */
+    private Builder buildFlexGaugeCluster(int type, boolean backlightOnly) {
+        Builder b = new Builder();
+        int accent = cockpitAccentColor(type);
+        if (!backlightOnly) {
+            // Sleek dark anti-glare cluster backing plate
+            b.box(0f, 0f, -0.005f, 0.315f, 0.114f, 0.006f, 0xFF0A1015, 0.22f);
+            // Center digital LCD screen housing
+            b.box(0f, 0.002f, -0.001f, 0.064f, 0.088f, 0.003f, 0xFF071319, 0.16f);
+            b.box(0f, 0.044f, 0.001f, 0.058f, 0.0028f, 0.002f, accent, 0.75f);
+            gaugeText(b, "GEAR", 0f, 0.036f, 0.002f, 0.00095f, 0xFFB8DCD8);
+            gaugeText(b, "KM/H", 0f, -0.014f, 0.002f, 0.00092f, 0xFFA6CED0);
+        }
+        // Crisp twin dials: left Speedometer (0..320), right Tachometer (0..redline)
+        float z = backlightOnly ? 0.0018f : 0.0005f;
+        flexGaugeDial(b, -0.095f, 0f, z, 0.054f, 320f, 20f, Float.POSITIVE_INFINITY, accent, backlightOnly);
+        flexGaugeDial(b, 0.095f, 0f, z, 0.054f, tachometerLimit(type) / 1000f, 0.5f,
+                tachometerRedline(type) / 1000f, accent, backlightOnly);
+        if (backlightOnly) {
+            b.box(0f, 0.044f, 0.0025f, 0.058f, 0.0030f, 0.002f, accent, 2.0f);
+            b.box(0f, -0.042f, 0.0025f, 0.052f, 0.0022f, 0.002f, accent, 2.0f);
+        }
+        return b;
+    }
+
+    private static void flexGaugeDial(Builder b, float x, float y, float z, float radius,
+                                      float fullScale, float tickStep, float warningAt,
+                                      int accent, boolean backlightOnly) {
+        int segs = 32;
+        if (!backlightOnly) {
+            for (int i = 0; i < segs; i++) {
+                float a0 = (float) (i * 2.0 * Math.PI / segs), a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+                float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+                b.tri(p(x, y, z), p(x + radius * c0, y + radius * s0, z),
+                        p(x + radius * c1, y + radius * s1, z), 0xFF0A141A, 1f, 0.16f);
+                // Metallic outer bezel ring
+                b.quad(p(x + radius * c0, y + radius * s0, z + 0.0006f),
+                        p(x + (radius + 0.0045f) * c0, y + (radius + 0.0045f) * s0, z + 0.0018f),
+                        p(x + (radius + 0.0045f) * c1, y + (radius + 0.0045f) * s1, z + 0.0018f),
+                        p(x + radius * c1, y + radius * s1, z + 0.0006f), 0xFF8C9AA2, 1f, 0.72f);
+            }
+        }
+        int ticks = Math.max(4, Math.round(fullScale / tickStep));
+        for (int i = 0; i <= ticks; i++) {
+            float val = i * tickStep;
+            float frac = clamp(val / fullScale, 0f, 1f);
+            float deg = 210f - frac * 240f;
+            float rad = (float) Math.toRadians(deg);
+            float ca = (float) Math.cos(rad), sa = (float) Math.sin(rad);
+            boolean major = (i % 2 == 0);
+            boolean warn = val >= warningAt;
+            float rIn = radius * (major ? 0.72f : 0.82f);
+            float rOut = radius * 0.94f;
+            float hw = major ? 0.0019f : 0.0011f;
+            float nx = -sa * hw, ny = ca * hw;
+            int col = warn ? 0xFFFF4B3A : (major ? (backlightOnly ? 0xFFEAF6FA : 0xFFCBD9DE) : accent);
+            b.quad(p(x + ca * rIn - nx, y + sa * rIn - ny, z + 0.0012f),
+                    p(x + ca * rOut - nx, y + sa * rOut - ny, z + 0.0012f),
+                    p(x + ca * rOut + nx, y + sa * rOut + ny, z + 0.0012f),
+                    p(x + ca * rIn + nx, y + sa * rIn + ny, z + 0.0012f),
+                    col, 1f, backlightOnly ? 2.0f : 0.55f);
+        }
     }
 
     private Builder buildGaugeNeedle() {

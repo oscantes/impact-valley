@@ -35,7 +35,11 @@ final class CockpitSightline {
         return s == 1 ? -1.13f : s == 2 ? -.99f : -.98f;
     }
 
-    /** Eye Y adjusted for imported flexbody shells whose real roof height differs from procedural shells. */
+    /** Eye position adjusted for imported flexbody shells whose real roof & column differ from procedural shells. */
+    static float flexbodyEyeX(int type, boolean hasFlexbody) {
+        return hasFlexbody ? VehicleCatalog.get(type).eyeX : -0.35f;
+    }
+
     static float flexbodyEyeY(int type, boolean hasFlexbody) {
         return hasFlexbody ? VehicleCatalog.get(type).eyeY : eyeY(type);
     }

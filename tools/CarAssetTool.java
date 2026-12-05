@@ -134,7 +134,7 @@ public final class CarAssetTool {
 
         // 2: Vortex M4 Coupe (BMW M4 Competition by SRT Performance, CC-BY 4.0)
         CONFIGS.put("bmw_m4", new CarConfig(
-                "bmw_m4", 4.76f, 180f, 0f, 44000, 0xB82934,
+                "bmw_m4", 4.76f, 180f, 0f, 48000, 0xB82934,
                 new String[]{"logo", "emblem", "badge", "plate"},
                 new String[]{"logo", "badge", "plate", "emblem", "engine51", "raidiator1"},
                 new String[]{"white41", "zx1", "livery1", "body151", "paint", "carpaint"},
@@ -702,12 +702,15 @@ public final class CarAssetTool {
             String lMat = t.matName.toLowerCase(Locale.ROOT);
             String both = lMesh + " " + lMat;
 
-            // Per-car de-badging & stray geometry removal
+            // Per-car de-badging & static steering wheel removal (replaced by live animated 3D steering wheel)
             if ("w123".equals(cfg.id) && !lMat.contains("body") && Math.abs(cxT) < 0.06f && cyT > 0.80f && czT < -2.02f) continue; // standing hood star
             if ("yugo".equals(cfg.id) && Math.abs(cxT) < 0.32f && cyT < 0.44f && czT < -1.84f) continue; // front plate
+            if ("yugo".equals(cfg.id) && cxT > -0.57f && cxT < -0.14f && cyT > 0.78f && cyT < 1.24f && czT > -0.63f && czT < -0.32f) continue; // static steering wheel
             if ("niva".equals(cfg.id) && lMat.contains("tiremat") && cyT > 0.74f) continue; // tall vertical strut rods
             if ("audi100".equals(cfg.id) && lMat.contains("palettematerial003") && Math.abs(cxT) < 0.24f && cyT > 0.50f && cyT < 0.78f && czT < -2.12f) continue; // front rings badge
             if ("audi100".equals(cfg.id) && Math.abs(cxT) < 0.30f && cyT > 0.26f && cyT < 0.48f && czT < -2.31f) continue; // front bumper plate
+            if ("audi100".equals(cfg.id) && cxT > -0.63f && cxT < -0.15f && cyT > 0.62f && cyT < 1.12f && czT > -0.66f && czT < -0.22f) continue; // static steering wheel
+            if ("bmw_m4".equals(cfg.id) && cxT > -0.58f && cxT < -0.15f && cyT > 0.65f && cyT < 1.08f && czT > -0.49f && czT < -0.18f) continue; // static steering wheel
 
             boolean isWheel = matchesAny(both, cfg.wheelKeywords);
             if (!isWheel && "w123".equals(cfg.id) && cyT < 0.65f && Math.abs(cxT) > 0.46f) {
@@ -758,7 +761,7 @@ public final class CarAssetTool {
                 if (!isGlass && czT < -1.97f && fnz > 0.72f && Math.hypot(Math.abs(cxT) - 0.66f, cyT - 0.61f) < 0.088f) {
                     isHeadlight = true;
                 }
-                if (!isGlass && czT > 1.94f && cyT > 0.55f && cyT < 0.84f && Math.abs(cxT) > 0.48f) {
+                if (!isGlass && czT > 1.98f && cyT > 0.56f && cyT < 0.78f && Math.abs(cxT) > 0.68f && fnz > 0.55f) {
                     isTaillight = true;
                 }
             }
@@ -803,14 +806,28 @@ public final class CarAssetTool {
                 t.r = 0.88f; t.g = 0.13f; t.b = 0.10f; t.a = 1.0f; t.gloss = 2.0f;
             } else if (isInterior) {
                 t.section = SEC_INTERIOR;
-                if ("yugo".equals(cfg.id) || "audi100".equals(cfg.id)) {
-                    t.r = 0.22f; t.g = 0.23f; t.b = 0.26f;
+                if ("yugo".equals(cfg.id)) {
+                    boolean seatZone = czT > -0.25f && Math.abs(cxT) < 0.70f;
+                    t.r = seatZone ? 0.34f : 0.25f;
+                    t.g = seatZone ? 0.32f : 0.26f;
+                    t.b = seatZone ? 0.30f : 0.29f;
+                    t.gloss = seatZone ? 0.14f : 0.22f;
+                } else if ("audi100".equals(cfg.id)) {
+                    t.r = 0.24f; t.g = 0.25f; t.b = 0.28f;
+                    t.gloss = 0.22f;
+                } else if ("bmw_m4".equals(cfg.id)) {
+                    float lum = t.r * 0.299f + t.g * 0.587f + t.b * 0.114f;
+                    t.r = clamp01(t.r * 0.82f + 0.08f);
+                    t.g = clamp01(t.g * 0.82f + 0.08f);
+                    t.b = clamp01(t.b * 0.82f + 0.09f);
+                    t.gloss = lum > 0.52f ? 0.58f : 0.24f;
                 } else {
-                    t.r = clamp01(t.r * 0.60f + 0.06f);
-                    t.g = clamp01(t.g * 0.60f + 0.06f);
-                    t.b = clamp01(t.b * 0.60f + 0.07f);
+                    t.r = clamp01(t.r * 0.78f + 0.08f);
+                    t.g = clamp01(t.g * 0.78f + 0.08f);
+                    t.b = clamp01(t.b * 0.78f + 0.09f);
+                    t.gloss = 0.20f;
                 }
-                t.a = 1.0f; t.gloss = 0.16f;
+                t.a = 1.0f;
             } else if (isPaint) {
                 t.section = SEC_BODY_PAINT;
                 float ao = 0.88f + 0.12f * clamp01(cyT / Math.max(0.8f, carH));
@@ -821,11 +838,21 @@ public final class CarAssetTool {
                 if ("audi100".equals(cfg.id) || "yugo".equals(cfg.id)) {
                     float lum = t.r * 0.299f + t.g * 0.587f + t.b * 0.114f;
                     if (lum > 0.72f) {
-                        boolean chromeZone = !"audi100".equals(cfg.id) && (cyT > 0.42f && cyT < 0.76f && (czT < -1.80f || czT > 1.80f));
-                        t.r = chromeZone ? 0.56f : 0.14f;
-                        t.g = chromeZone ? 0.58f : 0.15f;
-                        t.b = chromeZone ? 0.62f : 0.17f;
-                        t.gloss = chromeZone ? 0.82f : 0.28f;
+                        boolean inAudiCabin = "audi100".equals(cfg.id) && Math.abs(cxT) < 0.78f && czT > -1.02f && czT < 0.90f && cyT > 0.44f && cyT < 1.32f;
+                        if (inAudiCabin) {
+                            t.section = SEC_INTERIOR;
+                            boolean seatZone = czT > -0.25f && Math.abs(cxT) < 0.68f && cyT < 1.22f;
+                            t.r = seatZone ? 0.30f : 0.24f;
+                            t.g = seatZone ? 0.31f : 0.25f;
+                            t.b = seatZone ? 0.34f : 0.28f;
+                            t.gloss = seatZone ? 0.16f : 0.24f;
+                        } else {
+                            boolean chromeZone = !"audi100".equals(cfg.id) && (cyT > 0.42f && cyT < 0.76f && (czT < -1.80f || czT > 1.80f));
+                            t.r = chromeZone ? 0.56f : 0.14f;
+                            t.g = chromeZone ? 0.58f : 0.15f;
+                            t.b = chromeZone ? 0.62f : 0.17f;
+                            t.gloss = chromeZone ? 0.82f : 0.28f;
+                        }
                     }
                 } else {
                     t.r = clamp01(t.r * 0.86f + 0.05f);
@@ -888,8 +915,9 @@ public final class CarAssetTool {
             t.region = classifyRegion(t, cxT, cyT, czT, bodyW, bodyH, bodyL, cfg);
         }
 
-        // Add inner dark structural chassis/engine bay
+        // Add inner dark structural chassis/engine bay & bespoke fitted interiors + modeled exhaust tips
         addUnderbodyChassis(bodyTris, bodyW, bodyH, bodyL);
+        addBespokeInteriorAndExhaust(bodyTris, cfg);
 
         @SuppressWarnings("unchecked")
         List<Tri>[] sections = new List[SECTION_COUNT];
@@ -1092,13 +1120,250 @@ public final class CarAssetTool {
     }
 
     private static void addUnderbodyChassis(List<Tri> tris, float carW, float carH, float carL) {
-        float hw = carW * 0.33f;
+        float hw = carW * 0.31f;
         float fz = -carL * 0.38f, rz = carL * 0.36f;
-        float yBot = 0.25f, yTop = Math.min(0.62f, carH * 0.44f);
-        addBox(tris, 0f, yBot + (yTop - yBot) * 0.5f, -carL * 0.26f, hw * 0.78f, (yTop - yBot) * 0.42f, carL * 0.12f,
+        float yBot = 0.19f, yTop = Math.min(0.54f, carH * 0.38f);
+        // Engine bay block kept strictly ahead of the cabin firewall
+        addBox(tris, 0f, yBot + (yTop - yBot) * 0.5f, -carL * 0.31f, hw * 0.74f, (yTop - yBot) * 0.40f, carL * 0.095f,
                 0.13f, 0.14f, 0.16f, 0.32f, SEC_TRIM);
-        addBox(tris, 0f, yBot + 0.05f, (fz + rz) * 0.5f, hw, 0.05f, (rz - fz) * 0.47f,
+        // Low flat underbody pan below cabin floor
+        addBox(tris, 0f, yBot + 0.025f, (fz + rz) * 0.5f, hw, 0.025f, (rz - fz) * 0.46f,
                 0.09f, 0.10f, 0.11f, 0.18f, SEC_TRIM);
+    }
+
+    private static void addBespokeInteriorAndExhaust(List<Tri> tris, CarConfig cfg) {
+        if ("niva".equals(cfg.id)) {
+            // Modeled steel rear-left exhaust tip under bumper (matches VehicleCatalog exhaustTips)
+            addExhaustPipe(tris, -0.48f, 0.25f, 2.08f, 0.032f, 0.18f, 0.64f, 0.66f, 0.70f);
+            // Sealed firewall & floor pan (eliminates all engine-bay / front-tire see-through)
+            addBox(tris, 0f, 0.68f, -0.82f, 0.80f, 0.36f, 0.035f, 0.14f, 0.15f, 0.17f, 0.12f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.34f, 0.08f, 0.78f, 0.03f, 0.90f, 0.13f, 0.14f, 0.15f, 0.10f, SEC_INTERIOR);
+            // Aluminum pedals in driver footwell
+            for (float px : new float[]{-0.48f, -0.37f, -0.26f}) {
+                addBox(tris, px, 0.46f, -0.76f, 0.032f, 0.055f, 0.012f, 0.56f, 0.58f, 0.62f, 0.65f, SEC_INTERIOR);
+            }
+            // Sculpted utilitarian 4x4 dashboard (fitted cleanly to sill y=1.04, z=-0.77)
+            addBox(tris, 0f, 0.96f, -0.64f, 0.78f, 0.075f, 0.18f, 0.22f, 0.23f, 0.25f, 0.20f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.85f, -0.60f, 0.77f, 0.085f, 0.14f, 0.17f, 0.18f, 0.20f, 0.16f, SEC_INTERIOR);
+            // Driver instrument binnacle shroud (houses live animated cluster at x=-0.36, y=0.96, z=-0.47)
+            addBox(tris, -0.36f, 1.045f, -0.56f, 0.22f, 0.018f, 0.11f, 0.18f, 0.19f, 0.21f, 0.22f, SEC_INTERIOR);
+            addBox(tris, -0.57f, 0.96f, -0.56f, 0.018f, 0.085f, 0.11f, 0.18f, 0.19f, 0.21f, 0.22f, SEC_INTERIOR);
+            addBox(tris, -0.15f, 0.96f, -0.56f, 0.018f, 0.085f, 0.11f, 0.18f, 0.19f, 0.21f, 0.22f, SEC_INTERIOR);
+            addBox(tris, -0.36f, 0.96f, -0.51f, 0.20f, 0.078f, 0.015f, 0.08f, 0.09f, 0.11f, 0.14f, SEC_INTERIOR);
+            // Steering column shaft
+            addCylZ(tris, -0.36f, 0.89f, -0.56f, -0.36f, 0.92f, -0.38f, 0.032f, 12, 0.20f, 0.21f, 0.23f, 0.28f, SEC_INTERIOR);
+            // Center stack: rugged vents, 4x4 rocker switches, climate sliders
+            addBox(tris, 0.04f, 0.94f, -0.47f, 0.14f, 0.075f, 0.025f, 0.12f, 0.13f, 0.15f, 0.18f, SEC_INTERIOR);
+            for (int v = 0; v < 4; v++) {
+                addBox(tris, 0.04f, 0.985f - v * 0.018f, -0.452f, 0.11f, 0.005f, 0.012f, 0.38f, 0.40f, 0.43f, 0.35f, SEC_INTERIOR);
+            }
+            for (int sw = 0; sw < 4; sw++) {
+                addBox(tris, -0.05f + sw * 0.06f, 0.855f, -0.46f, 0.018f, 0.014f, 0.014f,
+                        sw == 0 ? 0.78f : 0.34f, sw == 0 ? 0.22f : 0.36f, sw == 0 ? 0.18f : 0.38f, 0.35f, SEC_INTERIOR);
+            }
+            // Passenger glove shelf & off-road grab handle bar
+            addBox(tris, 0.44f, 0.89f, -0.47f, 0.24f, 0.055f, 0.02f, 0.16f, 0.17f, 0.19f, 0.18f, SEC_INTERIOR);
+            addBox(tris, 0.44f, 0.96f, -0.43f, 0.22f, 0.014f, 0.014f, 0.46f, 0.48f, 0.50f, 0.42f, SEC_INTERIOR);
+            addBox(tris, 0.24f, 0.96f, -0.46f, 0.016f, 0.016f, 0.032f, 0.28f, 0.30f, 0.32f, 0.30f, SEC_INTERIOR);
+            addBox(tris, 0.64f, 0.96f, -0.46f, 0.016f, 0.016f, 0.032f, 0.28f, 0.30f, 0.32f, 0.30f, SEC_INTERIOR);
+            // Transmission tunnel + main gearbox lever + 4WD transfer-case hi/lo lever
+            addBox(tris, 0f, 0.46f, -0.18f, 0.14f, 0.14f, 0.56f, 0.16f, 0.17f, 0.19f, 0.16f, SEC_INTERIOR);
+            addCylY(tris, -0.02f, 0.58f, 0.82f, -0.28f, 0.012f, 10, 0.58f, 0.60f, 0.64f, 0.72f, SEC_INTERIOR);
+            addCylY(tris, -0.02f, 0.81f, 0.86f, -0.28f, 0.028f, 12, 0.14f, 0.15f, 0.17f, 0.32f, SEC_INTERIOR);
+            addCylY(tris, 0.07f, 0.58f, 0.74f, -0.14f, 0.010f, 10, 0.48f, 0.50f, 0.54f, 0.65f, SEC_INTERIOR);
+            addCylY(tris, 0.07f, 0.73f, 0.77f, -0.14f, 0.022f, 10, 0.18f, 0.19f, 0.21f, 0.28f, SEC_INTERIOR);
+            // Inner door cards & armrests
+            for (float s : new float[]{-1f, 1f}) {
+                addBox(tris, s * 0.79f, 0.74f, 0.08f, 0.035f, 0.28f, 0.86f, 0.20f, 0.22f, 0.23f, 0.16f, SEC_INTERIOR);
+                addBox(tris, s * 0.74f, 0.82f, 0.02f, 0.045f, 0.030f, 0.34f, 0.28f, 0.30f, 0.31f, 0.22f, SEC_INTERIOR);
+                addBox(tris, s * 0.74f, 0.90f, -0.18f, 0.015f, 0.018f, 0.08f, 0.55f, 0.57f, 0.60f, 0.62f, SEC_INTERIOR);
+            }
+            // Rugged contoured seats (omit driver headrest so look-back stays clear)
+            addBespokeSeat(tris, -0.38f, 0.58f, 0.16f, 0.24f, 0.46f, true, 0.28f, 0.30f, 0.27f, 0.20f, 0.21f, 0.20f);
+            addBespokeSeat(tris, 0.38f, 0.58f, 0.16f, 0.24f, 0.46f, false, 0.28f, 0.30f, 0.27f, 0.20f, 0.21f, 0.20f);
+            addBox(tris, 0f, 0.62f, 0.95f, 0.68f, 0.08f, 0.24f, 0.26f, 0.28f, 0.25f, 0.14f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.90f, 1.15f, 0.68f, 0.24f, 0.07f, 0.24f, 0.26f, 0.23f, 0.14f, SEC_INTERIOR);
+            // Interior rear-view mirror housing & slim roof-flush sun visors
+            addBox(tris, 0f, 1.445f, -0.37f, 0.115f, 0.032f, 0.014f, 0.13f, 0.14f, 0.16f, 0.22f, SEC_INTERIOR);
+            addBox(tris, 0f, 1.495f, -0.37f, 0.011f, 0.036f, 0.012f, 0.18f, 0.19f, 0.21f, 0.25f, SEC_INTERIOR);
+            for (float s : new float[]{-1f, 1f}) {
+                addBox(tris, s * 0.38f, 1.54f, -0.32f, 0.17f, 0.008f, 0.055f, 0.26f, 0.27f, 0.28f, 0.14f, SEC_INTERIOR);
+            }
+        } else if ("w123".equals(cfg.id)) {
+            // Modeled classic chrome rear-left exhaust tip
+            addExhaustPipe(tris, -0.46f, 0.27f, 2.35f, 0.030f, 0.20f, 0.74f, 0.76f, 0.80f);
+            // Sealed dark-espresso firewall & palomino carpet floor pan
+            addBox(tris, 0f, 0.66f, -1.04f, 0.76f, 0.34f, 0.04f, 0.18f, 0.14f, 0.11f, 0.14f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.32f, 0.05f, 0.74f, 0.03f, 1.05f, 0.28f, 0.22f, 0.16f, 0.10f, SEC_INTERIOR);
+            for (float px : new float[]{-0.46f, -0.35f, -0.24f}) {
+                addBox(tris, px, 0.44f, -0.96f, 0.030f, 0.052f, 0.012f, 0.52f, 0.52f, 0.54f, 0.55f, SEC_INTERIOR);
+            }
+            // Iconic 1980s Mercedes W123 horizontal dashboard (sill y=0.99, z=-1.06)
+            addBox(tris, 0f, 0.92f, -0.84f, 0.74f, 0.070f, 0.22f, 0.22f, 0.17f, 0.13f, 0.22f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.81f, -0.80f, 0.73f, 0.075f, 0.17f, 0.42f, 0.32f, 0.22f, 0.18f, SEC_INTERIOR);
+            // Glossy Zebrano walnut woodgrain fascia strip (cleanly to right of instrument binnacle) & sloping center console
+            addBox(tris, 0.28f, 0.845f, -0.625f, 0.43f, 0.042f, 0.016f, 0.44f, 0.24f, 0.11f, 0.76f, SEC_INTERIOR);
+            addBox(tris, 0.04f, 0.67f, -0.635f, 0.16f, 0.14f, 0.028f, 0.42f, 0.22f, 0.10f, 0.74f, SEC_INTERIOR);
+            // 4 iconic chrome-ringed circular Mercedes air vents
+            for (float vx : new float[]{-0.64f, -0.02f, 0.10f, 0.64f}) {
+                addCylZ(tris, vx, 0.88f, -0.635f, vx, 0.88f, -0.612f, 0.034f, 14, 0.74f, 0.76f, 0.79f, 0.85f, SEC_INTERIOR);
+                addCylZ(tris, vx, 0.88f, -0.630f, vx, 0.88f, -0.609f, 0.026f, 14, 0.10f, 0.10f, 0.11f, 0.18f, SEC_INTERIOR);
+            }
+            // Classic Becker radio faceplate & 3 chrome-bezel rotary climate dials
+            addBox(tris, 0.04f, 0.74f, -0.618f, 0.11f, 0.032f, 0.010f, 0.12f, 0.12f, 0.13f, 0.25f, SEC_INTERIOR);
+            addBox(tris, 0.04f, 0.74f, -0.610f, 0.095f, 0.008f, 0.004f, 0.72f, 0.74f, 0.76f, 0.78f, SEC_INTERIOR);
+            for (float kx : new float[]{-0.03f, 0.04f, 0.11f}) {
+                addCylZ(tris, kx, 0.66f, -0.625f, kx, 0.66f, -0.602f, 0.018f, 12, 0.14f, 0.14f, 0.15f, 0.35f, SEC_INTERIOR);
+                addCylZ(tris, kx, 0.66f, -0.620f, kx, 0.66f, -0.600f, 0.022f, 12, 0.70f, 0.72f, 0.74f, 0.80f, SEC_INTERIOR);
+            }
+            // Deep-recessed Mercedes instrument binnacle (houses live cluster at x=-0.36, y=0.90, z=-0.62)
+            addBox(tris, -0.36f, 0.995f, -0.71f, 0.22f, 0.020f, 0.12f, 0.20f, 0.16f, 0.12f, 0.24f, SEC_INTERIOR);
+            addBox(tris, -0.57f, 0.90f, -0.71f, 0.018f, 0.092f, 0.12f, 0.20f, 0.16f, 0.12f, 0.24f, SEC_INTERIOR);
+            addBox(tris, -0.15f, 0.90f, -0.71f, 0.018f, 0.092f, 0.12f, 0.20f, 0.16f, 0.12f, 0.24f, SEC_INTERIOR);
+            addBox(tris, -0.36f, 0.90f, -0.66f, 0.20f, 0.082f, 0.015f, 0.07f, 0.08f, 0.09f, 0.14f, SEC_INTERIOR);
+            // Steering column shaft
+            addCylZ(tris, -0.36f, 0.83f, -0.70f, -0.36f, 0.86f, -0.51f, 0.030f, 12, 0.18f, 0.15f, 0.13f, 0.28f, SEC_INTERIOR);
+            // Center tunnel + gated chrome shifter with walnut knob
+            addBox(tris, 0.02f, 0.48f, -0.14f, 0.15f, 0.15f, 0.62f, 0.36f, 0.28f, 0.20f, 0.16f, SEC_INTERIOR);
+            addBox(tris, 0.02f, 0.635f, -0.36f, 0.11f, 0.012f, 0.20f, 0.44f, 0.24f, 0.11f, 0.76f, SEC_INTERIOR);
+            addCylY(tris, 0.02f, 0.64f, 0.79f, -0.38f, 0.010f, 10, 0.76f, 0.78f, 0.82f, 0.88f, SEC_INTERIOR);
+            addCylY(tris, 0.02f, 0.78f, 0.84f, -0.38f, 0.026f, 12, 0.40f, 0.22f, 0.10f, 0.72f, SEC_INTERIOR);
+            // Palomino-tan door cards with walnut trim strips & chrome handles
+            for (float s : new float[]{-1f, 1f}) {
+                addBox(tris, s * 0.74f, 0.68f, -0.02f, 0.032f, 0.27f, 0.96f, 0.48f, 0.37f, 0.25f, 0.16f, SEC_INTERIOR);
+                addBox(tris, s * 0.705f, 0.84f, -0.05f, 0.015f, 0.025f, 0.82f, 0.44f, 0.24f, 0.11f, 0.72f, SEC_INTERIOR);
+                addBox(tris, s * 0.695f, 0.75f, -0.06f, 0.042f, 0.028f, 0.36f, 0.36f, 0.27f, 0.18f, 0.20f, SEC_INTERIOR);
+                addBox(tris, s * 0.700f, 0.81f, -0.24f, 0.014f, 0.016f, 0.08f, 0.75f, 0.77f, 0.80f, 0.85f, SEC_INTERIOR);
+            }
+            // Plush palomino-tan seats
+            addBespokeSeat(tris, -0.37f, 0.53f, 0.04f, 0.24f, 0.42f, true, 0.56f, 0.43f, 0.28f, 0.44f, 0.33f, 0.21f);
+            addBespokeSeat(tris, 0.37f, 0.53f, 0.04f, 0.24f, 0.42f, false, 0.56f, 0.43f, 0.28f, 0.44f, 0.33f, 0.21f);
+            addBox(tris, 0f, 0.55f, 0.82f, 0.64f, 0.08f, 0.26f, 0.54f, 0.41f, 0.27f, 0.14f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.82f, 1.03f, 0.64f, 0.24f, 0.07f, 0.50f, 0.38f, 0.25f, 0.14f, SEC_INTERIOR);
+            // Interior rear-view mirror & slim roof-flush sun visors
+            addBox(tris, 0f, 1.26f, -0.59f, 0.112f, 0.030f, 0.014f, 0.16f, 0.14f, 0.13f, 0.24f, SEC_INTERIOR);
+            addBox(tris, 0f, 1.305f, -0.59f, 0.011f, 0.036f, 0.012f, 0.22f, 0.20f, 0.18f, 0.28f, SEC_INTERIOR);
+            for (float s : new float[]{-1f, 1f}) {
+                addBox(tris, s * 0.35f, 1.34f, -0.53f, 0.17f, 0.008f, 0.055f, 0.56f, 0.48f, 0.38f, 0.14f, SEC_INTERIOR);
+            }
+        } else if ("carconcept".equals(cfg.id)) {
+            // Sculpted matte-carbon rear diffuser + twin large-bore titanium supercar exhausts + LED taillight bar
+            addBox(tris, 0f, 0.27f, 2.24f, 0.54f, 0.10f, 0.045f, 0.11f, 0.12f, 0.14f, 0.35f, SEC_TRIM);
+            for (float fx : new float[]{-0.42f, -0.29f, 0.29f, 0.42f}) {
+                addBox(tris, fx, 0.25f, 2.285f, 0.010f, 0.085f, 0.040f, 0.14f, 0.15f, 0.17f, 0.40f, SEC_TRIM);
+            }
+            addExhaustPipe(tris, -0.17f, 0.28f, 2.345f, 0.046f, 0.18f, 0.74f, 0.77f, 0.82f);
+            addExhaustPipe(tris, 0.17f, 0.28f, 2.345f, 0.046f, 0.18f, 0.74f, 0.77f, 0.82f);
+            // Sleek full-width glowing crimson supercar LED taillight strip
+            addBox(tris, 0f, 0.625f, 2.29f, 0.72f, 0.020f, 0.022f, 0.92f, 0.12f, 0.10f, 2.0f, SEC_BRAKELIGHTS);
+            addBox(tris, 0f, 0.625f, 2.275f, 0.76f, 0.032f, 0.016f, 0.09f, 0.10f, 0.12f, 0.55f, SEC_TRIM);
+
+            // Sealed matte-carbon firewall & low race footwell
+            addBox(tris, 0f, 0.56f, -1.12f, 0.88f, 0.34f, 0.04f, 0.12f, 0.13f, 0.15f, 0.24f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.24f, -0.12f, 0.82f, 0.025f, 0.96f, 0.11f, 0.12f, 0.14f, 0.18f, SEC_INTERIOR);
+            for (float px : new float[]{-0.46f, -0.35f, -0.24f}) {
+                addBox(tris, px, 0.36f, -1.04f, 0.030f, 0.055f, 0.012f, 0.66f, 0.68f, 0.72f, 0.78f, SEC_INTERIOR);
+            }
+            // Wraparound matte-carbon & crimson-alcantara supercar dash bridge
+            addBox(tris, 0f, 0.82f, -0.84f, 0.82f, 0.058f, 0.28f, 0.15f, 0.16f, 0.19f, 0.34f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.73f, -0.78f, 0.80f, 0.062f, 0.18f, 0.44f, 0.13f, 0.15f, 0.20f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.855f, -0.58f, 0.76f, 0.008f, 0.012f, 0.76f, 0.18f, 0.20f, 0.48f, SEC_INTERIOR);
+            // Low-profile carbon digital instrument hood (houses live cluster at x=-0.36, y=0.79, z=-0.56)
+            addBox(tris, -0.36f, 0.885f, -0.65f, 0.20f, 0.015f, 0.12f, 0.14f, 0.15f, 0.18f, 0.42f, SEC_INTERIOR);
+            addBox(tris, -0.55f, 0.80f, -0.65f, 0.015f, 0.082f, 0.12f, 0.14f, 0.15f, 0.18f, 0.42f, SEC_INTERIOR);
+            addBox(tris, -0.17f, 0.80f, -0.65f, 0.015f, 0.082f, 0.12f, 0.14f, 0.15f, 0.18f, 0.42f, SEC_INTERIOR);
+            addBox(tris, -0.36f, 0.80f, -0.60f, 0.18f, 0.072f, 0.014f, 0.06f, 0.07f, 0.10f, 0.18f, SEC_INTERIOR);
+            // Carbon steering column sleeve
+            addCylZ(tris, -0.36f, 0.74f, -0.64f, -0.36f, 0.77f, -0.44f, 0.026f, 12, 0.16f, 0.17f, 0.20f, 0.42f, SEC_INTERIOR);
+            // Fighter-jet floating carbon center spine connecting seamlessly to dash
+            addBox(tris, 0f, 0.55f, -0.32f, 0.11f, 0.16f, 0.56f, 0.14f, 0.15f, 0.18f, 0.36f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.715f, -0.34f, 0.095f, 0.012f, 0.46f, 0.22f, 0.24f, 0.28f, 0.55f, SEC_INTERIOR);
+            addCylY(tris, 0f, 0.725f, 0.742f, -0.48f, 0.022f, 14, 0.86f, 0.18f, 0.16f, 0.65f, SEC_INTERIOR);
+            for (int t = 0; t < 4; t++) {
+                addBox(tris, -0.045f + t * 0.030f, 0.732f, -0.38f, 0.006f, 0.014f, 0.010f, 0.72f, 0.75f, 0.80f, 0.82f, SEC_INTERIOR);
+            }
+            // Frameless supercar interior rear-view mirror
+            addBox(tris, 0f, 1.07f, -0.21f, 0.105f, 0.028f, 0.012f, 0.12f, 0.13f, 0.15f, 0.35f, SEC_INTERIOR);
+            addBox(tris, 0f, 1.115f, -0.20f, 0.010f, 0.036f, 0.012f, 0.16f, 0.17f, 0.20f, 0.35f, SEC_INTERIOR);
+        } else if ("audi100".equals(cfg.id)) {
+            // Recessed dark gauge backing inside Audi's real sculpted binnacle + clean steering column sleeve
+            addBox(tris, -0.39f, 0.90f, -0.665f, 0.165f, 0.058f, 0.012f, 0.07f, 0.08f, 0.10f, 0.14f, SEC_INTERIOR);
+            addCylZ(tris, -0.39f, 0.85f, -0.64f, -0.39f, 0.89f, -0.46f, 0.026f, 12, 0.18f, 0.19f, 0.21f, 0.28f, SEC_INTERIOR);
+        } else if ("bmw_m4".equals(cfg.id)) {
+            // Recessed dark digital gauge backing flush inside M4's curved cockpit hood + steering column sleeve
+            addBox(tris, -0.36f, 0.88f, -0.615f, 0.158f, 0.056f, 0.010f, 0.05f, 0.06f, 0.08f, 0.18f, SEC_INTERIOR);
+            addCylZ(tris, -0.36f, 0.84f, -0.58f, -0.36f, 0.87f, -0.38f, 0.026f, 12, 0.16f, 0.17f, 0.19f, 0.34f, SEC_INTERIOR);
+        } else if ("yugo".equals(cfg.id)) {
+            // Recessed dark gauge backing inside Yugo's real 4-pod cluster + steering column sleeve
+            addBox(tris, -0.36f, 1.03f, -0.665f, 0.155f, 0.056f, 0.010f, 0.07f, 0.08f, 0.09f, 0.14f, SEC_INTERIOR);
+            addCylZ(tris, -0.36f, 0.98f, -0.65f, -0.36f, 1.01f, -0.47f, 0.024f, 12, 0.18f, 0.19f, 0.21f, 0.24f, SEC_INTERIOR);
+        }
+    }
+
+    private static void addExhaustPipe(List<Tri> out, float x, float y, float zTip, float radius, float len,
+                                       float r, float g, float b) {
+        float zStart = zTip - len;
+        addCylZ(out, x, y, zStart, x, y, zTip, radius, 16, r, g, b, 0.86f, SEC_TRIM);
+        // Dark soot-lined inner bore at the tailpipe mouth
+        addCylZ(out, x, y, zTip - 0.03f, x, y, zTip + 0.002f, radius * 0.78f, 14, 0.04f, 0.04f, 0.05f, 0.10f, SEC_TRIM);
+        int segs = 14;
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * 2.0 * Math.PI / segs), a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+            float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+            float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+            // Outer rim bevel
+            addQuad(out, x + c0 * radius, y + s0 * radius, zTip, x + c1 * radius, y + s1 * radius, zTip,
+                    x + c1 * radius * 0.78f, y + s1 * radius * 0.78f, zTip, x + c0 * radius * 0.78f, y + s0 * radius * 0.78f, zTip,
+                    r, g, b, 0.90f, SEC_TRIM);
+            // Deep recessed dark bore cap
+            addTriSimple(out, x, y, zTip - 0.025f,
+                    x + c0 * radius * 0.78f, y + s0 * radius * 0.78f, zTip - 0.025f,
+                    x + c1 * radius * 0.78f, y + s1 * radius * 0.78f, zTip - 0.025f,
+                    0.03f, 0.03f, 0.04f, 0.08f, SEC_TRIM);
+        }
+    }
+
+    private static void addBespokeSeat(List<Tri> out, float cx, float baseY, float cz, float halfW, float backH,
+                                       boolean omitHeadrest, float r, float g, float b, float br, float bg, float bb) {
+        // Seat cushion + side bolsters
+        addBox(out, cx, baseY, cz, halfW, 0.07f, 0.24f, r, g, b, 0.16f, SEC_INTERIOR);
+        addBox(out, cx - halfW * 0.86f, baseY + 0.05f, cz, 0.045f, 0.045f, 0.22f, br, bg, bb, 0.18f, SEC_INTERIOR);
+        addBox(out, cx + halfW * 0.86f, baseY + 0.05f, cz, 0.045f, 0.045f, 0.22f, br, bg, bb, 0.18f, SEC_INTERIOR);
+        // Reclined backrest + side bolsters
+        float backZ = cz + 0.22f;
+        float backMidY = baseY + 0.06f + backH * 0.5f;
+        addBox(out, cx, backMidY, backZ, halfW * 0.88f, backH * 0.5f, 0.065f, r, g, b, 0.16f, SEC_INTERIOR);
+        addBox(out, cx - halfW * 0.80f, backMidY, backZ - 0.03f, 0.045f, backH * 0.44f, 0.055f, br, bg, bb, 0.18f, SEC_INTERIOR);
+        addBox(out, cx + halfW * 0.80f, backMidY, backZ - 0.03f, 0.045f, backH * 0.44f, 0.055f, br, bg, bb, 0.18f, SEC_INTERIOR);
+        if (!omitHeadrest) {
+            float hy = baseY + 0.06f + backH + 0.09f;
+            addBox(out, cx - 0.06f, hy - 0.06f, backZ + 0.01f, 0.010f, 0.045f, 0.010f, 0.65f, 0.67f, 0.70f, 0.75f, SEC_INTERIOR);
+            addBox(out, cx + 0.06f, hy - 0.06f, backZ + 0.01f, 0.010f, 0.045f, 0.010f, 0.65f, 0.67f, 0.70f, 0.75f, SEC_INTERIOR);
+            addBox(out, cx, hy, backZ + 0.01f, 0.11f, 0.065f, 0.048f, r, g, b, 0.16f, SEC_INTERIOR);
+        }
+    }
+
+    private static void addCylZ(List<Tri> out, float x0, float y0, float z0, float x1, float y1, float z1,
+                                float rad, int segs, float r, float g, float b, float gloss, int sec) {
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * 2.0 * Math.PI / segs), a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+            float c0 = (float) Math.cos(a0) * rad, s0 = (float) Math.sin(a0) * rad;
+            float c1 = (float) Math.cos(a1) * rad, s1 = (float) Math.sin(a1) * rad;
+            addQuad(out, x0 + c0, y0 + s0, z0, x0 + c1, y0 + s1, z0,
+                    x1 + c1, y1 + s1, z1, x1 + c0, y1 + s0, z1, r, g, b, gloss, sec);
+        }
+    }
+
+    private static void addCylY(List<Tri> out, float cx, float y0, float y1, float cz,
+                                float rad, int segs, float r, float g, float b, float gloss, int sec) {
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * 2.0 * Math.PI / segs), a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+            float c0 = (float) Math.cos(a0) * rad, s0 = (float) Math.sin(a0) * rad;
+            float c1 = (float) Math.cos(a1) * rad, s1 = (float) Math.sin(a1) * rad;
+            addQuad(out, cx + c0, y0, cz + s0, cx + c1, y0, cz + s1,
+                    cx + c1, y1, cz + s1, cx + c0, y1, cz + s0, r, g, b, gloss, sec);
+            addTriSimple(out, cx, y1, cz, cx + c0, y1, cz + s0, cx + c1, y1, cz + s1, r, g, b, gloss, sec);
+        }
     }
 
     private static void addBox(List<Tri> out, float cx, float cy, float cz, float hx, float hy, float hz,
@@ -1154,8 +1419,8 @@ public final class CarAssetTool {
         for (int s = 0; s < SECTION_COUNT; s++) {
             List<Tri> list = bySec[s];
             if (list.isEmpty()) continue;
-            // Give painted exterior shell slightly higher budget weight than hidden interior
-            double weight = (s == SEC_BODY_PAINT) ? 1.35 : (s == SEC_INTERIOR) ? 0.50 : 1.0;
+            // Give painted exterior shell and cockpit interior crisp high-detail budget weights
+            double weight = (s == SEC_BODY_PAINT) ? 1.30 : (s == SEC_INTERIOR) ? 1.15 : 1.0;
             int secTarget = (int) Math.round(targetMax * ((double) list.size() / total) * weight);
             secTarget = Math.max(Math.min(list.size(), 200), Math.min(list.size(), secTarget));
             result.addAll(decimateSectionQem(list, secTarget));
