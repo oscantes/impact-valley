@@ -170,37 +170,6 @@
       #kb-hint { display: none; }
     }
 
-    /* Multiplayer floating launcher pill */
-    #mp-fab {
-      position: fixed;
-      right: 22px;
-      bottom: 18px;
-      z-index: 15;
-      padding: 9px 16px;
-      border-radius: 999px;
-      border: 1.5px solid rgba(45, 216, 222, 0.72);
-      background: rgba(9, 27, 36, 0.88);
-      color: #ecf7f9;
-      font-weight: 700;
-      font-size: 12px;
-      letter-spacing: 0.09em;
-      cursor: pointer;
-      backdrop-filter: blur(6px);
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
-      transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease;
-    }
-    #mp-fab:hover {
-      background: rgba(16, 44, 56, 0.96);
-      transform: translateY(-1px);
-    }
-    #mp-fab.mp-live {
-      border-color: #52f29b;
-      color: #52f29b;
-    }
-    body.driving #mp-fab {
-      display: none;
-    }
-
     /* Multiplayer modal drawer */
     #mp-modal {
       position: fixed;
@@ -569,8 +538,6 @@
 
   <button id="ios-tilt-btn" type="button">TAP TO ENABLE TILT STEERING</button>
   <div id="ios-fs-tip" role="status">iOS Safari hides Fullscreen API &mdash; tap <strong>Share &#9107; &rarr; Add to Home Screen</strong> for true edge-to-edge fullscreen. <span style="opacity:0.7;">(Tap to dismiss)</span></div>
-
-  <button id="mp-fab" type="button">MULTIPLAYER</button>
 
   <div id="mp-chat-feed" aria-live="polite"></div>
   <div id="mp-chat-dock">
@@ -1039,10 +1006,10 @@
     })();
   </script>
   <script src="peerjs.min.js"></script>
-  <script>window.__ivmBuildRev = 'v0.14.0  •  REV c5f3ced*  •  2026-12-02 22:33';</script>
-  <script src="multiplayer.js?v=20261202223329"></script>
-  <script src="engine-sampler.js?v=20261202223329"></script>
-  <script src="menu-music.js?v=20261202223329"></script>
-  <script src="app.js?v=20261202223329" onload="main()"></script>
+  <script>window.__ivmBuildRev = 'v0.14.0  •  REV 3141454*  •  2026-12-05 11:24';</script>
+  <script src="multiplayer.js?v=20261205112454"></script>
+  <script src="engine-sampler.js?v=20261205112454"></script>
+  <script src="menu-music.js?v=20261205112454"></script>
+  <script src="app.js?v=20261205112454" onload="main()"></script>
 </body>
 </html>

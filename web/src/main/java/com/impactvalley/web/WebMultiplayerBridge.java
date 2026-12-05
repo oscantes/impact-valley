@@ -17,9 +17,12 @@ public final class WebMultiplayerBridge {
     private double lastStateSentMs;
     private double lastWeatherSentMs;
     private int lastSentBumpSeq;
+    private boolean lastReportedConnected;
+    private String lastReportedStatus = "";
 
     public WebMultiplayerBridge(GameController controller) {
         this.controller = controller;
+        this.controller.overlay.setMultiplayerAvailable(true);
         jsBind(
                 this::onRoomEntered,
                 this::onRoomLeft,
@@ -30,6 +33,22 @@ public final class WebMultiplayerBridge {
                 this::onWeatherSync,
                 this::onTeleportRequest,
                 this::onRemoteChat);
+        syncOverlayStatus();
+    }
+
+    public void openModal() {
+        jsOpenModal();
+    }
+
+    private void syncOverlayStatus() {
+        boolean connected = jsIsConnected();
+        String status = connected ? jsStatusText() : "";
+        if (status == null) status = "";
+        if (connected != lastReportedConnected || !status.equals(lastReportedStatus)) {
+            lastReportedConnected = connected;
+            lastReportedStatus = status;
+            controller.overlay.setMultiplayerStatus(connected, status);
+        }
     }
 
     public boolean onGamepadQuickChat(int button) {
@@ -37,6 +56,7 @@ public final class WebMultiplayerBridge {
     }
 
     public void tick(double nowMs) {
+        syncOverlayStatus();
         if (!jsIsConnected()) return;
         if (controller.overlay.isDriving() && nowMs - lastStateSentMs >= STATE_INTERVAL_MS) {
             lastStateSentMs = nowMs;
@@ -88,10 +108,12 @@ public final class WebMultiplayerBridge {
     }
 
     private void onRoomEntered(int slotIndex, boolean suppressTraffic) {
+        syncOverlayStatus();
         controller.enterMultiplayerRoom(slotIndex, suppressTraffic);
     }
 
     private void onRoomLeft() {
+        syncOverlayStatus();
         controller.leaveMultiplayerRoom();
     }
 
@@ -193,6 +215,12 @@ public final class WebMultiplayerBridge {
 
     @JSBody(script = "return Boolean(window.__ivmMpConnected && window.__ivmMpConnected());")
     private static native boolean jsIsConnected();
+
+    @JSBody(script = "if (window.__ivmMpOpenModal) window.__ivmMpOpenModal();")
+    private static native void jsOpenModal();
+
+    @JSBody(script = "return window.__ivmMpStatusText ? String(window.__ivmMpStatusText()) : '';")
+    private static native String jsStatusText();
 
     @JSBody(script = "return Boolean(window.__ivmMpIsHost && window.__ivmMpIsHost());")
     private static native boolean jsIsHost();

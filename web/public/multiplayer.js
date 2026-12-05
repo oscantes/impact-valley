@@ -102,7 +102,6 @@
   }
 
   function updateUi() {
-    var fab = document.getElementById('mp-fab');
     var lobbyView = document.getElementById('mp-lobby-view');
     var roomView = document.getElementById('mp-room-view');
     var codeDisplay = document.getElementById('mp-room-code-text');
@@ -111,16 +110,6 @@
     var trafficCheckbox = document.getElementById('mp-traffic-toggle');
     var rosterEl = document.getElementById('mp-roster');
 
-    if (fab) {
-      if (connected) {
-        var count = Math.max(1, roster.length);
-        fab.textContent = 'MP \u2022 ' + roomCode + ' (' + count + ')';
-        fab.classList.add('mp-live');
-      } else {
-        fab.textContent = 'MULTIPLAYER';
-        fab.classList.remove('mp-live');
-      }
-    }
     if (document.body) {
       document.body.classList.toggle('mp-connected', Boolean(connected));
     }
@@ -613,6 +602,12 @@
   };
   window.__ivmMpConnected = function () { return connected; };
   window.__ivmMpIsHost = function () { return connected && isHost; };
+  window.__ivmMpOpenModal = openModal;
+  window.__ivmMpStatusText = function () {
+    if (!connected) return '';
+    var count = Math.max(1, roster.length);
+    return 'ROOM ' + roomCode + '  \u2022  ' + count + (count === 1 ? ' DRIVER' : ' DRIVERS');
+  };
 
   window.__ivmMpSendState = function (float32Arr) {
     if (!connected || !float32Arr) return;
@@ -683,7 +678,6 @@
 
   // Wire DOM controls once document is ready
   function initDom() {
-    var fab = document.getElementById('mp-fab');
     var closeBtn = document.getElementById('mp-close');
     var modal = document.getElementById('mp-modal');
     var createBtn = document.getElementById('mp-create-btn');
@@ -780,7 +774,6 @@
     }, true);
 
     if (nameInput) nameInput.value = localName;
-    if (fab) fab.addEventListener('click', openModal);
     if (closeBtn) closeBtn.addEventListener('click', closeModal);
     if (modal) {
       modal.addEventListener('click', function (ev) {
