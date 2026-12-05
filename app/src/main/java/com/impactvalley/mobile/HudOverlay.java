@@ -72,7 +72,8 @@ public final class HudOverlay {
         default void onHudLayoutSaved(boolean telemetry, boolean electronics,
                                       boolean performance, boolean weather,
                                       boolean minimap, boolean mirror,
-                                      boolean speedometer, boolean controls) { }
+                                      boolean speedometer, boolean controls,
+                                      float minimapSize) { }
         default void onHudLayoutCancelled() { }
     }
 
@@ -208,6 +209,7 @@ public final class HudOverlay {
     private static final int ROLE_RESET = 18;
     private static final int ROLE_HORN = 19;
     private static final int ROLE_MENU_MUSIC_VOLUME = 20;
+    private static final int ROLE_MINIMAP_RESIZE = 21;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
@@ -272,6 +274,7 @@ public final class HudOverlay {
     private boolean hudShowMinimap = true;
     private boolean hudShowSpeedometer = true;
     private boolean hudShowControls = true;
+    private float hudMinimapSize = MINIMAP_SIZE_DEFAULT;
     private boolean draftHudShowTelemetry = true;
     private boolean draftHudShowElectronics = true;
     private boolean draftHudShowPerformance = true;
@@ -280,6 +283,7 @@ public final class HudOverlay {
     private boolean draftHudShowMirror = true;
     private boolean draftHudShowSpeedometer = true;
     private boolean draftHudShowControls = true;
+    private float draftHudMinimapSize = MINIMAP_SIZE_DEFAULT;
     private int paintIndex;
     private int selectedHandlingMode;
     private int activePresetSlot = -1;
@@ -714,12 +718,13 @@ public final class HudOverlay {
         draftHudShowMirror = rearViewMirrorEnabled;
         draftHudShowSpeedometer = hudShowSpeedometer;
         draftHudShowControls = hudShowControls;
+        draftHudMinimapSize = hudMinimapSize;
         changeScreen(Screen.HUD_EDIT);
     }
     public void setHudPanelVisibility(boolean telemetry, boolean electronics,
                                       boolean performance, boolean weather,
                                       boolean minimap, boolean speedometer,
-                                      boolean controls) {
+                                      boolean controls, float minimapSize) {
         this.hudShowTelemetry = telemetry;
         this.hudShowElectronics = electronics;
         this.hudShowPerformance = performance;
@@ -727,6 +732,7 @@ public final class HudOverlay {
         this.hudShowMinimap = minimap;
         this.hudShowSpeedometer = speedometer;
         this.hudShowControls = controls;
+        this.hudMinimapSize = clamp(minimapSize, MINIMAP_SIZE_MIN, MINIMAP_SIZE_MAX);
         invalidate();
     }
     private void commitHudEditor() {
@@ -738,10 +744,11 @@ public final class HudOverlay {
         rearViewMirrorEnabled = draftHudShowMirror;
         hudShowSpeedometer = draftHudShowSpeedometer;
         hudShowControls = draftHudShowControls;
+        hudMinimapSize = clamp(draftHudMinimapSize, MINIMAP_SIZE_MIN, MINIMAP_SIZE_MAX);
         actions.onHudLayoutSaved(hudShowTelemetry, hudShowElectronics,
                 hudShowPerformance, hudShowWeather,
                 hudShowMinimap, rearViewMirrorEnabled,
-                hudShowSpeedometer, hudShowControls);
+                hudShowSpeedometer, hudShowControls, hudMinimapSize);
     }
     private void cancelHudEditor() {
         actions.onHudLayoutCancelled();
@@ -978,9 +985,19 @@ public final class HudOverlay {
     private static final float LOCAL_MAP_VIEW_W = 300f;
     private static final float LOCAL_MAP_VIEW_H = 180f; // 5:3 rectangular minimap
     private static final float LOCAL_MAP_FOOTER_H = 28f;
-    private static final float LOCAL_MAP_PANEL_W = LOCAL_MAP_VIEW_W + LOCAL_MAP_PAD * 2f;
-    private static final float LOCAL_MAP_BOTTOM = LOCAL_MAP_TOP + LOCAL_MAP_HEADER_H
-            + LOCAL_MAP_VIEW_H + LOCAL_MAP_FOOTER_H;
+    private static final float MINIMAP_SIZE_MIN = 0.75f;
+    private static final float MINIMAP_SIZE_DEFAULT = 1.0f;
+    private static final float MINIMAP_SIZE_MAX = 1.85f;
+    private static final float MINIMAP_SIZE_STEP = 0.10f;
+    private float activeMinimapSize() {
+        return screen == Screen.HUD_EDIT ? draftHudMinimapSize : hudMinimapSize;
+    }
+    private float localMapViewW() { return LOCAL_MAP_VIEW_W * activeMinimapSize(); }
+    private float localMapViewH() { return LOCAL_MAP_VIEW_H * activeMinimapSize(); }
+    private float localMapPanelW() { return localMapViewW() + LOCAL_MAP_PAD * 2f; }
+    private float localMapBottom() {
+        return LOCAL_MAP_TOP + LOCAL_MAP_HEADER_H + localMapViewH() + LOCAL_MAP_FOOTER_H;
+    }
     private static final float MINIMAP_BASE_SCALE = 1.24f;
     private static final float MINIMAP_HIGH_SPEED_SCALE = 0.88f;
     private static final float MINIMAP_ZOOM_SPEED_START_KMH = 25f;
@@ -2605,9 +2622,11 @@ public final class HudOverlay {
         }
         if (editing) {
             float mapR = w - LOCAL_MAP_RIGHT_MARGIN;
-            float mapL = mapR - LOCAL_MAP_PANEL_W;
-            drawHudEditBoxOverlay(canvas, mapL, LOCAL_MAP_TOP, mapR, LOCAL_MAP_BOTTOM, 16f,
+            float mapL = mapR - localMapPanelW();
+            float mapB = localMapBottom();
+            drawHudEditBoxOverlay(canvas, mapL, LOCAL_MAP_TOP, mapR, mapB, 16f,
                     "MINIMAP", showMinimap, true);
+            drawMinimapResizeControls(canvas, mapL, mapR, mapB);
         }
         if (showMirror && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
             drawVirtualMirrorBezel(canvas, w);
@@ -2649,6 +2668,37 @@ public final class HudOverlay {
 
     private float hudGaugeCenterX(float w) {
         return controlMode == CONTROLS_GAMEPAD ? w - 220f : brakeX() - 315f;
+    }
+
+    private void drawMinimapResizeControls(UiCanvas canvas, float mapL, float mapR, float mapB) {
+        // Bottom-left drag handle on the minimap corner (anchored top-right)
+        round(canvas, mapL + 4f, mapB - 34f, mapL + 34f, mapB - 4f, 8f,
+                UiCanvas.argb(220, 12, 42, 52));
+        strokeRound(canvas, mapL + 4f, mapB - 34f, mapL + 34f, mapB - 4f, 8f,
+                CYAN, 1.8f);
+        line(canvas, mapL + 11f, mapB - 11f, mapL + 27f, mapB - 27f, WHITE, 2.2f);
+        line(canvas, mapL + 11f, mapB - 19f, mapL + 19f, mapB - 11f, CYAN, 2f);
+        line(canvas, mapL + 19f, mapB - 27f, mapL + 27f, mapB - 19f, CYAN, 2f);
+
+        // Compact [ - ] SIZE 100% [ + ] bar directly below the minimap
+        float barT = mapB + 8f;
+        float barB = barT + 38f;
+        round(canvas, mapL, barT, mapR, barB, 11f, UiCanvas.argb(205, 7, 20, 29));
+        strokeRound(canvas, mapL, barT, mapR, barB, 11f,
+                UiCanvas.argb(120, 45, 216, 222), 1.6f);
+        boolean canShrink = draftHudMinimapSize > MINIMAP_SIZE_MIN + 0.005f;
+        boolean canGrow = draftHudMinimapSize < MINIMAP_SIZE_MAX - 0.005f;
+        round(canvas, mapL + 4f, barT + 4f, mapL + 48f, barB - 4f, 8f,
+                canShrink ? UiCanvas.argb(220, 20, 96, 104) : UiCanvas.argb(140, 18, 34, 42));
+        label(canvas, "-", mapL + 26f, barT + 27f, 26f,
+                canShrink ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        round(canvas, mapR - 48f, barT + 4f, mapR - 4f, barB - 4f, 8f,
+                canGrow ? UiCanvas.argb(220, 20, 96, 104) : UiCanvas.argb(140, 18, 34, 42));
+        label(canvas, "+", mapR - 26f, barT + 27f, 26f,
+                canGrow ? WHITE : MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+        int pct = Math.round(draftHudMinimapSize * 100f);
+        label(canvas, "SIZE  " + pct + "%", (mapL + mapR) * 0.5f, barT + 25f,
+                16.5f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
     }
 
     private void drawHudEditTopButton(UiCanvas canvas, float l, float r, String text,
@@ -3175,8 +3225,9 @@ public final class HudOverlay {
     private void drawLocalMap(UiCanvas canvas, float width,
                               float carX, float carZ, float carYaw, float speedKmh) {
         float panelR = width - LOCAL_MAP_RIGHT_MARGIN;
-        float panelL = panelR - LOCAL_MAP_PANEL_W;
-        drawHudCard(canvas, panelL, LOCAL_MAP_TOP, panelR, LOCAL_MAP_BOTTOM, 16f, 0);
+        float panelL = panelR - localMapPanelW();
+        float panelB = localMapBottom();
+        drawHudCard(canvas, panelL, LOCAL_MAP_TOP, panelR, panelB, 16f, 0);
         int heading = ((Math.round((float) Math.toDegrees(carYaw)) + 180) % 360 + 360) % 360;
         String compass = COMPASS_POINTS[((heading + 23) / 45) % 8];
         label(canvas, "LOCAL MAP", panelL + 14f, LOCAL_MAP_TOP + 23f, 16f, WHITE,
@@ -3186,7 +3237,7 @@ public final class HudOverlay {
         float left = panelL + LOCAL_MAP_PAD;
         float top = LOCAL_MAP_TOP + LOCAL_MAP_HEADER_H;
         float right = panelR - LOCAL_MAP_PAD;
-        float bottom = top + LOCAL_MAP_VIEW_H;
+        float bottom = top + localMapViewH();
         round(canvas, left, top, right, bottom, 11f, UiCanvas.rgb(22, 50, 54));
         strokeRound(canvas, left, top, right, bottom, 11f,
                 UiCanvas.argb(80, 132, 186, 198), 1.4f);
@@ -3350,7 +3401,7 @@ public final class HudOverlay {
         String distance = metres >= 1000 ?
                 (metres / 1000) + "." + (metres % 1000 / 100) + " KM" :
                 metres + " M";
-        float footerY = LOCAL_MAP_BOTTOM - 9f;
+        float footerY = panelB - 9f;
         label(canvas, "START  " + distance, panelL + 14f, footerY,
                 15f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, "TAP MAP", panelR - 14f, footerY,
@@ -3382,7 +3433,7 @@ public final class HudOverlay {
         if (!hasActiveRoute && navArrivedToastSeconds <= 0f) return;
 
         float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f;
-        float right = width - LOCAL_MAP_RIGHT_MARGIN - LOCAL_MAP_PANEL_W - 14f;
+        float right = width - LOCAL_MAP_RIGHT_MARGIN - localMapPanelW() - 14f;
         if (right - left < 316f) {
             left = right - 316f;
         }
@@ -3963,7 +4014,7 @@ public final class HudOverlay {
         if (screen == Screen.GAME) touchGameDown(id, x, y);
         else if (screen == Screen.HUD_EDIT) {
             if (!gamepadConnected) menuFocusVisible = false;
-            touchHudEditDown(x, y);
+            touchHudEditDown(id, x, y);
         } else if (screen == Screen.PAUSED_GAME) {
             if (!gamepadConnected) menuFocusVisible = false;
             touchPausedViewDown(id, x, y);
@@ -4020,6 +4071,13 @@ public final class HudOverlay {
             setLeftStickDeadzone(((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
         } else if (role == ROLE_RIGHT_DEADZONE) {
             setRightStickDeadzone(((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
+        } else if (role == ROLE_MINIMAP_RESIZE) {
+            float mapR = canvasWidth - LOCAL_MAP_RIGHT_MARGIN;
+            float sizeFromX = (mapR - x - LOCAL_MAP_PAD * 2f) / LOCAL_MAP_VIEW_W;
+            float sizeFromY = (y - LOCAL_MAP_TOP - LOCAL_MAP_HEADER_H - LOCAL_MAP_FOOTER_H)
+                    / LOCAL_MAP_VIEW_H;
+            draftHudMinimapSize = clamp(Math.max(sizeFromX, sizeFromY),
+                    MINIMAP_SIZE_MIN, MINIMAP_SIZE_MAX);
         } else if (role == ROLE_REPLAY_SCRUB) {
             actions.onReplaySeekRequested((x - replayTimelineLeft(canvasWidth)) /
                     Math.max(1f, replayTimelineRight(canvasWidth)
@@ -4089,8 +4147,8 @@ public final class HudOverlay {
             if (between(x, w - 940f, w - 798f)) { menuClick(); actions.onReplayRequested(); return; }
         }
         float mapPanelR = w - LOCAL_MAP_RIGHT_MARGIN;
-        float mapPanelL = mapPanelR - LOCAL_MAP_PANEL_W;
-        if (hudShowMinimap && in(x, y, mapPanelL, LOCAL_MAP_TOP, mapPanelR, LOCAL_MAP_BOTTOM)) {
+        float mapPanelL = mapPanelR - localMapPanelW();
+        if (hudShowMinimap && in(x, y, mapPanelL, LOCAL_MAP_TOP, mapPanelR, localMapBottom())) {
             menuClick();
             actions.onMapRequested();
             return;
@@ -4193,7 +4251,7 @@ public final class HudOverlay {
         updatePressedStates();
     }
 
-    private void touchHudEditDown(float x, float y) {
+    private void touchHudEditDown(int id, float x, float y) {
         float w = canvasWidth;
         float h = canvasHeight;
         if (y >= 16f && y <= 92f) {
@@ -4221,7 +4279,28 @@ public final class HudOverlay {
             }
         }
         float mapR = w - LOCAL_MAP_RIGHT_MARGIN;
-        float mapL = mapR - LOCAL_MAP_PANEL_W;
+        float mapL = mapR - localMapPanelW();
+        float mapB = localMapBottom();
+        float barT = mapB + 8f;
+        float barB = barT + 38f;
+        if (in(x, y, mapL - 4f, mapB - 42f, mapL + 44f, mapB + 4f)) {
+            pointers.put(id, ROLE_MINIMAP_RESIZE);
+            return;
+        }
+        if (in(x, y, mapL, barT, mapL + 52f, barB)) {
+            menuClick();
+            draftHudMinimapSize = clamp(
+                    Math.round((draftHudMinimapSize - MINIMAP_SIZE_STEP) * 20f) / 20f,
+                    MINIMAP_SIZE_MIN, MINIMAP_SIZE_MAX);
+            return;
+        }
+        if (in(x, y, mapR - 52f, barT, mapR, barB)) {
+            menuClick();
+            draftHudMinimapSize = clamp(
+                    Math.round((draftHudMinimapSize + MINIMAP_SIZE_STEP) * 20f) / 20f,
+                    MINIMAP_SIZE_MIN, MINIMAP_SIZE_MAX);
+            return;
+        }
         float mirrorL = w * 0.5f - VIRTUAL_MIRROR_W * 0.5f;
         float mirrorR = mirrorL + VIRTUAL_MIRROR_W;
         float gaugeCx = hudGaugeCenterX(w);
@@ -4238,7 +4317,7 @@ public final class HudOverlay {
         } else if (in(x, y, 14f, 618f, 494f, 672f)) {
             menuClick();
             draftHudShowWeather = !draftHudShowWeather;
-        } else if (in(x, y, mapL - 60f, LOCAL_MAP_TOP, mapR, LOCAL_MAP_BOTTOM)) {
+        } else if (in(x, y, mapL - 60f, LOCAL_MAP_TOP, mapR, mapB)) {
             menuClick();
             draftHudShowMinimap = !draftHudShowMinimap;
         } else if (in(x, y, mirrorL, VIRTUAL_MIRROR_TOP,
@@ -4981,7 +5060,10 @@ public final class HudOverlay {
             addMenuTarget(3, w - 206f, 37f, w - 50f, 96f, 18f, false, false);
         } else if (screen == Screen.HUD_EDIT) {
             float mapR = w - LOCAL_MAP_RIGHT_MARGIN;
-            float mapL = mapR - LOCAL_MAP_PANEL_W;
+            float mapL = mapR - localMapPanelW();
+            float mapB = localMapBottom();
+            float barT = mapB + 8f;
+            float barB = barT + 38f;
             float mirrorL = w * 0.5f - VIRTUAL_MIRROR_W * 0.5f;
             float mirrorR = mirrorL + VIRTUAL_MIRROR_W;
             float gaugeCx = hudGaugeCenterX(w);
@@ -4997,7 +5079,9 @@ public final class HudOverlay {
             }
             addMenuTarget(5, mirrorL, VIRTUAL_MIRROR_TOP,
                     mirrorR + 54f, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H, 16f, false, false);
-            addMenuTarget(4, mapL - 54f, LOCAL_MAP_TOP, mapR, LOCAL_MAP_BOTTOM, 16f, false, false);
+            addMenuTarget(4, mapL - 54f, LOCAL_MAP_TOP, mapR, mapB, 16f, false, false);
+            addMenuTarget(20, mapL + 4f, barT + 4f, mapL + 48f, barB - 4f, 8f, false, false);
+            addMenuTarget(21, mapR - 48f, barT + 4f, mapR - 4f, barB - 4f, 8f, false, false);
             addMenuTarget(6, gaugeCx - 220f, gaugeCy - 154f,
                     gaugeCx + 154f, gaugeCy + 152f, 22f, false, false);
             addMenuTarget(10, w - 574f, 22f, w - 404f, 84f, 15f, false, false);
@@ -5395,7 +5479,15 @@ public final class HudOverlay {
             else if (id == 5) draftHudShowMirror = !draftHudShowMirror;
             else if (id == 6) draftHudShowSpeedometer = !draftHudShowSpeedometer;
             else if (id == 7) draftHudShowControls = !draftHudShowControls;
-            else if (id == 10) {
+            else if (id == 20) {
+                draftHudMinimapSize = clamp(
+                        Math.round((draftHudMinimapSize - MINIMAP_SIZE_STEP) * 20f) / 20f,
+                        MINIMAP_SIZE_MIN, MINIMAP_SIZE_MAX);
+            } else if (id == 21) {
+                draftHudMinimapSize = clamp(
+                        Math.round((draftHudMinimapSize + MINIMAP_SIZE_STEP) * 20f) / 20f,
+                        MINIMAP_SIZE_MIN, MINIMAP_SIZE_MAX);
+            } else if (id == 10) {
                 draftHudShowTelemetry = true;
                 draftHudShowElectronics = true;
                 draftHudShowPerformance = true;
