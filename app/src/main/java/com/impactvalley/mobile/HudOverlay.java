@@ -2397,7 +2397,7 @@ public final class HudOverlay {
                     SETTINGS_SLIDER_RIGHT + 45f, 586f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
 
             drawSettingCard(canvas, cardL, 646f, cardR, 748f,
-                    "MENU MUSIC VOLUME", "8-bit menu & garage soundtrack volume");
+                    "MENU MUSIC VOLUME", "Menu & garage soundtrack volume");
             drawSlider(canvas, SETTINGS_CTRL_X, 671f, SETTINGS_SLIDER_RIGHT, menuMusicVolume, ORANGE);
             label(canvas, Math.round(menuMusicVolume * 100f) + "%",
                     SETTINGS_SLIDER_RIGHT + 45f, 706f, 25f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
