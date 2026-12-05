@@ -66,7 +66,8 @@ public final class WebMultiplayerBridge {
     public void tick(double nowMs) {
         syncOverlayStatus();
         if (!jsIsConnected()) return;
-        if (controller.overlay.isDriving() && nowMs - lastStateSentMs >= STATE_INTERVAL_MS) {
+        if ((controller.overlay.isDriving() || controller.overlay.isInGameMenu())
+                && nowMs - lastStateSentMs >= STATE_INTERVAL_MS) {
             lastStateSentMs = nowMs;
             Simulation sim = controller.simulation;
             Simulation.Car car = sim.car;

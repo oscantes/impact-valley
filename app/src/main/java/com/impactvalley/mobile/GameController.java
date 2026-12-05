@@ -89,6 +89,7 @@ public final class GameController implements HudOverlay.Actions {
     private final ControlBindings bindings = new ControlBindings();
     private boolean active;
     private boolean sceneRendering;
+    private boolean multiplayerActive;
     private boolean keyLeft;
     private boolean keyRight;
     private boolean keyAccelerate;
@@ -792,8 +793,9 @@ public final class GameController implements HudOverlay.Actions {
 
     public void tick(long frameTimeNanos) {
         if (!active) return;
-        boolean renderScene = overlay.isDriving() || overlay.isReplaying()
-                || overlay.isInGameMenu();
+        boolean simulateWorld = overlay.isDriving()
+                || (multiplayerActive && overlay.isInGameMenu());
+        boolean renderScene = simulateWorld || overlay.isReplaying();
         if (renderScene != sceneRendering) {
             host.onSceneRenderingChanged(renderScene);
             if (renderScene) host.requestRender();
@@ -905,7 +907,7 @@ public final class GameController implements HudOverlay.Actions {
             lastSeenFreeCamSerial = freeSerial;
             if (overlay.isPausedView()) host.requestRender();
         }
-        if (previousFrameNanos != 0L && (overlay.isDriving() || overlay.isInGameMenu())) {
+        if (previousFrameNanos != 0L && simulateWorld) {
             float elapsed = Math.min(0.10f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f);
             updateIgnitionHold(Math.max(0f, elapsed));
             updateResetHold(Math.max(0f, elapsed));
@@ -1034,7 +1036,7 @@ public final class GameController implements HudOverlay.Actions {
         }
         synchronized (simulation) {
             renderer.rewindingActive = rewindingActive;
-            renderer.renderInterpolation = overlay.isDriving()
+            renderer.renderInterpolation = simulateWorld
                     && previousFrameNanos != 0L && !rewindingActive
                     ? clamp(accumulator / FIXED_STEP, 0f, 1f) : 1f;
         }
@@ -2406,6 +2408,7 @@ public final class GameController implements HudOverlay.Actions {
 
     /** Enters a multiplayer room synced to the host's active map with staggered grid spawn. */
     public void enterMultiplayerRoom(int slotIndex, boolean suppressTraffic, int mapId) {
+        multiplayerActive = true;
         boolean mapChanged = RoadNetwork.activeMap() != mapId;
         selectWorldMap(mapId, false);
         synchronized (simulation) {
@@ -2453,10 +2456,15 @@ public final class GameController implements HudOverlay.Actions {
 
     /** Leaves a multiplayer room, clearing remote cars and restoring local AI traffic. */
     public void leaveMultiplayerRoom() {
+        multiplayerActive = false;
         synchronized (simulation) {
             simulation.clearRemotePlayers();
             simulation.setMultiplayerTrafficSuppressed(false);
         }
+    }
+
+    public boolean isMultiplayerActive() {
+        return multiplayerActive;
     }
 
     public void setMultiplayerTrafficSuppressed(boolean suppressed) {
