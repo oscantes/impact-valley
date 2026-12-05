@@ -1544,8 +1544,10 @@ public final class GameRenderer {
         Mat4.setLookAtM(view, 0, camera[0], camera[1], camera[2], target[0], target[1], target[2],
                 cameraUp[0], cameraUp[1], cameraUp[2]);
         float fov = clamp(baseFovForMode(mode) + fovOffset, MIN_FOV, MAX_FOV);
-        fov = clamp(fov + 6f * clamp((Math.abs(speed) - 85f) / 150f, 0f, 1f),
-                MIN_FOV, MAX_FOV + 6f);
+        if (mode != 2) {
+            fov = clamp(fov + 6f * clamp((Math.abs(speed) - 85f) / 150f, 0f, 1f),
+                    MIN_FOV, MAX_FOV + 6f);
+        }
         Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f,
                 graphics.farClipDistance());
         Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
