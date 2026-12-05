@@ -47,18 +47,12 @@ public final class GameRenderer {
     public volatile boolean autoWipersEnabled = true;
     /** Renders live 3D cockpit mirror and virtual rear-view camera when enabled. */
     public volatile boolean rearViewMirrorEnabled = true;
-    /** Renders live 3D side mirrors (left & right) and virtual side mirrors when enabled. */
+    /** Renders live 3D left & right side mirrors in cockpit view when enabled. */
     public volatile boolean sideMirrorsEnabled = true;
     /** Set by HudOverlay while on the driving HUD so the virtual mirror matches its bezel. */
     public volatile boolean virtualMirrorVisible = false;
     public volatile float virtualMirrorOffsetX = 0f;
     public volatile float virtualMirrorOffsetY = 0f;
-    public volatile float virtualLeftMirrorOffsetX = 0f;
-    public volatile float virtualLeftMirrorOffsetY = 0f;
-    public volatile float virtualRightMirrorOffsetX = 0f;
-    public volatile float virtualRightMirrorOffsetY = 0f;
-    private volatile boolean leftSideMirrorAttached = true;
-    private volatile boolean rightSideMirrorAttached = true;
     private volatile int safeLeftPixels, safeTopPixels, safeRightPixels, safeBottomPixels;
     /** Set to a nonzero ARGB value to override paintIndex. */
     public volatile int paintColor = 0;
@@ -70,10 +64,11 @@ public final class GameRenderer {
     private static final int SIDE_MIRROR_WIDTH = 224;
     private static final int SIDE_MIRROR_HEIGHT = 112;
     // { absX, centerY, glassZ, halfW, halfH } for Sedan (0), Pickup (1), Sports Coupe (2).
+    // Positioned cleanly outside the A-pillar and above the door sill for unobstructed cockpit sightlines.
     private static final float[][] SIDE_MIRROR_SPECS = {
-            { 0.82f, 1.185f, -0.580f, 0.0725f, 0.0335f },
-            { 0.92f, 1.227f, -0.590f, 0.0750f, 0.0375f },
-            { 0.88f, 1.077f, -0.550f, 0.0750f, 0.0375f }
+            { 1.04f, 1.27f, -0.760f, 0.092f, 0.046f },
+            { 1.10f, 1.36f, -0.780f, 0.098f, 0.052f },
+            { 1.04f, 1.17f, -0.720f, 0.090f, 0.044f }
     };
 
     private int program, uMvp, uModel, uCamera, uTint, uAlpha, uFog, uFogColor, uLight, uWetness;
@@ -469,10 +464,6 @@ public final class GameRenderer {
         poseResetGeneration++;
     }
 
-    public boolean isSideMirrorAttached(int side) {
-        return side == 0 ? leftSideMirrorAttached : rightSideMirrorAttached;
-    }
-
     /** Shares safe display insets so the virtual mirror aligns pixel-for-pixel with the HUD bezel. */
     public void setSafeInsets(int left, int top, int right, int bottom) {
         safeLeftPixels = Math.max(0, left);
@@ -811,9 +802,9 @@ public final class GameRenderer {
         headlightVisualLevel = headlightLevel;
         if (!freeCamActive && (cockpitView || virtualMirrorVisible)) {
             boolean needRear = rearViewMirrorEnabled && mirrorFbo != 0;
-            boolean needLeftSide = sideMirrorsEnabled && sideMirrorFbos[0] != 0
+            boolean needLeftSide = cockpitView && sideMirrorsEnabled && sideMirrorFbos[0] != 0
                     && !detachedPartActive[Simulation.PART_LEFT_DOOR];
-            boolean needRightSide = sideMirrorsEnabled && sideMirrorFbos[1] != 0
+            boolean needRightSide = cockpitView && sideMirrorsEnabled && sideMirrorFbos[1] != 0
                     && !detachedPartActive[Simulation.PART_RIGHT_DOOR];
             if (needRear || needLeftSide || needRightSide) {
                 System.arraycopy(viewProjection, 0, savedViewProjection, 0, 16);
@@ -986,18 +977,8 @@ public final class GameRenderer {
         drawEffects(particleMesh);
         drawEffects(weatherMesh);
         gl.glDepthMask(true);
-        if (!freeCamActive && !cockpitView && virtualMirrorVisible) {
-            if (rearViewMirrorEnabled && mirrorTex != 0) {
-                drawVirtualRearViewMirror();
-            }
-            if (sideMirrorsEnabled) {
-                if (sideMirrorTexs[0] != 0 && !detachedPartActive[Simulation.PART_LEFT_DOOR]) {
-                    drawVirtualSideMirror(0);
-                }
-                if (sideMirrorTexs[1] != 0 && !detachedPartActive[Simulation.PART_RIGHT_DOOR]) {
-                    drawVirtualSideMirror(1);
-                }
-            }
+        if (!freeCamActive && !cockpitView && rearViewMirrorEnabled && virtualMirrorVisible && mirrorTex != 0) {
+            drawVirtualRearViewMirror();
         }
     }
 
@@ -1152,8 +1133,6 @@ public final class GameRenderer {
                 detachedPartPose[j + 4] = part.pitch;
                 detachedPartPose[j + 5] = part.roll;
             }
-            leftSideMirrorAttached = !detachedPartActive[Simulation.PART_LEFT_DOOR];
-            rightSideMirrorAttached = !detachedPartActive[Simulation.PART_RIGHT_DOOR];
             roofDamage = car.roofDamage;
             leftDoorDamage = car.leftDoorDamage;
             rightDoorDamage = car.rightDoorDamage;
@@ -3551,41 +3530,6 @@ public final class GameRenderer {
         gl.glUniform1f(uMirrorTint, 0.22f);
         gl.glActiveTexture(GlApi.GL_TEXTURE0);
         gl.glBindTexture(GlApi.GL_TEXTURE_2D, mirrorTex);
-        gl.glUniform1i(uMirrorTex, 0);
-        gl.glBindVertexArray(virtualMirrorVao);
-        gl.glDrawArrays(GlApi.GL_TRIANGLES, 0, 6);
-        gl.glBindVertexArray(0);
-        gl.glBindTexture(GlApi.GL_TEXTURE_2D, 0);
-        gl.glDepthMask(true);
-        gl.glEnable(GlApi.GL_DEPTH_TEST);
-    }
-
-    private void drawVirtualSideMirror(int side) {
-        if (virtualMirrorVao == 0) return;
-        float ox = side == 0 ? virtualLeftMirrorOffsetX : virtualRightMirrorOffsetX;
-        float oy = side == 0 ? virtualLeftMirrorOffsetY : virtualRightMirrorOffsetY;
-        if (!HudOverlay.computeVirtualSideMirrorNdc(side, width, height,
-                safeLeftPixels, safeTopPixels, safeRightPixels, safeBottomPixels,
-                ox, oy, mirrorNdc)) {
-            return;
-        }
-        float cx = (mirrorNdc[0] + mirrorNdc[2]) * 0.5f;
-        float sx = (mirrorNdc[2] - mirrorNdc[0]) * 0.5f;
-        float cy = (mirrorNdc[1] + mirrorNdc[3]) * 0.5f;
-        float sy = (mirrorNdc[3] - mirrorNdc[1]) * 0.5f;
-        Mat4.setIdentityM(mirrorMatrix, 0);
-        mirrorMatrix[0] = sx;
-        mirrorMatrix[5] = sy;
-        mirrorMatrix[12] = cx;
-        mirrorMatrix[13] = cy;
-
-        gl.glDisable(GlApi.GL_DEPTH_TEST);
-        gl.glDepthMask(false);
-        gl.glUseProgram(mirrorProgram);
-        gl.glUniformMatrix4fv(uMirrorMvp, mirrorMatrix);
-        gl.glUniform1f(uMirrorTint, 0.22f);
-        gl.glActiveTexture(GlApi.GL_TEXTURE0);
-        gl.glBindTexture(GlApi.GL_TEXTURE_2D, sideMirrorTexs[side]);
         gl.glUniform1i(uMirrorTex, 0);
         gl.glBindVertexArray(virtualMirrorVao);
         gl.glDrawArrays(GlApi.GL_TRIANGLES, 0, 6);
@@ -7786,19 +7730,23 @@ public final class GameRenderer {
 
     private Builder buildCockpitSideMirrorHousing(int type, float side) {
         Builder b = new Builder();
-        if (type == 0) {
-            b.box(side*.80f,1.17f,-.73f,.20f,.10f,.30f,0xFF1C282D,.14f);
-            b.box(side*.82f,1.18f,-.70f,.18f,.075f,.22f,0xFF8DA5AB,.63f);
-            b.box(side*.82f,1.185f,-.585f,.145f,.067f,.006f,0xFF5F8793,.81f);
-            b.box(side*.82f,1.225f,-.58f,.15f,.006f,.008f,0xFFDAE4E1,.67f);
-        } else {
-            float mirrorX = type == 1 ? .92f : .88f;
-            float mirrorY = type == 1 ? 1.22f : 1.07f;
-            float mirrorZ = type == 1 ? -.70f : -.66f;
-            b.box(side*mirrorX,mirrorY,mirrorZ,.19f,.11f,.20f,0xFF203138,.46f);
-            b.box(side*mirrorX,mirrorY+.007f,mirrorZ+.105f,.15f,.075f,.005f,0xFF648D99,.82f);
-            b.box(side*mirrorX,mirrorY+.049f,mirrorZ+.109f,.155f,.005f,.006f,0xFFD7E2E0,.60f);
-        }
+        float[] spec = SIDE_MIRROR_SPECS[type];
+        float mx = side * spec[0];
+        float my = spec[1];
+        float glassZ = spec[2];
+        float hw = spec[3];
+        float hh = spec[4];
+        // Door-mounted stalk connecting the lower A-pillar corner out to the wing mirror housing.
+        b.box(side * (spec[0] - 0.14f), my - hh * 0.55f, glassZ - 0.07f,
+                0.15f, 0.032f, 0.065f, 0xFF1A252B, 0.20f);
+        // Sculpted outer mirror shell & dark bezel framing the live glass.
+        b.box(mx, my, glassZ - 0.052f, hw * 2f + 0.036f, hh * 2f + 0.032f, 0.095f,
+                0xFF1E2D34, 0.45f);
+        b.box(mx, my + 0.004f, glassZ - 0.062f, hw * 2f + 0.022f, hh * 2f + 0.018f, 0.070f,
+                type == 0 ? 0xFF8DA5AB : 0xFF2B3D45, 0.62f);
+        // Backing surface immediately behind the live mirror quad (also visible if side mirrors are OFF).
+        b.box(mx, my, glassZ - 0.004f, hw * 2f + 0.004f, hh * 2f + 0.004f, 0.004f,
+                0xFF5F8793, 0.80f);
         return b;
     }
 

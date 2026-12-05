@@ -1456,19 +1456,16 @@ public final class GameController implements HudOverlay.Actions {
     @Override public void onHudLayoutSaved(boolean telemetry, boolean electronics,
                                            boolean performance, boolean weather,
                                            boolean minimap, boolean mirror,
-                                           boolean sideMirrors,
                                            boolean speedometer, boolean controls,
                                            float minimapWidth, float minimapHeight,
                                            float[] offsetX, float[] offsetY) {
         renderer.rearViewMirrorEnabled = mirror;
-        renderer.sideMirrorsEnabled = sideMirrors;
         preferences.putBoolean("hud_show_telemetry", telemetry);
         preferences.putBoolean("hud_show_electronics", electronics);
         preferences.putBoolean("hud_show_performance", performance);
         preferences.putBoolean("hud_show_weather", weather);
         preferences.putBoolean("hud_show_minimap", minimap);
         preferences.putBoolean("rear_view_mirror", mirror);
-        preferences.putBoolean("side_mirrors", sideMirrors);
         preferences.putBoolean("hud_show_speedometer", speedometer);
         preferences.putBoolean("hud_show_controls", controls);
         preferences.putFloat("hud_minimap_width", minimapWidth);

@@ -78,7 +78,6 @@ public final class HudOverlay {
         default void onHudLayoutSaved(boolean telemetry, boolean electronics,
                                       boolean performance, boolean weather,
                                       boolean minimap, boolean mirror,
-                                      boolean sideMirrors,
                                       boolean speedometer, boolean controls,
                                       float minimapWidth, float minimapHeight,
                                       float[] offsetX, float[] offsetY) { }
@@ -251,9 +250,7 @@ public final class HudOverlay {
     public static final int HUD_MIRROR = 5;
     public static final int HUD_SPEEDOMETER = 6;
     public static final int HUD_CONTROLS = 7;
-    public static final int HUD_LEFT_MIRROR = 8;
-    public static final int HUD_RIGHT_MIRROR = 9;
-    public static final int HUD_ELEMENT_COUNT = 10;
+    public static final int HUD_ELEMENT_COUNT = 8;
     private static final float HUD_SNAP_THRESHOLD = 14f;
     private static final float HUD_SNAP_GAP = 12f;
 
@@ -337,7 +334,6 @@ public final class HudOverlay {
     private boolean draftHudShowWeather = true;
     private boolean draftHudShowMinimap = true;
     private boolean draftHudShowMirror = true;
-    private boolean draftHudShowSideMirrors = true;
     private boolean draftHudShowSpeedometer = true;
     private boolean draftHudShowControls = true;
     private float draftHudMinimapWidthScale = MINIMAP_SIZE_DEFAULT;
@@ -806,7 +802,6 @@ public final class HudOverlay {
         draftHudShowWeather = hudShowWeather;
         draftHudShowMinimap = hudShowMinimap;
         draftHudShowMirror = rearViewMirrorEnabled;
-        draftHudShowSideMirrors = sideMirrorsEnabled;
         draftHudShowSpeedometer = hudShowSpeedometer;
         draftHudShowControls = hudShowControls;
         draftHudMinimapWidthScale = hudMinimapWidthScale;
@@ -854,10 +849,6 @@ public final class HudOverlay {
     private void syncVirtualMirrorOffset() {
         renderer.virtualMirrorOffsetX = activeHudOffsetX(HUD_MIRROR);
         renderer.virtualMirrorOffsetY = activeHudOffsetY(HUD_MIRROR);
-        renderer.virtualLeftMirrorOffsetX = activeHudOffsetX(HUD_LEFT_MIRROR);
-        renderer.virtualLeftMirrorOffsetY = activeHudOffsetY(HUD_LEFT_MIRROR);
-        renderer.virtualRightMirrorOffsetX = activeHudOffsetX(HUD_RIGHT_MIRROR);
-        renderer.virtualRightMirrorOffsetY = activeHudOffsetY(HUD_RIGHT_MIRROR);
     }
     private void commitHudEditor() {
         hudShowTelemetry = draftHudShowTelemetry;
@@ -866,7 +857,6 @@ public final class HudOverlay {
         hudShowWeather = draftHudShowWeather;
         hudShowMinimap = draftHudShowMinimap;
         rearViewMirrorEnabled = draftHudShowMirror;
-        sideMirrorsEnabled = draftHudShowSideMirrors;
         hudShowSpeedometer = draftHudShowSpeedometer;
         hudShowControls = draftHudShowControls;
         hudMinimapWidthScale = clamp(draftHudMinimapWidthScale, MINIMAP_WIDTH_MIN, MINIMAP_WIDTH_MAX);
@@ -879,7 +869,7 @@ public final class HudOverlay {
         syncVirtualMirrorOffset();
         actions.onHudLayoutSaved(hudShowTelemetry, hudShowElectronics,
                 hudShowPerformance, hudShowWeather,
-                hudShowMinimap, rearViewMirrorEnabled, sideMirrorsEnabled,
+                hudShowMinimap, rearViewMirrorEnabled,
                 hudShowSpeedometer, hudShowControls,
                 hudMinimapWidthScale, hudMinimapHeightScale,
                 hudOffsetX, hudOffsetY);
@@ -1135,10 +1125,6 @@ public final class HudOverlay {
     private static final float VIRTUAL_MIRROR_H = 152f;
     private static final float VIRTUAL_MIRROR_TOP = 112f;
     private static final float VIRTUAL_MIRROR_INSET = 6f;
-    private static final float VIRTUAL_SIDE_MIRROR_W = 224f;
-    private static final float VIRTUAL_SIDE_MIRROR_H = 112f;
-    private static final float VIRTUAL_SIDE_MIRROR_TOP = 132f;
-    private static final float VIRTUAL_SIDE_MIRROR_GAP = 16f;
 
     private static final float LOCAL_MAP_TOP = 112f;
     private static final float LOCAL_MAP_RIGHT_MARGIN = 14f;
@@ -1186,35 +1172,6 @@ public final class HudOverlay {
         float right = cWidth * 0.5f + VIRTUAL_MIRROR_W * 0.5f + offsetX - VIRTUAL_MIRROR_INSET;
         float top = VIRTUAL_MIRROR_TOP + offsetY + VIRTUAL_MIRROR_INSET;
         float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H + offsetY - VIRTUAL_MIRROR_INSET;
-        float pxL = safeL + left * scale;
-        float pxR = safeL + right * scale;
-        float pyT = safeT + top * scale;
-        float pyB = safeT + bottom * scale;
-        outNdc[0] = (pxL / viewW) * 2f - 1f;
-        outNdc[1] = 1f - (pyB / viewH) * 2f;
-        outNdc[2] = (pxR / viewW) * 2f - 1f;
-        outNdc[3] = 1f - (pyT / viewH) * 2f;
-        return true;
-    }
-
-    /** Shared virtual left (side=0) or right (side=1) side-mirror NDC rect [left, bottom, right, top]. */
-    static boolean computeVirtualSideMirrorNdc(int side, int viewW, int viewH,
-                                               int safeL, int safeT, int safeR, int safeB,
-                                               float offsetX, float offsetY,
-                                               float[] outNdc) {
-        float usableW = viewW - safeL - safeR;
-        float usableH = viewH - safeT - safeB;
-        if (usableW <= 0f || usableH <= 0f || viewW <= 0 || viewH <= 0) return false;
-        float scale = Math.min(usableW / 2400f, usableH / 1080f);
-        if (scale <= 0f) return false;
-        float cWidth = usableW / scale;
-        float baseLeft = side == 0
-                ? (cWidth * 0.5f - VIRTUAL_MIRROR_W * 0.5f - VIRTUAL_SIDE_MIRROR_GAP - VIRTUAL_SIDE_MIRROR_W)
-                : (cWidth * 0.5f + VIRTUAL_MIRROR_W * 0.5f + VIRTUAL_SIDE_MIRROR_GAP);
-        float left = baseLeft + offsetX + VIRTUAL_MIRROR_INSET;
-        float right = baseLeft + VIRTUAL_SIDE_MIRROR_W + offsetX - VIRTUAL_MIRROR_INSET;
-        float top = VIRTUAL_SIDE_MIRROR_TOP + offsetY + VIRTUAL_MIRROR_INSET;
-        float bottom = VIRTUAL_SIDE_MIRROR_TOP + VIRTUAL_SIDE_MIRROR_H + offsetY - VIRTUAL_MIRROR_INSET;
         float pxL = safeL + left * scale;
         float pxR = safeL + right * scale;
         float pyT = safeT + top * scale;
@@ -2327,7 +2284,7 @@ public final class HudOverlay {
 
             float y6 = GFX_ROW_TOP + GFX_ROW_STEP * 6f;
             drawCompactSettingCard(canvas, cardL, y6, cardR, y6 + 58f,
-                    "SIDE MIRRORS", "Live 3D wing mirrors & blind-spot view");
+                    "SIDE MIRRORS", "Live 3D cockpit wing mirrors");
             compactOptionTwo(canvas, SETTINGS_CTRL_X, y6 + 8f, "OFF", "ON", sideMirrorsEnabled);
 
             float y7 = GFX_ROW_TOP + GFX_ROW_STEP * 7f;
@@ -3153,7 +3110,6 @@ public final class HudOverlay {
         boolean showWeather = editing ? draftHudShowWeather : hudShowWeather;
         boolean showMinimap = editing ? draftHudShowMinimap : hudShowMinimap;
         boolean showMirror = editing ? draftHudShowMirror : rearViewMirrorEnabled;
-        boolean showSideMirrors = editing ? draftHudShowSideMirrors : sideMirrorsEnabled;
         boolean showSpeedometer = editing ? draftHudShowSpeedometer : hudShowSpeedometer;
         boolean showControls = editing ? draftHudShowControls : hudShowControls;
         if (showTelemetry) {
@@ -3227,28 +3183,6 @@ public final class HudOverlay {
             drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
                     16f, "REAR-VIEW MIRROR", showMirror, false, dragHudElement == HUD_MIRROR);
         }
-        if (showSideMirrors && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
-            if (editing || renderer.isSideMirrorAttached(0)) {
-                canvas.save();
-                canvas.translate(activeHudOffsetX(HUD_LEFT_MIRROR), activeHudOffsetY(HUD_LEFT_MIRROR));
-                drawVirtualSideMirrorBezel(canvas, w, 0);
-                canvas.restore();
-            }
-            if (editing || renderer.isSideMirrorAttached(1)) {
-                canvas.save();
-                canvas.translate(activeHudOffsetX(HUD_RIGHT_MIRROR), activeHudOffsetY(HUD_RIGHT_MIRROR));
-                drawVirtualSideMirrorBezel(canvas, w, 1);
-                canvas.restore();
-            }
-        }
-        if (editing) {
-            hudActiveRect(HUD_LEFT_MIRROR, tmpHudRect);
-            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
-                    14f, "LEFT MIRROR", showSideMirrors, true, dragHudElement == HUD_LEFT_MIRROR);
-            hudActiveRect(HUD_RIGHT_MIRROR, tmpHudRect);
-            drawHudEditBoxOverlay(canvas, tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
-                    14f, "RIGHT MIRROR", showSideMirrors, false, dragHudElement == HUD_RIGHT_MIRROR);
-        }
         drawNavigationHud(canvas, w);
         drawChallengeHud(canvas, w);
         if (RoadNetwork.isCircuitMap() && !editing) {
@@ -3318,23 +3252,6 @@ public final class HudOverlay {
                 out[3] = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
                 return;
             }
-            case HUD_LEFT_MIRROR: {
-                float leftL = w * 0.5f - VIRTUAL_MIRROR_W * 0.5f
-                        - VIRTUAL_SIDE_MIRROR_GAP - VIRTUAL_SIDE_MIRROR_W;
-                out[0] = leftL;
-                out[1] = VIRTUAL_SIDE_MIRROR_TOP;
-                out[2] = leftL + VIRTUAL_SIDE_MIRROR_W;
-                out[3] = VIRTUAL_SIDE_MIRROR_TOP + VIRTUAL_SIDE_MIRROR_H;
-                return;
-            }
-            case HUD_RIGHT_MIRROR: {
-                float rightL = w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + VIRTUAL_SIDE_MIRROR_GAP;
-                out[0] = rightL;
-                out[1] = VIRTUAL_SIDE_MIRROR_TOP;
-                out[2] = rightL + VIRTUAL_SIDE_MIRROR_W;
-                out[3] = VIRTUAL_SIDE_MIRROR_TOP + VIRTUAL_SIDE_MIRROR_H;
-                return;
-            }
             case HUD_SPEEDOMETER: {
                 float cx = hudGaugeCenterX(w);
                 float cy = h - 206f;
@@ -3363,7 +3280,7 @@ public final class HudOverlay {
     }
 
     private static boolean hudCheckboxOnLeft(int element) {
-        return element == HUD_MINIMAP || element == HUD_SPEEDOMETER || element == HUD_LEFT_MIRROR;
+        return element == HUD_MINIMAP || element == HUD_SPEEDOMETER;
     }
 
     private void hudCheckboxRect(float l, float t, float r, float b,
@@ -3399,8 +3316,6 @@ public final class HudOverlay {
             case HUD_WEATHER: draftHudShowWeather = !draftHudShowWeather; break;
             case HUD_MINIMAP: draftHudShowMinimap = !draftHudShowMinimap; break;
             case HUD_MIRROR: draftHudShowMirror = !draftHudShowMirror; break;
-            case HUD_LEFT_MIRROR:
-            case HUD_RIGHT_MIRROR: draftHudShowSideMirrors = !draftHudShowSideMirrors; break;
             case HUD_SPEEDOMETER: draftHudShowSpeedometer = !draftHudShowSpeedometer; break;
             case HUD_CONTROLS: draftHudShowControls = !draftHudShowControls; break;
             default: break;
@@ -3501,9 +3416,7 @@ public final class HudOverlay {
         draftHudOffsetY[element] = t - baseT;
         snapGuideX = bestSnapX;
         snapGuideY = bestSnapY;
-        if (element == HUD_MIRROR || element == HUD_LEFT_MIRROR || element == HUD_RIGHT_MIRROR) {
-            syncVirtualMirrorOffset();
-        }
+        if (element == HUD_MIRROR) syncVirtualMirrorOffset();
     }
 
     private float hudGaugeCenterX(float w) {
@@ -4397,52 +4310,18 @@ public final class HudOverlay {
                 faceBold, UiCanvas.ALIGN_CENTER);
     }
 
-    private void drawVirtualSideMirrorBezel(UiCanvas canvas, float width, int side) {
-        float left = side == 0
-                ? (width * 0.5f - VIRTUAL_MIRROR_W * 0.5f - VIRTUAL_SIDE_MIRROR_GAP - VIRTUAL_SIDE_MIRROR_W)
-                : (width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + VIRTUAL_SIDE_MIRROR_GAP);
-        float right = left + VIRTUAL_SIDE_MIRROR_W;
-        float top = VIRTUAL_SIDE_MIRROR_TOP;
-        float bottom = top + VIRTUAL_SIDE_MIRROR_H;
-        strokeRound(canvas, left + 2f, top + 2f, right - 2f, bottom - 2f,
-                12f, UiCanvas.argb(242, 7, 19, 26), 10f);
-        strokeRound(canvas, left - 2.5f, top - 2.5f, right + 2.5f, bottom + 2.5f,
-                14f, UiCanvas.argb(115, 45, 216, 222), 1.6f);
-        float cx = (left + right) * 0.5f;
-        float tagHalf = 42f;
-        round(canvas, cx - tagHalf, top - 8f, cx + tagHalf, top + 8f,
-                7f, UiCanvas.argb(235, 8, 22, 30));
-        strokeRound(canvas, cx - tagHalf, top - 8f, cx + tagHalf, top + 8f,
-                7f, UiCanvas.argb(110, 45, 216, 222), 1.2f);
-        label(canvas, side == 0 ? "L MIRROR" : "R MIRROR", cx, top + 4f, 11f, CYAN,
-                faceBold, UiCanvas.ALIGN_CENTER);
-    }
-
-    private boolean virtualSideMirrorsShowing() {
-        boolean show = screen == Screen.HUD_EDIT ? draftHudShowSideMirrors : sideMirrorsEnabled;
-        return show && renderer.cameraMode != 2 && !renderer.isFreeCameraActive();
-    }
-
     private void drawNavigationHud(UiCanvas canvas, float width) {
         RouteNavigator route = navigator;
         boolean hasActiveRoute = route != null && route.hasRoute();
         if (!hasActiveRoute && navArrivedToastSeconds <= 0f) return;
 
-        float left, right, top, bottom;
-        if (virtualSideMirrorsShowing()) {
-            left = width * 0.5f - 210f;
-            right = width * 0.5f + 210f;
-            top = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H + 12f;
-            bottom = top + 128f;
-        } else {
-            left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f;
-            right = width - LOCAL_MAP_RIGHT_MARGIN - localMapPanelW() - 14f;
-            if (right - left < 316f) {
-                left = right - 316f;
-            }
-            top = VIRTUAL_MIRROR_TOP;
-            bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
+        float left = width * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f;
+        float right = width - LOCAL_MAP_RIGHT_MARGIN - localMapPanelW() - 14f;
+        if (right - left < 316f) {
+            left = right - 316f;
         }
+        float top = VIRTUAL_MIRROR_TOP;
+        float bottom = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
 
         if (!hasActiveRoute) {
             float fade = clamp(navArrivedToastSeconds / 0.55f, 0f, 1f);
@@ -5214,19 +5093,9 @@ public final class HudOverlay {
             return;
         }
         if (navigator != null && navigator.hasRoute()) {
-            float navL, navR, navT, navB;
-            if (virtualSideMirrorsShowing()) {
-                navL = w * 0.5f - 210f;
-                navR = w * 0.5f + 210f;
-                navT = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H + 12f;
-                navB = navT + 128f;
-            } else {
-                navR = mapPanelL - 14f;
-                navL = Math.min(navR - 316f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f);
-                navT = VIRTUAL_MIRROR_TOP;
-                navB = VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H;
-            }
-            if (in(x, y, navL, navT, navR, navB)) {
+            float navR = mapPanelL - 14f;
+            float navL = Math.min(navR - 316f, w * 0.5f + VIRTUAL_MIRROR_W * 0.5f + 16f);
+            if (in(x, y, navL, VIRTUAL_MIRROR_TOP, navR, VIRTUAL_MIRROR_TOP + VIRTUAL_MIRROR_H)) {
                 menuClick();
                 actions.onMapRequested();
                 return;
@@ -5345,7 +5214,6 @@ public final class HudOverlay {
                 draftHudShowWeather = true;
                 draftHudShowMinimap = true;
                 draftHudShowMirror = true;
-                draftHudShowSideMirrors = true;
                 draftHudShowSpeedometer = true;
                 draftHudShowControls = true;
                 return;
@@ -6741,7 +6609,6 @@ public final class HudOverlay {
             else if (id == 5) draftHudShowMirror = !draftHudShowMirror;
             else if (id == 6) draftHudShowSpeedometer = !draftHudShowSpeedometer;
             else if (id == 7) draftHudShowControls = !draftHudShowControls;
-            else if (id == 8 || id == 9) draftHudShowSideMirrors = !draftHudShowSideMirrors;
             else if (id == 20) {
                 draftHudMinimapWidthScale = clamp(
                         Math.round((draftHudMinimapWidthScale - MINIMAP_SIZE_STEP) * 20f) / 20f,
@@ -6773,7 +6640,6 @@ public final class HudOverlay {
                 draftHudShowWeather = true;
                 draftHudShowMinimap = true;
                 draftHudShowMirror = true;
-                draftHudShowSideMirrors = true;
                 draftHudShowSpeedometer = true;
                 draftHudShowControls = true;
             } else if (id == 11) {
