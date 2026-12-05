@@ -225,7 +225,6 @@ public final class GameController implements HudOverlay.Actions {
                 savedQuality,
                 preferences.getInt("paint", 0),
                 preferences.getInt("control_mode", 0),
-                preferences.getInt("control_layout", 1),
                 preferences.getFloat("steering_sensitivity", 0.68f),
                 preferences.getFloat("sound_volume", 0.8f),
                 preferences.getBoolean("manual_gearbox", false),
@@ -1837,12 +1836,6 @@ public final class GameController implements HudOverlay.Actions {
         preferences.flush();
         host.onControlModeChanged(mode);
         if (mode == HudOverlay.CONTROLS_TILT) host.onTiltModeSelected();
-    }
-
-    @Override
-    public void onControlLayoutChanged(int layout) {
-        preferences.putInt("control_layout", layout);
-        preferences.flush();
     }
 
     @Override
