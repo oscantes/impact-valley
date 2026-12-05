@@ -3183,14 +3183,29 @@ public final class HudOverlay {
         return element == HUD_MINIMAP || element == HUD_SPEEDOMETER;
     }
 
+    private void hudCheckboxRect(float l, float t, float r, float b,
+                                 boolean preferLeft, float[] out) {
+        float cbL;
+        if (preferLeft) {
+            cbL = (l - 54f >= 8f) ? (l - 54f) : (r + 10f);
+        } else {
+            cbL = (r + 54f <= canvasWidth - 8f) ? (r + 10f) : (l - 54f);
+        }
+        cbL = clamp(cbL, 8f, Math.max(8f, canvasWidth - 52f));
+        float cbT = (b - t) <= 60f ? (t + b) * 0.5f - 22f : t + 6f;
+        cbT = clamp(cbT, 102f, Math.max(102f, canvasHeight - 52f));
+        out[0] = cbL;
+        out[1] = cbT;
+        out[2] = cbL + 44f;
+        out[3] = cbT + 44f;
+    }
+
     private boolean inHudCheckbox(int element, float x, float y) {
         hudActiveRect(element, tmpHudRect);
-        float l = tmpHudRect[0], t = tmpHudRect[1], r = tmpHudRect[2], b = tmpHudRect[3];
-        float cbL = hudCheckboxOnLeft(element) ? l - 54f : r + 10f;
-        float cbR = cbL + 44f;
-        float cbT = (b - t) <= 60f ? (t + b) * 0.5f - 22f : t + 6f;
-        float cbB = cbT + 44f;
-        return in(x, y, cbL - 6f, cbT - 6f, cbR + 6f, cbB + 6f);
+        hudCheckboxRect(tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                hudCheckboxOnLeft(element), tmpOtherRect);
+        return in(x, y, tmpOtherRect[0] - 6f, tmpOtherRect[1] - 6f,
+                tmpOtherRect[2] + 6f, tmpOtherRect[3] + 6f);
     }
 
     private void toggleDraftHudElement(int element) {
@@ -3377,10 +3392,11 @@ public final class HudOverlay {
                     dragging ? ORANGE : UiCanvas.argb(190, 45, 216, 222),
                     dragging ? 3.2f : 2.4f);
         }
-        float cbL = checkboxOnLeft ? l - 54f : r + 10f;
-        float cbR = cbL + 44f;
-        float cbT = (b - t) <= 60f ? (t + b) * 0.5f - 22f : t + 6f;
-        float cbB = cbT + 44f;
+        hudCheckboxRect(l, t, r, b, checkboxOnLeft, tmpOtherRect);
+        float cbL = tmpOtherRect[0];
+        float cbT = tmpOtherRect[1];
+        float cbR = tmpOtherRect[2];
+        float cbB = tmpOtherRect[3];
         round(canvas, cbL, cbT, cbR, cbB, 11f,
                 checked ? UiCanvas.argb(235, 23, 121, 128) : UiCanvas.argb(185, 10, 24, 32));
         strokeRound(canvas, cbL, cbT, cbR, cbB, 11f,
@@ -5937,9 +5953,12 @@ public final class HudOverlay {
         } else if (screen == Screen.HUD_EDIT) {
             for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
                 hudActiveRect(i, tmpHudRect);
-                float l = tmpHudRect[0], t = tmpHudRect[1], r = tmpHudRect[2], b = tmpHudRect[3];
-                if (hudCheckboxOnLeft(i)) l -= 54f;
-                else r += 54f;
+                hudCheckboxRect(tmpHudRect[0], tmpHudRect[1], tmpHudRect[2], tmpHudRect[3],
+                        hudCheckboxOnLeft(i), tmpOtherRect);
+                float l = Math.min(tmpHudRect[0], tmpOtherRect[0]);
+                float t = Math.min(tmpHudRect[1], tmpOtherRect[1]);
+                float r = Math.max(tmpHudRect[2], tmpOtherRect[2]);
+                float b = Math.max(tmpHudRect[3], tmpOtherRect[3]);
                 addMenuTarget(i, l, t, r, b, i == HUD_WEATHER ? 14f : 16f, false, false);
             }
             hudActiveRect(HUD_MINIMAP, tmpHudRect);
