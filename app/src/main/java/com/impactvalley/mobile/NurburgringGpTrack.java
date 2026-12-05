@@ -123,7 +123,14 @@ public final class NurburgringGpTrack {
     // gravelFlags: bit 0 = left gravel trap, bit 1 = right gravel trap
     // Coordinates are scaled uniformly so the closed loop measures ~5,148 m (real FIA GP length).
     public static final float SCALE_XZ = 1.498f;
+    public static final float PIT_HALF_WIDTH = 4.6f;
     public static final float PIT_WALL_X = 12.6f * SCALE_XZ;
+    public static final float OUTER_PIT_WALL_X = 21f * SCALE_XZ + PIT_HALF_WIDTH + 0.6f;
+
+    /** Shared pit-lane opening bounds used identically by barrier rendering and physics. */
+    public static boolean isPitOpenZone(float x, float z) {
+        return x > -15f && x < 48f && z > -315f * SCALE_XZ && z < 305f * SCALE_XZ;
+    }
     private static final float[][] CONTROLS = {
             // Start/Finish straight heading North (-Z) along X = 0
             {   0f,  260f,  32.0f, 7.2f,  0.0f, 0f, 0f,  9f,  8f, 0 }, // 0: Straight entry after Coca-Cola
@@ -220,7 +227,6 @@ public final class NurburgringGpTrack {
     // Pit lane centerline (open spline along inside of Start/Finish straight)
     private static final float[] PIT_X, PIT_Y, PIT_Z;
     private static final float[] PIT_TX, PIT_TZ;
-    public static final float PIT_HALF_WIDTH = 4.6f;
 
     // Spawns, brake boards, landmarks
     private static final SpawnPoint[] SPAWNS;
@@ -942,42 +948,59 @@ public final class NurburgringGpTrack {
      */
     public static boolean sampleBarrierCollision(float x, float z, float radius,
                                                  Query scratch, float[] outNxNzPen) {
+        return sampleBarrierCollision(x, z, x, radius, scratch, outNxNzPen);
+    }
+
+    /**
+     * Checks whether a point/vehicle at (x, z) with given radius penetrates the outer
+     * Armco/tire barrier or pit wall. {@code refX} is the vehicle center X used to keep
+     * pit-wall push direction consistent even at high speeds. Writes inward push normal
+     * (nx, nz) and penetration depth into {@code outNxNzPen} and returns true on contact.
+     */
+    public static boolean sampleBarrierCollision(float x, float z, float refX, float radius,
+                                                 Query scratch, float[] outNxNzPen) {
         query(x, z, scratch);
         if (!scratch.nearTrack) return false;
 
-        // Pit wall separating Start/Finish straight and pit lane
+        // 1. Concrete pit wall separating Start/Finish straight and pit lane
         if (x > 6f && x < PIT_WALL_X + 10f && z > -250f * SCALE_XZ && z < 235f * SCALE_XZ) {
-            float wallX = PIT_WALL_X;
-            float dx = x - wallX;
-            float pen = (0.45f + radius) - Math.abs(dx);
-            if (pen > 0f) {
-                outNxNzPen[0] = dx >= 0f ? 1f : -1f;
+            float wallHalf = 0.42f;
+            float sideSign = refX >= PIT_WALL_X ? 1f : -1f;
+            float signedDist = (x - PIT_WALL_X) * sideSign;
+            float pen = (wallHalf + radius) - signedDist;
+            if (pen > 0f && signedDist > -4.5f) {
+                outNxNzPen[0] = sideSign;
                 outNxNzPen[1] = 0f;
                 outNxNzPen[2] = pen;
                 return true;
             }
         }
-        // Outer pit lane wall (on pit-building side)
-        if (scratch.onPitLane || (x > 22f * SCALE_XZ * 0.8f && x < 34f * SCALE_XZ && z > -280f * SCALE_XZ && z < 265f * SCALE_XZ)) {
-            float outerPitWallX = 26.2f * SCALE_XZ;
-            float pen = (x + radius) - outerPitWallX;
-            if (pen > 0f && x < outerPitWallX + 4f) {
+
+        // 2. Outer pit lane wall (along pit boxes / pit building side)
+        if (x > PIT_WALL_X + 1.5f && x < OUTER_PIT_WALL_X + 14f
+                && z > -315f * SCALE_XZ && z < 305f * SCALE_XZ) {
+            float pen = (x + radius) - OUTER_PIT_WALL_X;
+            if (pen > 0f) {
                 outNxNzPen[0] = -1f;
                 outNxNzPen[1] = 0f;
                 outNxNzPen[2] = pen;
                 return true;
             }
-            return false; // don't trigger main-straight right barrier while inside pit lane!
+            return false; // inside pit lane: do not trigger main-straight right barrier
         }
 
-        // Main track left & right Armco barriers (leave right side open along pit lane blend zone)
-        boolean inPitOpenZone = x > 0f && z > -315f * SCALE_XZ && z < 305f * SCALE_XZ;
-        float limit = scratch.signedOffset < 0f ? scratch.barrierLeft : scratch.barrierRight;
-        if (inPitOpenZone && scratch.signedOffset > 0f) return false;
+        // 3. Main track left & right Armco guardrails + red/white tire barriers
+        boolean inPitOpen = isPitOpenZone(scratch.centerX, scratch.centerZ);
+        if (inPitOpen && scratch.signedOffset > 0f) return false;
+
+        boolean onLeft = scratch.signedOffset < 0f;
+        boolean hasTireWall = onLeft ? scratch.leftGravel : scratch.rightGravel;
+        float limit = (onLeft ? scratch.barrierLeft : scratch.barrierRight)
+                - (hasTireWall ? 1.35f : 0f);
 
         float pen = (scratch.absOffset + radius) - limit;
-        if (pen > 0f && scratch.absOffset < limit + 6.5f) {
-            float inward = scratch.signedOffset < 0f ? 1f : -1f;
+        if (pen > 0f && scratch.absOffset < limit + 16f) {
+            float inward = onLeft ? 1f : -1f;
             outNxNzPen[0] = scratch.normalX * inward;
             outNxNzPen[1] = scratch.normalZ * inward;
             outNxNzPen[2] = pen;

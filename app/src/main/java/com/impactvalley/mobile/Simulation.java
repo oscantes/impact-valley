@@ -3002,13 +3002,20 @@ public final class Simulation {
         float maxPen = 0f;
         float hitNX = 0f, hitNZ = 0f, hitLX = 0f, hitLZ = 0f;
 
-        // Check all 4 body corners so corner strikes rotate and deform the right panel
-        for (int ci = 0; ci < 4; ci++) {
-            float lx = (ci & 1) == 0 ? -0.94f : 0.94f;
-            float lz = ci < 2 ? -spec.bodyFrontZ * 0.92f : spec.bodyRearZ * 0.92f;
+        // Check all 4 body corners + front/rear centers + car center so no edge clips through
+        float[] testLX = { -0.94f, 0.94f, -0.94f, 0.94f, 0f, 0f, 0f };
+        float[] testLZ = {
+                -spec.bodyFrontZ * 0.94f, -spec.bodyFrontZ * 0.94f,
+                spec.bodyRearZ * 0.94f, spec.bodyRearZ * 0.94f,
+                -spec.bodyFrontZ * 0.98f, spec.bodyRearZ * 0.98f,
+                0f
+        };
+        float[] testRad = { 0.28f, 0.28f, 0.28f, 0.28f, 0.36f, 0.36f, 0.90f };
+        for (int ci = 0; ci < testLX.length; ci++) {
+            float lx = testLX[ci], lz = testLZ[ci];
             float wx = car.x + c * lx - s * lz;
             float wz = car.z + s * lx + c * lz;
-            if (NurburgringGpTrack.sampleBarrierCollision(wx, wz, 0.25f, simTrackQuery, barrierHit)) {
+            if (NurburgringGpTrack.sampleBarrierCollision(wx, wz, car.x, testRad[ci], simTrackQuery, barrierHit)) {
                 if (barrierHit[2] > maxPen) {
                     maxPen = barrierHit[2];
                     hitNX = barrierHit[0];
@@ -3020,8 +3027,8 @@ public final class Simulation {
         }
         if (maxPen <= 0f) return;
 
-        car.x += hitNX * (maxPen + 0.008f);
-        car.z += hitNZ * (maxPen + 0.008f);
+        car.x += hitNX * (maxPen + 0.012f);
+        car.z += hitNZ * (maxPen + 0.012f);
 
         float rx = c * hitLX - s * hitLZ;
         float rz = s * hitLX + c * hitLZ;

@@ -102,6 +102,58 @@ public final class NurburgringGpCircuitTest {
             throw new AssertionError("Car penetrated past Armco barrier: x=" + sim.car.x);
         }
 
+        // Exhaustive check: EVERY rendered left and right barrier around the entire 5,149 m loop
+        // MUST report a valid inward collision normal when a vehicle reaches it!
+        NurburgringGpTrack.Query q = new NurburgringGpTrack.Query();
+        float[] hit = new float[3];
+        int segs = NurburgringGpTrack.segmentCount();
+        int checkedBarriers = 0;
+        for (int i = 0; i < segs; i += 4) {
+            float cx = NurburgringGpTrack.segmentX(i);
+            float cz = NurburgringGpTrack.segmentZ(i);
+            float nx = NurburgringGpTrack.segmentNormalX(i);
+            float nz = NurburgringGpTrack.segmentNormalZ(i);
+            boolean pitOpen = NurburgringGpTrack.isPitOpenZone(cx, cz);
+            for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
+                float side = sideIdx == 0 ? -1f : 1f;
+                if (pitOpen && side > 0f) continue;
+                float bDist = side < 0f
+                        ? NurburgringGpTrack.segmentBarrierLeft(i)
+                        : NurburgringGpTrack.segmentBarrierRight(i);
+                // Probe 0.6 m past the barrier line — must ALWAYS trigger collision!
+                float probeX = cx + nx * side * (bDist + 0.6f);
+                float probeZ = cz + nz * side * (bDist + 0.6f);
+                boolean collided = NurburgringGpTrack.sampleBarrierCollision(
+                        probeX, probeZ, cx, 0.35f, q, hit);
+                if (!collided || hit[2] <= 0f) {
+                    throw new AssertionError("Uncollidable barrier at seg=" + i
+                            + " side=" + (side < 0 ? "LEFT" : "RIGHT")
+                            + " pos=(" + probeX + "," + probeZ + ")");
+                }
+                checkedBarriers++;
+            }
+        }
+        if (checkedBarriers < 350) {
+            throw new AssertionError("Expected >=350 barrier probes, got " + checkedBarriers);
+        }
+
+        // Verify pit wall stops cars from BOTH main straight side and pit lane side
+        if (!NurburgringGpTrack.sampleBarrierCollision(
+                NurburgringGpTrack.PIT_WALL_X - 0.5f, 0f, 0f, 0.35f, q, hit) || hit[0] >= 0f) {
+            throw new AssertionError("Pit wall failed to push back main-straight car");
+        }
+        if (!NurburgringGpTrack.sampleBarrierCollision(
+                NurburgringGpTrack.PIT_WALL_X + 0.5f, 0f, NurburgringGpTrack.PIT_WALL_X + 6f, 0.35f, q, hit)
+                || hit[0] <= 0f) {
+            throw new AssertionError("Pit wall failed to push back pit-lane car");
+        }
+        // Verify outer pit wall stops cars on pit-building side
+        if (!NurburgringGpTrack.sampleBarrierCollision(
+                NurburgringGpTrack.OUTER_PIT_WALL_X + 0.2f, 0f, NurburgringGpTrack.PIT_WALL_X + 6f, 0.35f, q, hit)
+                || hit[0] >= 0f) {
+            throw new AssertionError("Outer pit wall failed to push back pit-lane car");
+        }
+
         // Verify downhill slope rolls car forward naturally in neutral/coasting
         sim.reset();
         NurburgringGpTrack.SpawnPoint dunlopApproach = NurburgringGpTrack.spawn(3);
