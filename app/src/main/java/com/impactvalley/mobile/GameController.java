@@ -744,19 +744,20 @@ public final class GameController implements HudOverlay.Actions {
 
     public boolean isSceneRendering() {
         return overlay.isDriving() || overlay.isReplaying()
-                || overlay.isPausedView() || overlay.isHudEditing();
+                || overlay.isPausedView() || overlay.isInGameMenu() || overlay.isHudEditing();
     }
 
     public void tick(long frameTimeNanos) {
         if (!active) return;
-        boolean renderScene = overlay.isDriving() || overlay.isReplaying();
+        boolean renderScene = overlay.isDriving() || overlay.isReplaying()
+                || overlay.isInGameMenu();
         if (renderScene != sceneRendering) {
             host.onSceneRenderingChanged(renderScene);
             if (renderScene) host.requestRender();
             sceneRendering = renderScene;
         }
         if (audio != null) {
-            audio.setMenuMusicAllowed(!overlay.isPaused() && !overlay.isReplaying());
+            audio.setMenuMusicAllowed(!overlay.isPausedView() && !overlay.isReplaying());
         }
         renderer.setFrameTimeNanos(frameTimeNanos);
         float frameDt = previousFrameNanos != 0L
@@ -841,7 +842,7 @@ public final class GameController implements HudOverlay.Actions {
             lastSeenFreeCamSerial = freeSerial;
             if (overlay.isPausedView()) host.requestRender();
         }
-        if (previousFrameNanos != 0L && overlay.isDriving()) {
+        if (previousFrameNanos != 0L && (overlay.isDriving() || overlay.isInGameMenu())) {
             float elapsed = Math.min(0.10f, (frameTimeNanos - previousFrameNanos) * 1.0e-9f);
             updateIgnitionHold(Math.max(0f, elapsed));
             updateResetHold(Math.max(0f, elapsed));
@@ -852,7 +853,7 @@ public final class GameController implements HudOverlay.Actions {
             }
             int steps = 0;
             while (!rewindingActive && accumulator >= FIXED_STEP && steps < 6) {
-                if (renderer.isFreeCameraActive()) {
+                if (renderer.isFreeCameraActive() || overlay.isInGameMenu()) {
                     controls.steer = 0f;
                     controls.throttle = 0f;
                     controls.brake = 0f;

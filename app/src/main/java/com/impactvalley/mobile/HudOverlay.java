@@ -532,6 +532,7 @@ public final class HudOverlay {
     public boolean isReplaying() { return screen == Screen.REPLAY; }
     public boolean isPaused() { return screen == Screen.PAUSED_GAME || screen == Screen.PAUSE; }
     public boolean isPausedView() { return screen == Screen.PAUSED_GAME; }
+    public boolean isInGameMenu() { return screen == Screen.PAUSE; }
     public boolean isHudEditing() { return screen == Screen.HUD_EDIT; }
     public boolean isOnDamageMenu() { return screen == Screen.DAMAGE; }
     public boolean isOnMainMenu() { return screen == Screen.MAIN; }
@@ -2530,7 +2531,7 @@ public final class HudOverlay {
                 && challenges.status != CrashChallenges.IDLE
                 ? CrashChallenges.challenge(challenges.selected).name : "FREE DRIVE";
 
-        label(canvas, "PAUSED", 92f, 244f, 66f, WHITE, faceNarrow,
+        label(canvas, "MENU", 92f, 244f, 66f, WHITE, faceNarrow,
                 UiCanvas.ALIGN_LEFT);
         label(canvas, VEHICLE_FULL_NAMES[vehicleType] + "  \u2022  "
                 + RoadNetwork.mapName(RoadNetwork.activeMap()) + "  \u2022  " + modeLabel,
