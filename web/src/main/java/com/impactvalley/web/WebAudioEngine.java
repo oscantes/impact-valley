@@ -21,6 +21,7 @@ public final class WebAudioEngine implements AudioOutput {
 
     private boolean playing;
     private boolean released;
+    private boolean menuMusicAllowed = true;
     private boolean uiClicksEnabled = true;
     private boolean pendingUiClick;
     private int clickTailBuffers;
@@ -79,6 +80,7 @@ public final class WebAudioEngine implements AudioOutput {
     @Override public void setVolume(float value) { volume = unit(value); }
     @Override public void setSfxVolume(float value) { sfxVolume = unit(value); }
     @Override public void setMenuMusicVolume(float value) { menuMusicVolume = unit(value); }
+    @Override public void setMenuMusicAllowed(boolean allowed) { menuMusicAllowed = allowed; }
     @Override public void setUiClicksEnabled(boolean enabled) {
         uiClicksEnabled = enabled;
         if (!enabled) pendingUiClick = false;
@@ -195,7 +197,7 @@ public final class WebAudioEngine implements AudioOutput {
         if (released || !jsIsReady()) return;
         jsUpdateSampleEngine(rpm, throttle, volume, vehicleType, cockpit, gear, !playing,
                 turboLevel, turboSpool, speedKmh, tireSlip, handbrake, brake, offroad, roadWetness);
-        jsUpdateMenuMusic(!playing, volume * menuMusicVolume);
+        jsUpdateMenuMusic(!playing && menuMusicAllowed, volume * menuMusicVolume);
         if (!playing && (!uiClicksEnabled || (!pendingUiClick && clickTailBuffers == 0))) {
             return;
         }
