@@ -150,6 +150,7 @@ public final class WebApp implements GameController.Host {
 
     private void onPointerDown(int pointerId, float cssX, float cssY) {
         audio.unlockFromUserGesture();
+        controller.notifyUserInput();
         float scaleX = pixelWidth / (float) Math.max(1, jsViewportWidth());
         float scaleY = pixelHeight / (float) Math.max(1, jsViewportHeight());
         controller.overlay.onPointerDown(pointerId, cssX * scaleX, cssY * scaleY,
@@ -158,6 +159,7 @@ public final class WebApp implements GameController.Host {
     }
 
     private void onPointerMove(int pointerId, float cssX, float cssY) {
+        controller.notifyUserInput();
         float scaleX = pixelWidth / (float) Math.max(1, jsViewportWidth());
         float scaleY = pixelHeight / (float) Math.max(1, jsViewportHeight());
         controller.overlay.onPointerMove(pointerId, cssX * scaleX, cssY * scaleY,

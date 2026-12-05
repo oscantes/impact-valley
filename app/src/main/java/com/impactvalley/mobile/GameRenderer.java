@@ -29,6 +29,8 @@ public final class GameRenderer {
     public volatile float orbitPitch = 0.24f;
     public volatile float fovOffset = 0f;
     private volatile boolean freeCamActive;
+    private volatile boolean afkCinematicActive;
+    private volatile long afkOrbitEpochMillis;
     private volatile int freeCamMutationSerial;
     private final Object freeCamLock = new Object();
     private final CameraPoseModel.FreeRig freeRig = new CameraPoseModel.FreeRig();
@@ -352,12 +354,29 @@ public final class GameRenderer {
     public float renderedCarYaw() { return publishedCarYaw; }
 
     public void nextCamera() {
+        if (afkCinematicActive) {
+            setAfkCinematicActive(false);
+            return;
+        }
         if (freeCamActive) {
             exitFreeCamera();
             return;
         }
-        cameraMode = (cameraMode + 1) % 5;
+        cameraMode = (cameraMode + 1) % 4;
         cameraResetGeneration++;
+    }
+
+    public void setAfkCinematicActive(boolean active) {
+        if (afkCinematicActive == active) return;
+        if (active) {
+            afkOrbitEpochMillis = uptimeMillis();
+        }
+        afkCinematicActive = active;
+        cameraResetGeneration++;
+    }
+
+    public boolean isAfkCinematicActive() {
+        return afkCinematicActive;
     }
 
     /** Detaches into a BeamNG-style free camera starting at the active camera's pose. */
@@ -439,7 +458,7 @@ public final class GameRenderer {
     }
 
     public float currentBaseFov() {
-        int mode = freeCamActive ? 0 : cameraMode;
+        int mode = (freeCamActive || afkCinematicActive) ? 0 : cameraMode;
         return clamp(baseFovForMode(mode) + fovOffset, MIN_FOV, MAX_FOV);
     }
 
@@ -449,7 +468,7 @@ public final class GameRenderer {
     }
 
     public float adjustFov(float deltaDegrees) {
-        float base = baseFovForMode(freeCamActive ? 0 : cameraMode);
+        float base = baseFovForMode((freeCamActive || afkCinematicActive) ? 0 : cameraMode);
         float minOffset = Math.max(MIN_FOV_OFFSET, MIN_FOV - base);
         float maxOffset = Math.min(MAX_FOV_OFFSET, MAX_FOV - base);
         fovOffset = clamp(fovOffset + deltaDegrees, minOffset, maxOffset);
@@ -785,7 +804,7 @@ public final class GameRenderer {
         weatherVisualTime += dt;
         navAnimTime += dt;
         updateCamera(dt);
-        boolean cockpitView = !freeCamActive && cameraMode == 2;
+        boolean cockpitView = !freeCamActive && !afkCinematicActive && cameraMode == 2;
         prepareEffectMeshes();
         prepareWeatherMesh();
         prepareWindshieldMesh(dt);
@@ -974,7 +993,7 @@ public final class GameRenderer {
         drawEffects(particleMesh);
         drawEffects(weatherMesh);
         gl.glDepthMask(true);
-        if (!freeCamActive && !cockpitView && rearViewMirrorEnabled && virtualMirrorVisible && mirrorTex != 0) {
+        if (!freeCamActive && !afkCinematicActive && !cockpitView && rearViewMirrorEnabled && virtualMirrorVisible && mirrorTex != 0) {
             drawVirtualRearViewMirror();
         }
     }
@@ -1447,7 +1466,7 @@ public final class GameRenderer {
             Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
             return;
         }
-        int mode = cameraMode;
+        int mode = afkCinematicActive ? 4 : (cameraMode % 4);
         float sy = (float) Math.sin(carYaw), cy = (float) Math.cos(carYaw);
         float ox = 0, oy = 0, oz = 0;
         float tx = 0, ty = .95f, tz = 0;
@@ -1487,10 +1506,11 @@ public final class GameRenderer {
             oz = (float) Math.cos(a) * d;
             oy = 1.1f + 7.3f * (float) Math.sin(p);
         } else {
-            float a = -carYaw + orbitYaw;
+            float a = -carYaw
+                    + Math.max(0L, uptimeMillis() - afkOrbitEpochMillis) * .00015f;
             ox = (float) Math.sin(a) * 10f;
             oz = (float) Math.cos(a) * 10f;
-            oy = 3.7f + clamp(orbitPitch - .24f, -.5f, .8f) * 2f;
+            oy = 3.7f;
         }
         if (mode == 1) {
             followRig.reset();

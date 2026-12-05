@@ -50,6 +50,7 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     private static final float FIXED_STEP = 1f / 60f;
+    public static final float AFK_CINEMATIC_TIMEOUT_SECONDS = 60f;
     public static final float IGNITION_LONG_PRESS_SECONDS = 0.35f;
     public static final float RESET_LONG_PRESS_SECONDS = 0.30f;
     private static final int IGNITION_SRC_TOUCH = 0;
@@ -101,6 +102,7 @@ public final class GameController implements HudOverlay.Actions {
     private boolean keyFreeCamFast;
     private boolean keyFreeCamSlow;
     private int lastSeenFreeCamSerial;
+    private float idleSeconds;
     private boolean ignitionTouchHeld;
     private boolean ignitionKeyHeld;
     private boolean ignitionGamepadHeld;
@@ -484,11 +486,28 @@ public final class GameController implements HudOverlay.Actions {
         }
         overlay.setGamepadInputPreview(gpSteer, gpThrottle, gpBrake, gpHandbrake);
         overlay.setGamepadStickTelemetry(adjLeft, rx, ry, gpOrbitX, gpOrbitY);
+        if (Math.abs(gpSteer) > 0.01f || gpThrottle > 0.01f || gpBrake > 0.01f
+                || gpHandbrake > 0.01f || Math.abs(gpOrbitX) > 0.01f || Math.abs(gpOrbitY) > 0.01f) {
+            notifyUserInput();
+        }
     }
 
     public void setGamepadLeftY(float leftY) {
         float raw = Float.isFinite(leftY) ? clamp(leftY, -1f, 1f) : 0f;
         gpLeftY = applyAxisDeadzone(raw, gpLeftDeadzone);
+        if (Math.abs(gpLeftY) > 0.01f) {
+            notifyUserInput();
+        }
+    }
+
+    /** Resets the AFK idle timer and exits AFK cinematic view back to the active camera. */
+    public void notifyUserInput() {
+        idleSeconds = 0f;
+        if (renderer.isAfkCinematicActive()) {
+            renderer.setAfkCinematicActive(false);
+            if (audio != null) audio.setCockpit(!renderer.isFreeCameraActive() && renderer.cameraMode == 2);
+            host.requestOverlayRedraw();
+        }
     }
 
     private static float applyAxisDeadzone(float value, float deadzone) {
@@ -501,6 +520,7 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     public boolean onGamepadButtonDown(int button) {
+        notifyUserInput();
         if (overlay.isCapturingGamepadBind()) {
             if (button == GP_START) {
                 overlay.cancelBindingCapture();
@@ -840,6 +860,26 @@ public final class GameController implements HudOverlay.Actions {
                     minPitch, maxPitch);
             if (overlay.isPausedView()) host.requestRender();
         }
+        if (frameDt > 0f && overlay.isDriving()
+                && !renderer.isFreeCameraActive() && !rewindingActive) {
+            if (keyLeft || keyRight || keyAccelerate || keyBrake || keyHandbrake) {
+                notifyUserInput();
+            } else {
+                idleSeconds += frameDt;
+                if (idleSeconds >= AFK_CINEMATIC_TIMEOUT_SECONDS
+                        && !renderer.isAfkCinematicActive()) {
+                    renderer.setAfkCinematicActive(true);
+                    if (audio != null) audio.setCockpit(false);
+                    host.requestOverlayRedraw();
+                }
+            }
+        } else {
+            idleSeconds = 0f;
+            if (renderer.isAfkCinematicActive()) {
+                renderer.setAfkCinematicActive(false);
+                if (audio != null) audio.setCockpit(!renderer.isFreeCameraActive() && renderer.cameraMode == 2);
+            }
+        }
         int freeSerial = renderer.freeCameraMutationSerial();
         if (freeSerial != lastSeenFreeCamSerial) {
             lastSeenFreeCamSerial = freeSerial;
@@ -990,6 +1030,7 @@ public final class GameController implements HudOverlay.Actions {
 
     public boolean onRawKeyDown(String code, boolean isRepeat, boolean ctrlPressed) {
         if (code == null || code.isEmpty()) return false;
+        notifyUserInput();
         if (overlay.isCapturingKeybind()) {
             if (!isRepeat) {
                 if ("Escape".equals(code)) {

@@ -3027,8 +3027,12 @@ public final class HudOverlay {
                 drawFovBadge(canvas, w * 0.50f, 22f);
             } else {
                 String camLabel = renderer.isFreeCameraActive()
-                        ? "FREE CAMERA" : cameraName(renderer.cameraMode);
-                int camColor = renderer.isFreeCameraActive() ? CYAN : WHITE;
+                        ? "FREE CAMERA"
+                        : renderer.isAfkCinematicActive()
+                        ? "AFK CINEMATIC"
+                        : cameraName(renderer.cameraMode);
+                int camColor = (renderer.isFreeCameraActive() || renderer.isAfkCinematicActive())
+                        ? CYAN : WHITE;
                 round(canvas, w * 0.50f - 146f, 28f, w * 0.50f + 146f, 78f, 14f,
                         UiCanvas.argb(140, 12, 32, 42));
                 strokeRound(canvas, w * 0.50f - 146f, 28f, w * 0.50f + 146f, 78f, 14f,
@@ -3199,7 +3203,8 @@ public final class HudOverlay {
                     16f, "MINIMAP", showMinimap, true, dragHudElement == HUD_MINIMAP);
             drawMinimapResizeControls(canvas, tmpHudRect[0], tmpHudRect[2], tmpHudRect[3]);
         }
-        if (showMirror && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
+        if (showMirror && renderer.cameraMode != 2
+                && !renderer.isFreeCameraActive() && !renderer.isAfkCinematicActive()) {
             canvas.save();
             canvas.translate(activeHudOffsetX(HUD_MIRROR), activeHudOffsetY(HUD_MIRROR));
             drawVirtualMirrorBezel(canvas, w);
@@ -6154,7 +6159,6 @@ public final class HudOverlay {
             case 1: return "HOOD CAMERA";
             case 2: return "DRIVER CAMERA";
             case 3: return "ORBIT CAMERA";
-            case 4: return "FAR CHASE CAMERA";
             default: return "CHASE CAMERA";
         }
     }
