@@ -210,7 +210,10 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("hud_show_telemetry", true),
                 preferences.getBoolean("hud_show_electronics", true),
                 preferences.getBoolean("hud_show_performance", true),
-                preferences.getBoolean("hud_show_weather", true));
+                preferences.getBoolean("hud_show_weather", true),
+                preferences.getBoolean("hud_show_minimap", true),
+                preferences.getBoolean("hud_show_speedometer", true),
+                preferences.getBoolean("hud_show_controls", true));
         overlay.setSfxVolume(preferences.getFloat("sfx_volume", 0.6f));
         overlay.setMenuMusicVolume(preferences.getFloat("menu_music_volume", 0.75f));
         float speedSensitiveSteering = clamp(
@@ -1327,11 +1330,18 @@ public final class GameController implements HudOverlay.Actions {
         host.requestRender();
     }
     @Override public void onHudLayoutSaved(boolean telemetry, boolean electronics,
-                                           boolean performance, boolean weather) {
+                                           boolean performance, boolean weather,
+                                           boolean minimap, boolean mirror,
+                                           boolean speedometer, boolean controls) {
+        renderer.rearViewMirrorEnabled = mirror;
         preferences.putBoolean("hud_show_telemetry", telemetry);
         preferences.putBoolean("hud_show_electronics", electronics);
         preferences.putBoolean("hud_show_performance", performance);
         preferences.putBoolean("hud_show_weather", weather);
+        preferences.putBoolean("hud_show_minimap", minimap);
+        preferences.putBoolean("rear_view_mirror", mirror);
+        preferences.putBoolean("hud_show_speedometer", speedometer);
+        preferences.putBoolean("hud_show_controls", controls);
         preferences.flush();
         onResumeRequested();
     }
