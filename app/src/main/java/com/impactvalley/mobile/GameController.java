@@ -206,6 +206,11 @@ public final class GameController implements HudOverlay.Actions {
                 preferences.getBoolean("auto_wipers", true),
                 preferences.getBoolean("menu_clicks", true));
         overlay.setRearViewMirrorEnabled(preferences.getBoolean("rear_view_mirror", true));
+        overlay.setHudPanelVisibility(
+                preferences.getBoolean("hud_show_telemetry", true),
+                preferences.getBoolean("hud_show_electronics", true),
+                preferences.getBoolean("hud_show_performance", true),
+                preferences.getBoolean("hud_show_weather", true));
         overlay.setSfxVolume(preferences.getFloat("sfx_volume", 0.6f));
         overlay.setMenuMusicVolume(preferences.getFloat("menu_music_volume", 0.75f));
         float speedSensitiveSteering = clamp(
@@ -343,7 +348,7 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     public void onResume() {
-        if (overlay.isPausedView()) host.requestRender();
+        if (overlay.isPausedView() || overlay.isHudEditing()) host.requestRender();
         if (audio != null && overlay.isDriving()) audio.start();
         active = true;
         previousFrameNanos = 0L;
@@ -696,7 +701,8 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     public boolean isSceneRendering() {
-        return overlay.isDriving() || overlay.isReplaying() || overlay.isPausedView();
+        return overlay.isDriving() || overlay.isReplaying()
+                || overlay.isPausedView() || overlay.isHudEditing();
     }
 
     public void tick(long frameTimeNanos) {
@@ -1161,6 +1167,8 @@ public final class GameController implements HudOverlay.Actions {
     public void handleBackNavigation() {
         if (overlay.isReplaying()) {
             onReplayExitRequested();
+        } else if (overlay.isHudEditing()) {
+            onHudLayoutCancelled();
         } else if (overlay.isOnDamageMenu()) {
             onDamageClosed();
         } else if (overlay.isDriving()) {
@@ -1311,6 +1319,24 @@ public final class GameController implements HudOverlay.Actions {
         releaseTransientControls();
         overlay.showPauseMenu();
         if (audio != null) audio.pause();
+    }
+    @Override public void onHudEditRequested() {
+        releaseTransientControls();
+        overlay.showHudEditor();
+        if (audio != null) audio.pause();
+        host.requestRender();
+    }
+    @Override public void onHudLayoutSaved(boolean telemetry, boolean electronics,
+                                           boolean performance, boolean weather) {
+        preferences.putBoolean("hud_show_telemetry", telemetry);
+        preferences.putBoolean("hud_show_electronics", electronics);
+        preferences.putBoolean("hud_show_performance", performance);
+        preferences.putBoolean("hud_show_weather", weather);
+        preferences.flush();
+        onResumeRequested();
+    }
+    @Override public void onHudLayoutCancelled() {
+        onResumeRequested();
     }
     @Override public void onMapRequested() {
         releaseTransientControls();

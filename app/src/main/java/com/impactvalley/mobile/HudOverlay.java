@@ -68,6 +68,10 @@ public final class HudOverlay {
         void onUpgradeChanged(int part, int level);
         void onVehicleChanged(int vehicleType);
         default void onMultiplayerRequested() { }
+        default void onHudEditRequested() { }
+        default void onHudLayoutSaved(boolean telemetry, boolean electronics,
+                                      boolean performance, boolean weather) { }
+        default void onHudLayoutCancelled() { }
     }
 
     public static final int CONTROLS_BUTTONS = 0;
@@ -206,7 +210,7 @@ public final class HudOverlay {
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
         CHALLENGES, SETTINGS,
-        GAME, PAUSED_GAME, PAUSE, REPLAY, DAMAGE }
+        GAME, PAUSED_GAME, PAUSE, HUD_EDIT, REPLAY, DAMAGE }
 
     private final Simulation simulation;
     private final GameRenderer renderer;
@@ -259,6 +263,14 @@ public final class HudOverlay {
     private boolean rearViewMirrorEnabled = true;
     private boolean autoWipersEnabled = true;
     private boolean menuClicksEnabled = true;
+    private boolean hudShowTelemetry = true;
+    private boolean hudShowElectronics = true;
+    private boolean hudShowPerformance = true;
+    private boolean hudShowWeather = true;
+    private boolean draftHudShowTelemetry = true;
+    private boolean draftHudShowElectronics = true;
+    private boolean draftHudShowPerformance = true;
+    private boolean draftHudShowWeather = true;
     private int paintIndex;
     private int selectedHandlingMode;
     private int activePresetSlot = -1;
@@ -425,6 +437,7 @@ public final class HudOverlay {
     public boolean isReplaying() { return screen == Screen.REPLAY; }
     public boolean isPaused() { return screen == Screen.PAUSED_GAME || screen == Screen.PAUSE; }
     public boolean isPausedView() { return screen == Screen.PAUSED_GAME; }
+    public boolean isHudEditing() { return screen == Screen.HUD_EDIT; }
     public boolean isOnDamageMenu() { return screen == Screen.DAMAGE; }
     public boolean isOnMainMenu() { return screen == Screen.MAIN; }
     public boolean isOnUpgradeMenu() { return screen == Screen.UPGRADES; }
@@ -683,6 +696,32 @@ public final class HudOverlay {
     public void showReplay() { changeScreen(Screen.REPLAY); }
     public void showDamageMenu() { changeScreen(Screen.DAMAGE); }
     public void showPauseMenu() { changeScreen(Screen.PAUSE); }
+    public void showHudEditor() {
+        draftHudShowTelemetry = hudShowTelemetry;
+        draftHudShowElectronics = hudShowElectronics;
+        draftHudShowPerformance = hudShowPerformance;
+        draftHudShowWeather = hudShowWeather;
+        changeScreen(Screen.HUD_EDIT);
+    }
+    public void setHudPanelVisibility(boolean telemetry, boolean electronics,
+                                      boolean performance, boolean weather) {
+        this.hudShowTelemetry = telemetry;
+        this.hudShowElectronics = electronics;
+        this.hudShowPerformance = performance;
+        this.hudShowWeather = weather;
+        invalidate();
+    }
+    private void commitHudEditor() {
+        hudShowTelemetry = draftHudShowTelemetry;
+        hudShowElectronics = draftHudShowElectronics;
+        hudShowPerformance = draftHudShowPerformance;
+        hudShowWeather = draftHudShowWeather;
+        actions.onHudLayoutSaved(hudShowTelemetry, hudShowElectronics,
+                hudShowPerformance, hudShowWeather);
+    }
+    private void cancelHudEditor() {
+        actions.onHudLayoutCancelled();
+    }
     public void showMainMenu() { changeScreen(Screen.MAIN); }
     public void showGarage() {
         if (screen == Screen.PAUSE) garageReturnScreen = Screen.PAUSE;
@@ -844,7 +883,7 @@ public final class HudOverlay {
         }
         screen = next;
         menuFocusId = defaultMenuFocusId(next);
-        renderer.virtualMirrorVisible = (next == Screen.GAME);
+        renderer.virtualMirrorVisible = (next == Screen.GAME || next == Screen.HUD_EDIT);
         pointers.clear();
         wheelSteer = 0f;
         sliderSteer = 0f;
@@ -863,7 +902,7 @@ public final class HudOverlay {
         canvasWidth = (viewWidth - safeLeftPixels - safeRightPixels) * unitsPerPixel;
         canvasHeight = (viewHeight - safeTopPixels - safeBottomPixels) * unitsPerPixel;
         if (screen != Screen.GAME && screen != Screen.PAUSED_GAME
-                && screen != Screen.REPLAY
+                && screen != Screen.HUD_EDIT && screen != Screen.REPLAY
                 && (safeLeftPixels | safeTopPixels | safeRightPixels | safeBottomPixels) != 0) {
             canvas.fillLinearGradient(0f, 0f, viewWidth, viewHeight,
                     UiCanvas.argb(242, 6, 20, 29), UiCanvas.argb(206, 10, 33, 41),
@@ -873,7 +912,10 @@ public final class HudOverlay {
         canvas.translate(safeLeftPixels, safeTopPixels);
         canvas.scale(scale, scale);
         if (screen == Screen.GAME) {
-            drawHud(canvas);
+            drawHud(canvas, false);
+        } else if (screen == Screen.HUD_EDIT) {
+            drawHud(canvas, true);
+            drawMenuFocusOverlay(canvas);
         } else if (screen == Screen.PAUSED_GAME) {
             drawPausedView(canvas);
             drawMenuFocusOverlay(canvas);
@@ -2096,19 +2138,21 @@ public final class HudOverlay {
         round(canvas, leftL, 442f, leftR, 965f, 28f, PANEL_SOFT);
         strokeRound(canvas, leftL, 442f, leftR, 965f, 28f,
                 UiCanvas.argb(90, 45, 216, 222), 1.5f);
-        label(canvas, "VEHICLE & SETTINGS", leftL + 36f, 486f, 21f, CYAN,
+        label(canvas, "VEHICLE & SETTINGS", leftL + 36f, 480f, 21f, CYAN,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        fill(canvas, leftL + 36f, 504f, leftR - 36f, 506f,
+        fill(canvas, leftL + 36f, 496f, leftR - 36f, 498f,
                 UiCanvas.argb(95, 144, 171, 181));
         float btnL = leftL + 32f;
         float btnR = leftR - 32f;
-        menuButton(canvas, btnL, 522f, btnR, 612f,
+        menuButton(canvas, btnL, 512f, btnR, 588f,
                 "SETTINGS", "CONTROLS, GRAPHICS & AUDIO", false);
-        menuButton(canvas, btnL, 628f, btnR, 718f,
+        menuButton(canvas, btnL, 600f, btnR, 676f,
+                "HUD", "SHOW OR HIDE DRIVING PANELS", false);
+        menuButton(canvas, btnL, 688f, btnR, 764f,
                 "GARAGE", "VEHICLE, PAINT & UPGRADES", false);
-        menuButton(canvas, btnL, 734f, btnR, 824f,
+        menuButton(canvas, btnL, 776f, btnR, 852f,
                 "VEHICLE SETUP", "TRANSMISSION, ASSISTS & TIRES", false);
-        menuButton(canvas, btnL, 840f, btnR, 930f,
+        menuButton(canvas, btnL, 864f, btnR, 940f,
                 "DAMAGE INSPECTION", "STRUCTURE, TIRES & BRAKES", false);
 
         // Right column top card: Live drive status summary
@@ -2360,42 +2404,56 @@ public final class HudOverlay {
                 canvasWidth - 90f, canvasHeight - 49f, "REPAIR CAR", true);
     }
 
-    private void drawHud(UiCanvas canvas) {
+    private void drawHud(UiCanvas canvas, boolean editing) {
         float w = canvasWidth;
         float h = canvasHeight;
         // Sleek top HUD bar hugging the top edge
         round(canvas, 14f, 12f, w - 14f, 94f, 18f, UiCanvas.argb(188, 7, 19, 27));
         strokeRound(canvas, 14f, 12f, w - 14f, 94f, 18f,
-                UiCanvas.argb(72, 45, 216, 222), 1.5f);
+                editing ? UiCanvas.argb(140, 45, 216, 222) : UiCanvas.argb(72, 45, 216, 222),
+                editing ? 2f : 1.5f);
         fill(canvas, 34f, 13f, w - 34f, 14.5f, UiCanvas.argb(46, 220, 248, 252));
-        label(canvas, "IMPACT VALLEY", 34f, 51f, 30f, WHITE, faceNarrow,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "TEST GROUNDS", 35f, 76f, 14.5f, CYAN, faceBold,
-                UiCanvas.ALIGN_LEFT);
-        if (rewindingActive) {
-            drawRewindBadge(canvas, w * 0.50f, 22f);
-        } else if (fovToastSeconds > 0f) {
-            drawFovBadge(canvas, w * 0.50f, 22f);
+        if (editing) {
+            label(canvas, "HUD LAYOUT", 34f, 51f, 30f, WHITE, faceNarrow,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "TOGGLE LEFT PANEL CHECKBOXES, THEN SAVE OR CANCEL",
+                    35f, 76f, 14.5f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+            drawHudEditTopButton(canvas, w - 574f, w - 404f, "SHOW ALL",
+                    UiCanvas.argb(175, 16, 40, 50), UiCanvas.argb(110, 144, 171, 181), WHITE);
+            drawHudEditTopButton(canvas, w - 388f, w - 218f, "CANCEL",
+                    UiCanvas.argb(190, 42, 24, 18), ORANGE, ORANGE);
+            drawHudEditTopButton(canvas, w - 202f, w - 32f, "SAVE",
+                    UiCanvas.argb(235, 23, 121, 128), CYAN, WHITE);
         } else {
-            String camLabel = renderer.isFreeCameraActive()
-                    ? "FREE CAMERA" : cameraName(renderer.cameraMode);
-            int camColor = renderer.isFreeCameraActive() ? CYAN : WHITE;
-            round(canvas, w * 0.50f - 146f, 28f, w * 0.50f + 146f, 78f, 14f,
-                    UiCanvas.argb(140, 12, 32, 42));
-            strokeRound(canvas, w * 0.50f - 146f, 28f, w * 0.50f + 146f, 78f, 14f,
-                    UiCanvas.argb(65, 132, 186, 198), 1.2f);
-            label(canvas, camLabel, w * 0.50f, 61f,
-                    20f, camColor, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "IMPACT VALLEY", 34f, 51f, 30f, WHITE, faceNarrow,
+                    UiCanvas.ALIGN_LEFT);
+            label(canvas, "TEST GROUNDS", 35f, 76f, 14.5f, CYAN, faceBold,
+                    UiCanvas.ALIGN_LEFT);
+            if (rewindingActive) {
+                drawRewindBadge(canvas, w * 0.50f, 22f);
+            } else if (fovToastSeconds > 0f) {
+                drawFovBadge(canvas, w * 0.50f, 22f);
+            } else {
+                String camLabel = renderer.isFreeCameraActive()
+                        ? "FREE CAMERA" : cameraName(renderer.cameraMode);
+                int camColor = renderer.isFreeCameraActive() ? CYAN : WHITE;
+                round(canvas, w * 0.50f - 146f, 28f, w * 0.50f + 146f, 78f, 14f,
+                        UiCanvas.argb(140, 12, 32, 42));
+                strokeRound(canvas, w * 0.50f - 146f, 28f, w * 0.50f + 146f, 78f, 14f,
+                        UiCanvas.argb(65, 132, 186, 198), 1.2f);
+                label(canvas, camLabel, w * 0.50f, 61f,
+                        20f, camColor, faceBold, UiCanvas.ALIGN_CENTER);
+            }
+            drawHudTopPill(canvas, 396f, 118f, "MAP", CYAN);
+            drawHudTopPill(canvas, 526f, 154f, "RESET VIEW", CYAN);
+            drawHudHornTopPill(canvas, 692f, 106f);
+            drawHudTopPill(canvas, w - 940f, 142f, "REPLAY", CYAN);
+            drawHudTopPill(canvas, w - 786f, 142f, "REPAIR", CYAN);
+            drawHudResetTopPill(canvas, w - 632f, 142f);
+            drawHudTopPill(canvas, w - 478f, 142f, "CAMERA", WHITE);
+            drawHudTopPill(canvas, w - 324f, 142f, "PAUSE", ORANGE);
+            drawHudTopPill(canvas, w - 170f, 142f, "MENU", WHITE);
         }
-        drawHudTopPill(canvas, 396f, 118f, "MAP", CYAN);
-        drawHudTopPill(canvas, 526f, 154f, "RESET VIEW", CYAN);
-        drawHudHornTopPill(canvas, 692f, 106f);
-        drawHudTopPill(canvas, w - 940f, 142f, "REPLAY", CYAN);
-        drawHudTopPill(canvas, w - 786f, 142f, "REPAIR", CYAN);
-        drawHudResetTopPill(canvas, w - 632f, 142f);
-        drawHudTopPill(canvas, w - 478f, 142f, "CAMERA", WHITE);
-        drawHudTopPill(canvas, w - 324f, 142f, "PAUSE", ORANGE);
-        drawHudTopPill(canvas, w - 170f, 142f, "MENU", WHITE);
 
         float speed;
         float rpm;
@@ -2478,13 +2536,42 @@ public final class HudOverlay {
         float renderCarZ = renderer.hasRenderedCarPose() ? renderer.renderedCarZ() : carZ;
         float renderCarYaw = renderer.hasRenderedCarPose() ? renderer.renderedCarYaw() : carYaw;
         drawRemoteNameplates(canvas, w, h, renderCarX, renderCarZ);
-        drawVehicleTelemetryCard(canvas, structure, engine,
-                turboStage, turboSpool, coolingStage, engineTemperature);
-        drawElectronicsCard(canvas, absOn, absIntervening,
-                tcsOn, tcsIntervening, stabilityEnabled, stabilityIntervening,
-                ignitionOn, engineRunning, starterSeconds, engine, parkingBrakeLatched);
-        drawDriveStats(canvas);
-        drawWeatherHud(canvas, weatherCondition, rainIntensity, asphaltWetness);
+        boolean showTelemetry = editing ? draftHudShowTelemetry : hudShowTelemetry;
+        boolean showElectronics = editing ? draftHudShowElectronics : hudShowElectronics;
+        boolean showPerformance = editing ? draftHudShowPerformance : hudShowPerformance;
+        boolean showWeather = editing ? draftHudShowWeather : hudShowWeather;
+        if (showTelemetry) {
+            drawVehicleTelemetryCard(canvas, structure, engine,
+                    turboStage, turboSpool, coolingStage, engineTemperature);
+        }
+        if (editing) {
+            drawHudEditBoxOverlay(canvas, 14f, 112f, 434f, 324f, 16f,
+                    "VEHICLE TELEMETRY", showTelemetry);
+        }
+        if (showElectronics) {
+            drawElectronicsCard(canvas, absOn, absIntervening,
+                    tcsOn, tcsIntervening, stabilityEnabled, stabilityIntervening,
+                    ignitionOn, engineRunning, starterSeconds, engine, parkingBrakeLatched);
+        }
+        if (editing) {
+            drawHudEditBoxOverlay(canvas, 14f, 336f, 434f, 452f, 16f,
+                    "ELECTRONICS & ASSISTS", showElectronics);
+        }
+        if (showPerformance) {
+            drawDriveStats(canvas);
+        }
+        if (editing) {
+            drawHudEditBoxOverlay(canvas, 14f, 464f, 434f, 606f, 16f,
+                    handlingSession != null ? "HANDLING TEST" : "PERFORMANCE",
+                    showPerformance);
+        }
+        if (showWeather) {
+            drawWeatherHud(canvas, weatherCondition, rainIntensity, asphaltWetness);
+        }
+        if (editing) {
+            drawHudEditBoxOverlay(canvas, 14f, 618f, 434f, 672f, 14f,
+                    "WEATHER", showWeather);
+        }
         drawLocalMap(canvas, w, renderCarX, renderCarZ, renderCarYaw, Math.abs(speed));
         if (rearViewMirrorEnabled && renderer.cameraMode != 2 && !renderer.isFreeCameraActive()) {
             drawVirtualMirrorBezel(canvas, w);
@@ -2499,6 +2586,45 @@ public final class HudOverlay {
                     ignitionOn, engineRunning, starterSeconds, engine);
         }
         drawDrivingControls(canvas, shiftWarning, shiftWarningSeconds, parkingBrakeLatched);
+    }
+
+    private void drawHudEditTopButton(UiCanvas canvas, float l, float r, String text,
+                                      int bgColor, int borderColor, int textColor) {
+        round(canvas, l, 22f, r, 84f, 15f, bgColor);
+        strokeRound(canvas, l, 22f, r, 84f, 15f, borderColor, 2f);
+        label(canvas, text, (l + r) * 0.5f, 61f, 22f, textColor,
+                faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void drawHudEditBoxOverlay(UiCanvas canvas, float l, float t, float r, float b,
+                                       float radius, String title, boolean checked) {
+        if (!checked) {
+            round(canvas, l, t, r, b, radius, UiCanvas.argb(128, 7, 19, 27));
+            strokeRound(canvas, l, t, r, b, radius,
+                    UiCanvas.argb(110, 144, 171, 181), 1.8f);
+            float midY = (t + b) * 0.5f + 7f;
+            label(canvas, title, l + 20f, midY, 18f, MUTED,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "HIDDEN", r - 18f, midY, 16f, ORANGE,
+                    faceBold, UiCanvas.ALIGN_RIGHT);
+        } else {
+            strokeRound(canvas, l, t, r, b, radius,
+                    UiCanvas.argb(190, 45, 216, 222), 2.4f);
+        }
+        float cbL = r + 10f;
+        float cbR = cbL + 44f;
+        float cbT = (b - t) <= 60f ? (t + b) * 0.5f - 22f : t + 6f;
+        float cbB = cbT + 44f;
+        round(canvas, cbL, cbT, cbR, cbB, 11f,
+                checked ? UiCanvas.argb(235, 23, 121, 128) : UiCanvas.argb(185, 10, 24, 32));
+        strokeRound(canvas, cbL, cbT, cbR, cbB, 11f,
+                checked ? CYAN : UiCanvas.argb(135, 144, 171, 181), 2.2f);
+        if (checked) {
+            float cx = (cbL + cbR) * 0.5f;
+            float cy = (cbT + cbB) * 0.5f;
+            line(canvas, cx - 10f, cy + 1f, cx - 3f, cy + 8f, WHITE, 3.6f);
+            line(canvas, cx - 3f, cy + 8f, cx + 11f, cy - 8f, WHITE, 3.6f);
+        }
     }
 
     private void drawHudCard(UiCanvas canvas, float l, float t, float r, float b,
@@ -3771,7 +3897,10 @@ public final class HudOverlay {
         float x = (px - safeLeftPixels) * unitsPerPixel;
         float y = (py - safeTopPixels) * unitsPerPixel;
         if (screen == Screen.GAME) touchGameDown(id, x, y);
-        else if (screen == Screen.PAUSED_GAME) {
+        else if (screen == Screen.HUD_EDIT) {
+            if (!gamepadConnected) menuFocusVisible = false;
+            touchHudEditDown(x, y);
+        } else if (screen == Screen.PAUSED_GAME) {
             if (!gamepadConnected) menuFocusVisible = false;
             touchPausedViewDown(id, x, y);
         } else if (screen == Screen.REPLAY) touchReplayDown(id, x, y);
@@ -3911,34 +4040,36 @@ public final class HudOverlay {
                 return;
             }
         }
-        if (in(x, y, 24f, 346f, 148f, 388f)) {
-            menuClick();
-            absEnabled = !absEnabled;
-            actions.onAbsChanged(absEnabled);
-            return;
-        }
-        if (in(x, y, 162f, 346f, 286f, 388f)) {
-            menuClick();
-            tractionControlEnabled = !tractionControlEnabled;
-            actions.onTractionControlChanged(tractionControlEnabled);
-            return;
-        }
-        if (in(x, y, 300f, 346f, 424f, 388f)) {
-            menuClick();
-            stabilityControlEnabled = !stabilityControlEnabled;
-            actions.onStabilityControlChanged(stabilityControlEnabled);
-            return;
-        }
-        if (in(x, y, 24f, 398f, 286f, 442f)) {
-            boolean firstPress = !hasRole(ROLE_IGNITION);
-            pointers.put(id, ROLE_IGNITION);
-            if (firstPress) actions.onIgnitionButtonDown();
-            return;
-        }
-        if (in(x, y, 300f, 398f, 424f, 442f)) {
-            menuClick();
-            actions.onParkingBrakeToggle();
-            return;
+        if (hudShowElectronics) {
+            if (in(x, y, 24f, 346f, 148f, 388f)) {
+                menuClick();
+                absEnabled = !absEnabled;
+                actions.onAbsChanged(absEnabled);
+                return;
+            }
+            if (in(x, y, 162f, 346f, 286f, 388f)) {
+                menuClick();
+                tractionControlEnabled = !tractionControlEnabled;
+                actions.onTractionControlChanged(tractionControlEnabled);
+                return;
+            }
+            if (in(x, y, 300f, 346f, 424f, 388f)) {
+                menuClick();
+                stabilityControlEnabled = !stabilityControlEnabled;
+                actions.onStabilityControlChanged(stabilityControlEnabled);
+                return;
+            }
+            if (in(x, y, 24f, 398f, 286f, 442f)) {
+                boolean firstPress = !hasRole(ROLE_IGNITION);
+                pointers.put(id, ROLE_IGNITION);
+                if (firstPress) actions.onIgnitionButtonDown();
+                return;
+            }
+            if (in(x, y, 300f, 398f, 424f, 442f)) {
+                menuClick();
+                actions.onParkingBrakeToggle();
+                return;
+            }
         }
         if (renderer.isFreeCameraActive()) {
             if (y > 96f && !hasRole(ROLE_ORBIT)) {
@@ -3996,6 +4127,43 @@ public final class HudOverlay {
             lastOrbitY = y;
         }
         updatePressedStates();
+    }
+
+    private void touchHudEditDown(float x, float y) {
+        float w = canvasWidth;
+        if (y >= 16f && y <= 92f) {
+            if (between(x, w - 574f, w - 404f)) {
+                menuClick();
+                draftHudShowTelemetry = true;
+                draftHudShowElectronics = true;
+                draftHudShowPerformance = true;
+                draftHudShowWeather = true;
+                return;
+            }
+            if (between(x, w - 388f, w - 218f)) {
+                menuClick();
+                cancelHudEditor();
+                return;
+            }
+            if (between(x, w - 202f, w - 32f)) {
+                menuClick();
+                commitHudEditor();
+                return;
+            }
+        }
+        if (in(x, y, 14f, 112f, 494f, 324f)) {
+            menuClick();
+            draftHudShowTelemetry = !draftHudShowTelemetry;
+        } else if (in(x, y, 14f, 336f, 494f, 452f)) {
+            menuClick();
+            draftHudShowElectronics = !draftHudShowElectronics;
+        } else if (in(x, y, 14f, 464f, 494f, 606f)) {
+            menuClick();
+            draftHudShowPerformance = !draftHudShowPerformance;
+        } else if (in(x, y, 14f, 618f, 494f, 672f)) {
+            menuClick();
+            draftHudShowWeather = !draftHudShowWeather;
+        }
     }
 
     private void touchPausedViewDown(int id, float x, float y) {
@@ -4105,13 +4273,15 @@ public final class HudOverlay {
             float midX = (rBtnL + rBtnR) * 0.5f;
             if (in(x, y, leftL, 310f, leftR, 414f)) {
                 menuClick(); actions.onResumeRequested();
-            } else if (in(x, y, btnL, 522f, btnR, 612f)) {
+            } else if (in(x, y, btnL, 512f, btnR, 588f)) {
                 menuClick(); showSettings();
-            } else if (in(x, y, btnL, 628f, btnR, 718f)) {
+            } else if (in(x, y, btnL, 600f, btnR, 676f)) {
+                menuClick(); actions.onHudEditRequested();
+            } else if (in(x, y, btnL, 688f, btnR, 764f)) {
                 menuClick(); showGarage();
-            } else if (in(x, y, btnL, 734f, btnR, 824f)) {
+            } else if (in(x, y, btnL, 776f, btnR, 852f)) {
                 menuClick(); showSetup();
-            } else if (in(x, y, btnL, 840f, btnR, 930f)) {
+            } else if (in(x, y, btnL, 864f, btnR, 940f)) {
                 menuClick(); actions.onDamageRequested();
             } else if (in(x, y, rBtnL, 702f, midX - 12f, 804f)) {
                 menuClick(); showMap();
@@ -4694,6 +4864,7 @@ public final class HudOverlay {
         if (targetScreen == null) return -1;
         switch (targetScreen) {
             case PAUSED_GAME: return 2; // RESUME
+            case HUD_EDIT: return 0; // first HUD panel checkbox
             case MAIN: return 0; // PLAY
             case PAUSE: return 0; // RESUME DRIVE
             case GARAGE: return vehicleType;
@@ -4717,6 +4888,14 @@ public final class HudOverlay {
             addMenuTarget(1, w - 544f, 37f, w - 388f, 96f, 18f, false, false);
             addMenuTarget(2, w - 375f, 37f, w - 219f, 96f, 18f, false, false);
             addMenuTarget(3, w - 206f, 37f, w - 50f, 96f, 18f, false, false);
+        } else if (screen == Screen.HUD_EDIT) {
+            addMenuTarget(0, 14f, 112f, 488f, 324f, 16f, false, false);
+            addMenuTarget(1, 14f, 336f, 488f, 452f, 16f, false, false);
+            addMenuTarget(2, 14f, 464f, 488f, 606f, 16f, false, false);
+            addMenuTarget(3, 14f, 618f, 488f, 672f, 14f, false, false);
+            addMenuTarget(10, w - 574f, 22f, w - 404f, 84f, 15f, false, false);
+            addMenuTarget(11, w - 388f, 22f, w - 218f, 84f, 15f, false, false);
+            addMenuTarget(12, w - 202f, 22f, w - 32f, 84f, 15f, false, false);
         } else if (screen == Screen.MAIN) {
             float rightPanelX = Math.max(1090f, w - 1090f);
             if (multiplayerAvailable) {
@@ -4753,10 +4932,11 @@ public final class HudOverlay {
             float rBtnR = rightR - 32f;
             float midX = (rBtnL + rBtnR) * 0.5f;
             addMenuTarget(0, leftL, 310f, leftR, 414f, 25f, false, false);
-            addMenuTarget(1, btnL, 522f, btnR, 612f, 25f, false, false);
-            addMenuTarget(2, btnL, 628f, btnR, 718f, 25f, false, false);
-            addMenuTarget(3, btnL, 734f, btnR, 824f, 25f, false, false);
-            addMenuTarget(4, btnL, 840f, btnR, 930f, 25f, false, false);
+            addMenuTarget(1, btnL, 512f, btnR, 588f, 25f, false, false);
+            addMenuTarget(9, btnL, 600f, btnR, 676f, 25f, false, false);
+            addMenuTarget(2, btnL, 688f, btnR, 764f, 25f, false, false);
+            addMenuTarget(3, btnL, 776f, btnR, 852f, 25f, false, false);
+            addMenuTarget(4, btnL, 864f, btnR, 940f, 25f, false, false);
             addMenuTarget(5, rBtnL, 702f, midX - 12f, 804f, 22f, false, false);
             addMenuTarget(6, midX + 12f, 702f, rBtnR, 804f, 22f, false, false);
             if (multiplayerAvailable) {
@@ -5098,6 +5278,25 @@ public final class HudOverlay {
             else if (id == 3) actions.onMenuRequested();
             return true;
         }
+        if (screen == Screen.HUD_EDIT) {
+            menuClick();
+            if (id == 0) draftHudShowTelemetry = !draftHudShowTelemetry;
+            else if (id == 1) draftHudShowElectronics = !draftHudShowElectronics;
+            else if (id == 2) draftHudShowPerformance = !draftHudShowPerformance;
+            else if (id == 3) draftHudShowWeather = !draftHudShowWeather;
+            else if (id == 10) {
+                draftHudShowTelemetry = true;
+                draftHudShowElectronics = true;
+                draftHudShowPerformance = true;
+                draftHudShowWeather = true;
+            } else if (id == 11) {
+                cancelHudEditor();
+            } else if (id == 12) {
+                commitHudEditor();
+            }
+            invalidate();
+            return true;
+        }
         if (screen == Screen.MAIN) {
             menuClick();
             if (id == 0) actions.onPlay();
@@ -5114,6 +5313,7 @@ public final class HudOverlay {
             menuClick();
             if (id == 0) actions.onResumeRequested();
             else if (id == 1) showSettings();
+            else if (id == 9) actions.onHudEditRequested();
             else if (id == 2) showGarage();
             else if (id == 3) showSetup();
             else if (id == 4) actions.onDamageRequested();
