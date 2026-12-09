@@ -39,6 +39,26 @@ public final class VehicleSetupTest {
         check(sim.car.speedKmh > 40f,
                 "even race-slick coupe on wet grass should accelerate cleanly (> 40 km/h in 6s): "
                         + sim.car.speedKmh);
+
+        // Also verify M4 on wet race slicks can crawl out of a Nurburgring GP gravel trap
+        // instead of pinning at 1.4 km/h.
+        RoadNetwork.setActiveMap(RoadNetwork.MAP_NURBURGRING_GP);
+        Simulation trapSim = new Simulation();
+        trapSim.selectVehicle(2);
+        trapSim.car.upgradeTires = TireModel.COMPOUND_RACE_SLICK;
+        for (Simulation.TrafficCar traffic : trapSim.trafficCars) traffic.active = false;
+        trapSim.car.x = 204f;
+        trapSim.car.z = -124f;
+        trapSim.car.y = Simulation.terrainHeight(204f, -124f) + 1.075f;
+        trapSim.weather.step(340f);
+        Simulation.Controls trapCtrl = new Simulation.Controls();
+        for (int i = 0; i < 20; i++) trapSim.step(1f / 60f, trapCtrl);
+        trapCtrl.throttle = 1f;
+        for (int i = 0; i < 300; i++) trapSim.step(1f / 60f, trapCtrl);
+        RoadNetwork.setActiveMap(RoadNetwork.MAP_IMPACT_VALLEY);
+        check(trapSim.car.speedKmh > 12f,
+                "race-slick M4 should be able to crawl out of a wet gravel trap (> 12 km/h in 5s): "
+                        + trapSim.car.speedKmh);
     }
 
     private static void combinedSlipBrakingAndAbsOutperformLockupAndRespondToBias() {

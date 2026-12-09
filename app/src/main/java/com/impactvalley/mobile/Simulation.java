@@ -1808,8 +1808,10 @@ public final class Simulation {
                         + wheelSurface.grassBlend * weather.rollingResistanceMultiplier(
                                 RoadNetwork.SURFACE_GRASS));
                 if (wheelSurface.inGravelTrap && Math.abs(longitudinalSpeed) > 0.4f) {
-                    rollingResistance -= Math.signum(longitudinalSpeed) * normal
-                            * (0.24f + 0.012f * Math.abs(longitudinalSpeed));
+                    float absLong = Math.abs(longitudinalSpeed);
+                    float trapDrag = 0.06f + 0.18f * smoothstep(2.5f, 14f, absLong)
+                            + 0.012f * absLong;
+                    rollingResistance -= Math.signum(longitudinalSpeed) * normal * trapDrag;
                 }
                 float remainingLongitudinalGrip = (float) Math.sqrt(Math.max(0f,
                         maxTireForce * maxTireForce - lateralForce * lateralForce));
