@@ -402,8 +402,12 @@ public final class Simulation {
         public float afterfireIntensity;
         private int afterfirePrevGear = 1;
         private float afterfirePrevThrottle;
-        private float afterfireOverrunSeconds;
+        private float afterfireFuelCharge;
+        private float afterfireRecentLoad;
+        private float afterfireLimiterSeconds;
+        private boolean afterfirePrevBigBang;
         private float afterfireCooldown;
+        private float afterfireMinGap;
         private int afterfireRng = 0x6D2B79F5;
         /** Engine coolant temperature in degrees Celsius. */
         public float engineTemperature;
@@ -1086,8 +1090,12 @@ public final class Simulation {
         car.afterfireIntensity = 0f;
         car.afterfirePrevGear = 1;
         car.afterfirePrevThrottle = 0f;
-        car.afterfireOverrunSeconds = 0f;
+        car.afterfireFuelCharge = 0f;
+        car.afterfireRecentLoad = 0f;
+        car.afterfireLimiterSeconds = 0f;
+        car.afterfirePrevBigBang = false;
         car.afterfireCooldown = 0f;
+        car.afterfireMinGap = 0f;
         car.engineTemperature = 82f;
         car.brakeLight = false;
         car.parkingBrakeLatched = false;
@@ -2024,8 +2032,12 @@ public final class Simulation {
         float tune = exhaustAfterfireTune(car);
         if (!car.engineRunning || tune <= 0.01f) {
             car.exhaustHeat = Math.max(0f, car.exhaustHeat - dt * 0.25f);
-            car.afterfireOverrunSeconds = 0f;
+            car.afterfireFuelCharge = 0f;
+            car.afterfireRecentLoad = 0f;
+            car.afterfireLimiterSeconds = 0f;
+            car.afterfirePrevBigBang = false;
             car.afterfireCooldown = Math.max(0f, car.afterfireCooldown - dt);
+            car.afterfireMinGap = Math.max(0f, car.afterfireMinGap - dt);
             car.afterfirePrevGear = car.gear;
             car.afterfirePrevThrottle = activeThrottle;
             return;
@@ -2034,12 +2046,21 @@ public final class Simulation {
         float loadHeat = smoothstep(2600f, 6400f, car.rpm)
                 * (0.30f + 0.70f * activeThrottle)
                 * (1f + 0.25f * car.turboSpool);
-        float heatRate = loadHeat > car.exhaustHeat ? 0.55f : 0.16f;
+        float heatRate = loadHeat > car.exhaustHeat ? 0.55f : 0.18f;
         car.exhaustHeat = clamp(car.exhaustHeat + (loadHeat - car.exhaustHeat)
                 * Math.min(1f, dt * heatRate), 0f, 1f);
 
+        // Trailing load memory (~0.55s fall) so smooth analog trigger lift-off triggers overrun
+        // pops just like an instant keyboard release.
+        float instantLoad = activeThrottle * smoothstep(2300f, 5600f, car.rpm);
+        float loadRate = instantLoad > car.afterfireRecentLoad ? 5.0f : 1.35f;
+        car.afterfireRecentLoad += (instantLoad - car.afterfireRecentLoad)
+                * Math.min(1f, dt * loadRate);
+
         car.afterfireCooldown = Math.max(0f, car.afterfireCooldown - dt);
-        car.afterfireOverrunSeconds = Math.max(0f, car.afterfireOverrunSeconds - dt);
+        car.afterfireMinGap = Math.max(0f, car.afterfireMinGap - dt);
+        float chargeDecay = activeThrottle > 0.22f ? 3.5f : (0.52f - 0.18f * tune);
+        car.afterfireFuelCharge = Math.max(0f, car.afterfireFuelCharge - dt * chargeDecay);
 
         int prevGear = car.afterfirePrevGear;
         float prevThrottle = car.afterfirePrevThrottle;
@@ -2047,55 +2068,130 @@ public final class Simulation {
         car.afterfirePrevThrottle = activeThrottle;
 
         // 1. Hard high-RPM upshift ignition-cut bang + tailpipe flame
-        if (car.gear > prevGear && prevGear > 0 && car.gear > 0
-                && car.rpm > 4400f && prevThrottle > 0.50f
-                && car.exhaustHeat > 0.26f && tune >= 0.40f
-                && car.afterfireCooldown <= 0f) {
-            float strength = clamp(0.68f + 0.28f * tune + 0.12f * car.turboSpool, 0.55f, 1f);
-            emitAfterfire(strength, 0.16f);
-            return;
-        }
-
-        // 2. Throttle lift-off overrun: unburned fuel crackles in the hot exhaust
-        if (prevThrottle - activeThrottle > 0.26f && activeThrottle < 0.16f
-                && car.rpm > 3300f && car.exhaustHeat > 0.22f) {
-            float duration = (0.42f + 0.95f * tune) * smoothstep(3000f, 6200f, car.rpm);
-            car.afterfireOverrunSeconds = Math.max(car.afterfireOverrunSeconds, duration);
-        }
-
-        // 3. Aggressive high-RPM downshift rev-match overrun burble
-        if (car.gear < prevGear && prevGear > 0 && car.gear > 0
-                && car.rpm > 3200f && car.exhaustHeat > 0.22f && tune >= 0.35f) {
-            float duration = 0.30f + 0.45f * tune;
-            car.afterfireOverrunSeconds = Math.max(car.afterfireOverrunSeconds, duration);
-            if (car.afterfireCooldown <= 0f) {
-                emitAfterfire(clamp(0.45f + 0.30f * tune, 0.35f, 0.85f), 0.11f);
-                return;
+        if (car.gear > prevGear && prevGear > 0 && car.gear > 0) {
+            car.afterfireLimiterSeconds = 0f;
+            float driveLoad = Math.max(prevThrottle, car.afterfireRecentLoad);
+            if (car.rpm > Math.max(4200f, redlineRpm * 0.64f) && driveLoad > 0.56f
+                    && car.exhaustHeat > 0.25f && tune >= 0.38f
+                    && car.afterfireMinGap <= 0f) {
+                float rpmPush = clamp((car.rpm / Math.max(4000f, redlineRpm) - 0.58f) / 0.36f, 0f, 1f);
+                float loadPush = clamp((driveLoad - 0.45f) / 0.55f, 0f, 1f);
+                float push = rpmPush * (0.45f + 0.55f * loadPush);
+                float r = nextAfterfireRandom();
+                if (push > 0.65f || r < 0.35f + 0.60f * push * tune) {
+                    float strength = clamp((0.46f + 0.42f * tune + 0.12f * car.turboSpool)
+                            * (0.62f + 0.38f * push), 0.38f, 1f);
+                    car.afterfireFuelCharge = Math.max(0f, car.afterfireFuelCharge - 0.30f);
+                    car.afterfirePrevBigBang = strength >= 0.70f;
+                    emitAfterfire(strength, strength >= 0.70f ? 0.22f : 0.15f);
+                    return;
+                }
             }
         }
 
-        // 4. Redline rev-limiter bounce: sharp fuel/ignition-cut bangs
-        if (car.rpm >= redlineRpm - 160f && activeThrottle > 0.72f
-                && car.exhaustHeat > 0.38f && tune >= 0.42f
-                && car.afterfireCooldown <= 0f) {
+        // 2. Throttle lift-off overrun: unburned fuel charge enters hot exhaust after brief transit delay
+        boolean liftedOff = activeThrottle < 0.16f && (car.afterfireRecentLoad > 0.26f
+                || prevThrottle - activeThrottle > 0.22f);
+        if (liftedOff && car.rpm > 2900f && car.exhaustHeat > 0.20f) {
+            float rpmNorm = smoothstep(2850f, 5800f, car.rpm);
+            float loadNorm = clamp(Math.max(car.afterfireRecentLoad, prevThrottle) * 1.35f, 0.50f, 1f);
+            float charge = clamp((0.36f + 0.64f * tune)
+                    * (0.48f + 0.52f * rpmNorm)
+                    * (0.60f + 0.40f * car.exhaustHeat)
+                    * (0.65f + 0.35f * loadNorm), 0f, 1f);
+            if (charge > car.afterfireFuelCharge) {
+                boolean wasIdle = car.afterfireFuelCharge < 0.08f;
+                car.afterfireFuelCharge = charge;
+                if (wasIdle) {
+                    // Exhaust manifold transit delay (~65-115ms) before first overrun pop
+                    car.afterfireCooldown = Math.max(car.afterfireCooldown,
+                            0.065f + 0.050f * (1f - rpmNorm));
+                }
+            }
+            car.afterfireRecentLoad *= 0.20f;
+        }
+
+        // 3. Aggressive downshift rev-match overrun: schedule post-blip burble cluster
+        if (car.gear < prevGear && prevGear > 0 && car.gear > 0
+                && car.rpm > 2400f && car.exhaustHeat > 0.20f && tune >= 0.32f
+                && activeThrottle < 0.35f) {
             float r = nextAfterfireRandom();
-            emitAfterfire(clamp(0.72f + 0.28f * r, 0.65f, 1f), 0.13f + 0.08f * r);
+            float charge = clamp((0.40f + 0.52f * tune) * (0.50f + 0.50f * car.exhaustHeat),
+                    0.32f, 0.92f);
+            car.afterfireFuelCharge = Math.max(car.afterfireFuelCharge, charge);
+            car.afterfireCooldown = Math.max(car.afterfireCooldown, 0.10f + 0.04f * r);
+            car.afterfireLimiterSeconds = 0f;
             return;
         }
 
-        // Fire irregular pops & occasional heavy bang during active overrun coasting
-        if (car.afterfireOverrunSeconds > 0f && activeThrottle < 0.16f
-                && car.rpm > 2450f && car.afterfireCooldown <= 0f) {
+        // 4. Redline rev-limiter cut: crisp initial bounce burst on hitting limiter, then tapers off
+        // so holding redline for 10 seconds does not machine-gun nonstop bangs.
+        boolean onLimiter = car.rpm >= redlineRpm - 170f && activeThrottle > 0.72f;
+        if (onLimiter) {
+            car.afterfireLimiterSeconds += dt;
+            float burstWindow = tune >= 0.65f ? (0.34f + 0.34f * tune) : (0.22f + 0.20f * tune);
+            if (car.exhaustHeat > 0.34f && tune >= 0.40f && car.afterfireCooldown <= 0f) {
+                float r = nextAfterfireRandom();
+                float r2 = nextAfterfireRandom();
+                if (car.afterfireLimiterSeconds <= burstWindow) {
+                    // Initial limiter-entry bang followed by 1-3 tapering bounce pops
+                    boolean firstHit = car.afterfireLimiterSeconds <= 0.14f;
+                    float fade = 1f - 0.32f * (car.afterfireLimiterSeconds / Math.max(0.1f, burstWindow));
+                    float strength = firstHit
+                            ? clamp((0.68f + 0.28f * tune) * (0.90f + 0.10f * r), 0.58f, 1f)
+                            : clamp((0.46f + 0.38f * tune) * fade * (0.78f + 0.28f * r), 0.35f, 0.92f);
+                    float spacing = (0.15f + 0.11f * r2) * (1.15f - 0.25f * tune);
+                    car.afterfirePrevBigBang = strength >= 0.70f;
+                    emitAfterfire(strength, spacing);
+                    return;
+                } else if (tune >= 0.70f) {
+                    // Sustained hold on extreme race/anti-lag tune: only sporadic irregular sputters
+                    float strength = clamp(0.40f + 0.26f * r + (r2 > 0.84f ? 0.18f : 0f),
+                            0.38f, 0.82f);
+                    float spacing = 1.05f + 1.35f * r2;
+                    car.afterfirePrevBigBang = strength >= 0.70f;
+                    emitAfterfire(strength, spacing);
+                    return;
+                }
+            }
+        } else if (car.rpm < redlineRpm - 380f || activeThrottle < 0.55f) {
+            // Re-arm limiter burst cleanly once RPM drops or driver lifts off
+            car.afterfireLimiterSeconds = Math.max(0f, car.afterfireLimiterSeconds - dt * 2.8f);
+        }
+
+        // 5. Overrun coasting pops & crackles driven by remaining unburned exhaust fuel charge
+        if (car.afterfireFuelCharge > 0.08f && activeThrottle < 0.16f
+                && car.rpm > 2300f && car.exhaustHeat > 0.16f
+                && car.afterfireCooldown <= 0f) {
             float rA = nextAfterfireRandom();
             float rB = nextAfterfireRandom();
-            float rpmScale = smoothstep(2400f, 5800f, car.rpm);
-            boolean bigBang = rA > (0.84f - 0.24f * tune) && car.exhaustHeat > 0.42f && tune >= 0.50f;
+            float rC = nextAfterfireRandom();
+            float rpmScale = smoothstep(2300f, 5800f, car.rpm);
+            boolean canBang = !car.afterfirePrevBigBang && car.afterfireFuelCharge > 0.38f
+                    && car.exhaustHeat > 0.40f && tune >= 0.48f && car.rpm > 3400f;
+            boolean bigBang = canBang && rA > (0.82f - 0.22f * tune);
+            car.afterfirePrevBigBang = bigBang;
+
             float strength = bigBang
-                    ? clamp(0.74f + 0.26f * rB, 0.70f, 1f)
-                    : clamp((0.32f + 0.34f * rB) * (0.55f + 0.45f * tune)
-                            * (0.65f + 0.35f * rpmScale), 0.25f, 0.69f);
-            float spacing = (0.14f + 0.24f * rA) * (1.22f - 0.36f * tune);
-            emitAfterfire(strength, Math.max(0.12f, spacing));
+                    ? clamp(0.72f + 0.26f * rB, 0.70f, 1f)
+                    : clamp((0.28f + 0.38f * rB) * (0.52f + 0.48f * tune)
+                            * (0.58f + 0.42f * rpmScale)
+                            * (0.66f + 0.34f * car.afterfireFuelCharge), 0.24f, 0.68f);
+
+            float spacing;
+            if (bigBang) {
+                // Big combustion clears pipe pressure briefly before next pop
+                spacing = 0.24f + 0.14f * rA;
+            } else if (rC < 0.32f * tune && car.afterfireFuelCharge > 0.32f) {
+                // Tight organic double-crackle cluster while rich fuel charge is high
+                spacing = 0.085f + 0.045f * rA;
+            } else {
+                spacing = (0.14f + 0.24f * rA) * (1.24f - 0.34f * tune)
+                        * (1.18f - 0.32f * car.afterfireFuelCharge);
+            }
+            car.afterfireFuelCharge = Math.max(0f,
+                    car.afterfireFuelCharge - (bigBang ? 0.22f : 0.095f));
+            emitAfterfire(strength, Math.max(0.085f, spacing));
         }
     }
 
@@ -2103,6 +2199,7 @@ public final class Simulation {
         car.afterfireIntensity = clamp(intensity, 0.2f, 1f);
         car.afterfireCounter++;
         car.afterfireCooldown = cooldownSeconds;
+        car.afterfireMinGap = 0.075f;
     }
 
     private float nextAfterfireRandom() {
