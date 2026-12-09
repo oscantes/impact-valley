@@ -34,6 +34,32 @@ final class PowertrainModel {
         }
     }
 
+    /**
+     * Persistent automatic-transmission controller state (BeamNG-style aggression,
+     * lift-off/cornering gear hold, anti-hunting timers, and downshift rev-match flag).
+     */
+    static final class AutoShiftState {
+        float aggression;
+        float prevThrottle;
+        float liftOffHoldSeconds;
+        float postDownshiftHoldSeconds;
+        float postUpshiftHoldSeconds;
+        boolean lastShiftDown;
+
+        AutoShiftState() {
+            reset();
+        }
+
+        void reset() {
+            aggression = 0f;
+            prevThrottle = 0f;
+            liftOffHoldSeconds = 0f;
+            postDownshiftHoldSeconds = 0f;
+            postUpshiftHoldSeconds = 0f;
+            lastShiftDown = false;
+        }
+    }
+
     private PowertrainModel() { }
 
     static float engineRpm(State state) {
@@ -55,6 +81,17 @@ final class PowertrainModel {
                             float engineHealth, float redlineRpm, float ratio,
                             float finalDrive, float efficiency, float roadSpeed,
                             float engineInertia, boolean shifting,
+                            boolean ignitionOn, boolean cranking) {
+        return stepEngine(state, dt, throttle, availableTorque, engineHealth,
+                redlineRpm, ratio, finalDrive, efficiency, roadSpeed,
+                engineInertia, shifting, false, ignitionOn, cranking);
+    }
+
+    /** Returns signed torque for the rear axle with ignition, starter, and rev-match state. */
+    static float stepEngine(State state, float dt, float throttle, float availableTorque,
+                            float engineHealth, float redlineRpm, float ratio,
+                            float finalDrive, float efficiency, float roadSpeed,
+                            float engineInertia, boolean shifting, boolean downshiftBlip,
                             boolean ignitionOn, boolean cranking) {
         float signedRatio = ratio * finalDrive;
         float turbineRadians = .5f * (state.wheelRadians[2] + state.wheelRadians[3])
@@ -82,7 +119,19 @@ final class PowertrainModel {
         float limiter = redlineRpm + 130f;
         float combustion = availableTorque * throttle
                 * clamp((limiter - rpm) / 240f, 0f, 1f);
-        if (shifting) combustion *= .28f;
+        if (shifting) {
+            if (downshiftBlip && ratio > 0f && turbineRadians > state.engineRadians) {
+                // Crisp rev-match throttle blip during a downshift so engine speed
+                // rises smoothly to meet the lower gear instead of bogging or chirping.
+                float rpmGap = (turbineRadians - state.engineRadians) * RADIANS_TO_RPM;
+                float blipThrottle = clamp(rpmGap / 1400f, 0.22f, 0.78f);
+                float blipCombustion = availableTorque * blipThrottle
+                        * clamp((limiter - rpm) / 240f, 0f, 1f);
+                combustion = Math.max(combustion * .35f, blipCombustion);
+            } else {
+                combustion *= .28f;
+            }
+        }
         float idleTorque = clamp((IDLE_RADIANS - state.engineRadians) * .95f + 31f,
                 0f, 118f);
         float friction = 22f + .055f * state.engineRadians
@@ -336,20 +385,210 @@ final class PowertrainModel {
                 * Math.min(1f, dt * response);
     }
 
+    /**
+     * Updates automatic-transmission aggression/timers and chooses the next forward gear
+     * when {@code canShift} is true. Models BeamNG.drive-style adaptive shift scheduling:
+     * relaxed early upshifts at light partial throttle, decisive single/multi-gear kickdown
+     * on firm/full throttle or sudden pedal stab, braking downshifts, lift-off/cornering
+     * gear hold, wheelspin protection, and anti-hunting hysteresis.
+     */
+    static int stepAutoShift(AutoShiftState state, float dt, int gear, float rpm,
+                             float forwardSpeed, float throttle, float brake,
+                             float lateralAccelMps2, float maxDrivenSlip,
+                             float[] ratios, float finalDrive,
+                             float upshiftRpm, float downshiftRpm, float redlineRpm,
+                             float wheelRadius, boolean sportMode, boolean canShift) {
+        if (gear < 1 || gear >= ratios.length) return 1;
+        float safeDt = Math.max(1e-4f, dt);
+        float t = clamp(throttle, 0f, 1f);
+        float b = clamp(brake, 0f, 1f);
+        float throttleRate = (t - state.prevThrottle) / safeDt;
+        state.prevThrottle = t;
+
+        // 1) Update BeamNG-style driving aggression (fast rise, gradual decay).
+        float demand = sportMode ? (float) Math.pow(t, 0.85) : t;
+        if (throttleRate > 1.2f && t > 0.42f) {
+            demand = Math.max(demand, clamp(t + Math.min(0.35f, (throttleRate - 1.2f) * 0.14f), 0f, 1f));
+        }
+        if (b > 0.28f && forwardSpeed > 8f) {
+            demand = Math.max(demand, clamp(0.40f + 0.55f * b, 0f, 1f));
+        }
+        float latG = Math.abs(lateralAccelMps2) / 9.81f;
+        if (latG > 0.28f && forwardSpeed > 10f) {
+            demand = Math.max(demand, clamp((latG - 0.22f) * 0.95f, 0f, 0.86f));
+        }
+        float aggFloor = sportMode ? 0.56f : 0f;
+        float targetAgg = clamp(Math.max(aggFloor, demand), 0f, 1f);
+        float aggRate;
+        if (targetAgg > state.aggression) {
+            aggRate = sportMode ? 9.5f : 6.5f;
+        } else {
+            aggRate = sportMode ? 0.24f : ((t < 0.08f && b < 0.08f) ? 0.78f : 0.68f);
+        }
+        state.aggression += (targetAgg - state.aggression) * Math.min(1f, safeDt * aggRate);
+
+        // 2) Lift-off gear hold (don't immediately upshift when lifting off for a corner).
+        if (throttleRate < -1.4f && state.aggression > 0.44f && forwardSpeed > 11f) {
+            state.liftOffHoldSeconds = Math.max(state.liftOffHoldSeconds,
+                    sportMode ? 1.75f : 0.90f);
+        }
+        state.liftOffHoldSeconds = Math.max(0f, state.liftOffHoldSeconds - safeDt);
+        state.postDownshiftHoldSeconds = Math.max(0f, state.postDownshiftHoldSeconds - safeDt);
+        state.postUpshiftHoldSeconds = Math.max(0f, state.postUpshiftHoldSeconds - safeDt);
+
+        if (!canShift) return gear;
+
+        float roadRpm = Math.max(0f, forwardSpeed) / wheelRadius
+                * ratios[gear] * finalDrive * RADIANS_TO_RPM;
+        float rpmSpan = Math.max(1200f, upshiftRpm - downshiftRpm);
+        float effAgg = Math.max(state.aggression, t);
+
+        // Convex upshift curve: relaxed early shifts at 15-35% throttle, steep climb to redline at WOT.
+        float shiftCurve = sportMode
+                ? (float) Math.pow(effAgg, 0.72)
+                : (effAgg * effAgg * 0.72f + effAgg * 0.28f);
+        float minUpshift = sportMode
+                ? (downshiftRpm + rpmSpan * 0.30f)
+                : Math.max(1950f, downshiftRpm * 0.88f);
+        float highShiftRpm = minUpshift + (upshiftRpm - minUpshift) * shiftCurve;
+
+        // Minimum lugging floor (allows relaxed 5th/6th cruising in Drive, keeps revs up in Sport).
+        float luggingRpm = sportMode
+                ? Math.max(2050f, downshiftRpm * 0.92f)
+                : Math.max(1350f, downshiftRpm * 0.62f);
+        float lowShiftRpm = luggingRpm + (downshiftRpm - luggingRpm) * clamp(effAgg * 1.15f, 0f, 1f);
+
+        // Safe landing ceiling for any downshift (never over-rev, never hunt back up immediately).
+        float maxSafeDownshiftRpm = Math.min(redlineRpm * 0.88f,
+                upshiftRpm * (sportMode ? 0.86f : 0.82f));
+        float antiHuntCeiling = Math.min(maxSafeDownshiftRpm, highShiftRpm - 620f);
+
+        // 3) Kickdown on firm/full throttle or rapid throttle stab (supports multi-gear skip-shift).
+        float kickStart = sportMode ? 0.45f : 0.62f;
+        float kickSpan = sportMode ? 0.40f : 0.33f;
+        float kickIntensity = clamp((t - kickStart) / kickSpan, 0f, 1f);
+        if (throttleRate > 1.8f && t >= (sportMode ? 0.42f : 0.55f)) {
+            kickIntensity = Math.max(kickIntensity, clamp(t * 0.85f, 0f, 1f));
+        }
+        if (gear > 1 && kickIntensity > 0.05f && b < 0.12f) {
+            float desiredLandingCeiling = lowShiftRpm
+                    + (antiHuntCeiling - lowShiftRpm) * kickIntensity;
+            float triggerRpm = lowShiftRpm
+                    + (maxSafeDownshiftRpm * 0.74f - lowShiftRpm) * kickIntensity;
+            // After a very recent upshift, require a firm kickdown to override.
+            boolean allowAfterUpshift = state.postUpshiftHoldSeconds <= 0f || kickIntensity >= 0.55f;
+            if (allowAfterUpshift && roadRpm < triggerRpm) {
+                int bestGear = gear;
+                for (int candidate = gear - 1; candidate >= 1; candidate--) {
+                    float candidateRpm = roadRpm * ratios[candidate] / ratios[gear];
+                    if (candidateRpm <= desiredLandingCeiling && candidateRpm <= antiHuntCeiling) {
+                        bestGear = candidate;
+                    } else {
+                        break;
+                    }
+                }
+                if (bestGear < gear) {
+                    state.lastShiftDown = true;
+                    state.postDownshiftHoldSeconds = sportMode ? 1.15f : 0.85f;
+                    state.postUpshiftHoldSeconds = 0f;
+                    return bestGear;
+                }
+            }
+        }
+
+        // 4) Active braking downshifts (sequential 1-gear-at-a-time rev-matched engine braking).
+        float brakeThresh = sportMode ? 0.16f : 0.32f;
+        if (gear > 1 && b >= brakeThresh && t < 0.15f && forwardSpeed > 6f) {
+            float brakeLandingCeiling = Math.min(maxSafeDownshiftRpm,
+                    downshiftRpm + rpmSpan * (sportMode ? (0.36f + 0.30f * b) : (0.18f + 0.24f * b)));
+            float brakeTriggerRpm = downshiftRpm
+                    + rpmSpan * (sportMode ? (0.20f + 0.16f * b) : (0.04f + 0.12f * b));
+            float lowerRpm = roadRpm * ratios[gear - 1] / ratios[gear];
+            if (roadRpm < brakeTriggerRpm && lowerRpm <= brakeLandingCeiling) {
+                state.lastShiftDown = true;
+                state.postDownshiftHoldSeconds = sportMode ? 0.90f : 0.55f;
+                state.postUpshiftHoldSeconds = 0f;
+                return gear - 1;
+            }
+        }
+
+        // 5) Normal deceleration / lugging downshift.
+        if (gear > 1 && roadRpm < lowShiftRpm) {
+            int bestGear = gear - 1;
+            // If speed dropped rapidly during a shift cooldown, catch up cleanly.
+            while (bestGear > 1) {
+                float lowerRpm = roadRpm * ratios[bestGear - 1] / ratios[gear];
+                if (roadRpm * ratios[bestGear] / ratios[gear] < luggingRpm
+                        && lowerRpm <= maxSafeDownshiftRpm) {
+                    bestGear--;
+                } else {
+                    break;
+                }
+            }
+            state.lastShiftDown = true;
+            state.postDownshiftHoldSeconds = 0.45f;
+            state.postUpshiftHoldSeconds = 0f;
+            return bestGear;
+        }
+
+        // 6) Upshift (respecting lift-off hold, post-kickdown hold, cornering, and wheelspin).
+        boolean nearRedline = rpm > upshiftRpm * 0.96f;
+        boolean spinningHard = maxDrivenSlip > 0.28f;
+        boolean upshiftHeld = (state.liftOffHoldSeconds > 0f
+                || state.postDownshiftHoldSeconds > 0f
+                || (latG > 0.55f && t < 0.75f))
+                && !nearRedline;
+        float nextRoadRpm = gear < ratios.length - 1
+                ? roadRpm * ratios[gear + 1] / ratios[gear] : 0f;
+        if (!upshiftHeld && (!spinningHard || nearRedline)
+                && t > 0.05f && b < 0.10f
+                && gear < ratios.length - 1
+                && rpm > highShiftRpm
+                && roadRpm > highShiftRpm * 0.72f
+                && forwardSpeed > 4.5f
+                && nextRoadRpm > luggingRpm + 180f) {
+            state.lastShiftDown = false;
+            state.postUpshiftHoldSeconds = 0.45f;
+            return gear + 1;
+        }
+        return gear;
+    }
+
     static int nextForwardGear(int gear, float rpm, float forwardSpeed, float throttle,
                                float[] ratios, float finalDrive, float upshiftRpm,
                                float downshiftRpm, float wheelRadius) {
         if (gear < 1 || gear >= ratios.length) return 1;
+        float t = clamp(throttle, 0f, 1f);
         float roadRpm = Math.max(0f, forwardSpeed) / wheelRadius
                 * ratios[gear] * finalDrive * RADIANS_TO_RPM;
-        float lowShiftRpm = downshiftRpm * (.68f + .32f * throttle);
-        float highShiftRpm = 2400f + (upshiftRpm - 2400f)
-                * (float) Math.pow(throttle, .65);
+        float luggingRpm = Math.max(1350f, downshiftRpm * 0.62f);
+        float lowShiftRpm = luggingRpm + (downshiftRpm - luggingRpm) * t;
+        float minUpshift = Math.max(1950f, downshiftRpm * 0.88f);
+        float shiftCurve = t * t * 0.56f + t * 0.44f;
+        float highShiftRpm = minUpshift + (upshiftRpm - minUpshift) * shiftCurve;
+
+        // Stateless single-step kickdown support for firm/full throttle.
+        float kickIntensity = clamp((t - 0.62f) / 0.33f, 0f, 1f);
+        if (gear > 1 && kickIntensity > 0.05f) {
+            float maxSafeRpm = upshiftRpm * 0.82f;
+            float antiHuntCeiling = Math.min(maxSafeRpm, highShiftRpm - 620f);
+            float desiredLandingCeiling = lowShiftRpm
+                    + (antiHuntCeiling - lowShiftRpm) * kickIntensity;
+            float triggerRpm = lowShiftRpm
+                    + (maxSafeRpm * 0.74f - lowShiftRpm) * kickIntensity;
+            float lowerRpm = roadRpm * ratios[gear - 1] / ratios[gear];
+            if (roadRpm < triggerRpm
+                    && lowerRpm <= desiredLandingCeiling
+                    && lowerRpm <= antiHuntCeiling) {
+                return gear - 1;
+            }
+        }
+
         float nextRoadRpm = gear < ratios.length - 1
                 ? roadRpm * ratios[gear + 1] / ratios[gear] : 0f;
-        if (throttle > .06f && gear < ratios.length - 1 && rpm > highShiftRpm
+        if (t > .06f && gear < ratios.length - 1 && rpm > highShiftRpm
                 && roadRpm > highShiftRpm * .72f && forwardSpeed > 5f
-                && nextRoadRpm > lowShiftRpm + 250f) {
+                && nextRoadRpm > luggingRpm + 180f) {
             return gear + 1;
         }
         if (gear > 1 && roadRpm < lowShiftRpm) {

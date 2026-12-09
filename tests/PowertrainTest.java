@@ -7,6 +7,7 @@ public final class PowertrainTest {
     public static void main(String[] args) {
         freeRevAndStallSpeed();
         automaticShiftSchedule();
+        automaticCruiseKickdownAndSportMode();
         engineBrakingTransfersTorque();
         engineBrakingSlowsTheCar();
         tireSlipAndTractionControl();
@@ -48,6 +49,115 @@ public final class PowertrainTest {
         check(PowertrainModel.nextForwardGear(5, 4100f, 49f, .15f, ratios,
                         3.65f, 6200f, 2250f, .36f) == 6,
                 "light throttle at highway speed should select sixth for cruising");
+        PowertrainModel.AutoShiftState auto = new PowertrainModel.AutoShiftState();
+        check(PowertrainModel.stepAutoShift(auto, STEP, 6, 1900f, 27.8f, 1f, 0f,
+                        0f, 0f, ratios, 3.65f, 6180f, 2250f, 7200f, .36f, false, true) == 3,
+                "full throttle kickdown from sixth at 100 km/h should skip-shift to third");
+        auto.reset();
+        check(PowertrainModel.stepAutoShift(auto, STEP, 5, 2200f, 27.8f, .76f, 0f,
+                        0f, 0f, ratios, 3.65f, 6180f, 2250f, 7200f, .36f, false, true) == 4,
+                "firm partial throttle at 100 km/h should downshift smoothly to fourth");
+    }
+
+    private static void automaticCruiseKickdownAndSportMode() {
+        // 1) Relaxed partial-throttle cruise reaches 5th/6th, then sudden 100% throttle kicks down decisively.
+        Simulation sim = new Simulation();
+        for (Simulation.TrafficCar traffic : sim.trafficCars) traffic.active = false;
+        sim.car.z = 700f;
+        sim.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        for (int i = 0; i < 660; i++) sim.step(1f / 60f, controls);
+        // Settle into relaxed highway cruise (~28% throttle on gamepad)
+        controls.throttle = 0.28f;
+        for (int i = 0; i < 360; i++) sim.step(1f / 60f, controls);
+        int cruiseGear = sim.car.gear;
+        float cruiseSpeed = sim.car.speedKmh;
+        check(cruiseGear >= 5 && cruiseSpeed > 90f,
+                "relaxed partial-throttle cruising should settle into 5th/6th: gear="
+                        + cruiseGear + " speed=" + cruiseSpeed);
+
+        // Suddenly stomp to 100% throttle: must kick down quickly without over-revving or hunting.
+        controls.throttle = 1f;
+        int lowestKickdownGear = cruiseGear;
+        int gearChangesDuringPull = 0;
+        int prevGear = cruiseGear;
+        for (int i = 0; i < 90; i++) {
+            sim.step(1f / 60f, controls);
+            lowestKickdownGear = Math.min(lowestKickdownGear, sim.car.gear);
+            if (sim.car.gear != prevGear) {
+                gearChangesDuringPull++;
+                prevGear = sim.car.gear;
+            }
+            check(sim.car.rpm < 7450f,
+                    "kickdown must not over-rev the engine: rpm=" + sim.car.rpm);
+        }
+        check(lowestKickdownGear <= cruiseGear - 2,
+                "sudden 100% throttle from cruising in gear " + cruiseGear
+                        + " should kick down at least 2 gears: lowest=" + lowestKickdownGear
+                        + " at " + cruiseSpeed + " km/h");
+        check(gearChangesDuringPull <= 3,
+                "kickdown pull should not hunt rapidly between gears: changes="
+                        + gearChangesDuringPull);
+
+        // 2) Lift-off from brisk acceleration holds the gear briefly instead of immediately upshifting.
+        Simulation holdSim = new Simulation();
+        for (Simulation.TrafficCar traffic : holdSim.trafficCars) traffic.active = false;
+        holdSim.car.z = 1200f;
+        holdSim.car.y = Simulation.terrainHeight(0f, 1200f) + 1.075f;
+        Simulation.Controls holdCtrl = new Simulation.Controls();
+        holdCtrl.throttle = 1f;
+        for (int i = 0; i < 360; i++) holdSim.step(1f / 60f, holdCtrl);
+        int briskGear = holdSim.car.gear;
+        holdCtrl.throttle = 0.16f;
+        for (int i = 0; i < 20; i++) holdSim.step(1f / 60f, holdCtrl);
+        check(holdSim.car.gear == briskGear,
+                "sudden lift-off after hard pull should hold gear briefly instead of instant upshift: "
+                        + briskGear + " -> " + holdSim.car.gear);
+
+        // 3) Sport mode keeps lower gear / higher RPM during moderate throttle and downshifts under braking.
+        Simulation driveSim = new Simulation();
+        Simulation sportSim = new Simulation();
+        sportSim.setTransmissionMode(GearboxModel.MODE_AUTO_SPORT);
+        check(!sportSim.car.manualGearbox
+                        && sportSim.getTransmissionMode() == GearboxModel.MODE_AUTO_SPORT,
+                "sport mode must stay automatic and report MODE_AUTO_SPORT");
+        for (Simulation.TrafficCar traffic : driveSim.trafficCars) traffic.active = false;
+        for (Simulation.TrafficCar traffic : sportSim.trafficCars) traffic.active = false;
+        driveSim.car.z = sportSim.car.z = 1200f;
+        driveSim.car.y = sportSim.car.y = Simulation.terrainHeight(0f, 1200f) + 1.075f;
+        Simulation.Controls modCtrl = new Simulation.Controls();
+        modCtrl.throttle = 0.45f;
+        for (int i = 0; i < 540; i++) {
+            driveSim.step(1f / 60f, modCtrl);
+            sportSim.step(1f / 60f, modCtrl);
+        }
+        check(sportSim.car.gear <= driveSim.car.gear && sportSim.car.rpm > driveSim.car.rpm + 250f,
+                "sport mode should hold higher revs under moderate throttle: sport="
+                        + sportSim.car.gear + "@" + sportSim.car.rpm
+                        + " vs drive=" + driveSim.car.gear + "@" + driveSim.car.rpm);
+
+        // Brake firmly from highway speed in Sport mode: must downshift proactively.
+        modCtrl.throttle = 1f;
+        modCtrl.brake = 0f;
+        for (int i = 0; i < 660; i++) sportSim.step(1f / 60f, modCtrl);
+        int preBrakeSportGear = sportSim.car.gear;
+        check(preBrakeSportGear >= 3,
+                "sport mode highway run should reach at least 3rd gear before braking test: "
+                        + preBrakeSportGear);
+        modCtrl.throttle = 0f;
+        modCtrl.brake = 0.65f;
+        for (int i = 0; i < 210; i++) sportSim.step(1f / 60f, modCtrl);
+        check(sportSim.car.gear < preBrakeSportGear,
+                "sport mode should proactively downshift under firm braking: "
+                        + preBrakeSportGear + " -> " + sportSim.car.gear);
+
+        // Mode persists through reset and vehicle switch.
+        sportSim.selectVehicle(2);
+        sportSim.reset();
+        check(sportSim.getTransmissionMode() == GearboxModel.MODE_AUTO_SPORT
+                        && !sportSim.car.manualGearbox,
+                "sport mode should persist through vehicle switches and resets");
     }
 
     private static void engineBrakingTransfersTorque() {
