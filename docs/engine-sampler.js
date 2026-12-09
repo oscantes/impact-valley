@@ -4,7 +4,8 @@
  *    (1144-8909 RPM) + throttle tip-in intake bark (MIT-licensed ATG-Simulator / Streiter_V12).
  *  - Turbo Spool & Blow-Off Valve / Race Flutter: CC0 recording sliced into seamless spool loop
  *    + crisp BOV vent one-shot.
- *  - Exhaust Pops & Bangs: CC0 real car backfires sliced into 6 tight pops + 1 heavy bang,
+ *  - Exhaust Pops & Bangs: CC0 real car antilag & supercar flame exhaust recordings,
+ *    sliced into 8 overrun pops + 4 heavy bangs and shaped through an exhaust-pipe bus,
  *    triggered 1:1 with the simulation's physical afterfire events and 3D tailpipe flames.
  *  - Tires: Seamless 32kHz real asphalt tire squeal loop (CC-BY 3.0 qubodup) + CC0 gravel skid
  *    loop, replacing harsh synthetic white-noise skid hiss.
@@ -49,10 +50,15 @@
   var lastBovTime = 0;
   var peakSpoolRecent = 0;
 
-  // Backfire samples (6 crisp pops + 1 heavy bang)
+  // Backfire samples (8 real antilag pops + 4 deep flame bangs) & exhaust-pipe bus
   var backfirePopBufs = [];
-  var backfireBangBuf = null;
+  var backfireBangBufs = [];
   var lastPopIndex = -1;
+  var lastBangIndex = -1;
+  var backfireBusIn = null;
+  var backfireBody = null;
+  var backfireSlapGain = null;
+  var backfireMasterGain = null;
 
   // Tire squeal & gravel scrub graph
   var tireSquealSrc = null;
@@ -75,6 +81,7 @@
   var smoothCabin = 0;
   var smoothSpool = 0;
   var currentVolume = 0.8;
+  var currentVehicleType = 0;
   var currentCockpit = false;
   var currentUiOnly = true;
 
@@ -346,25 +353,84 @@
     turboActive = true;
   }
 
-  function startBackfireSamples(audioCtx, popsRaw, bangRaw) {
-    backfirePopBufs = [];
-    if (popsRaw) {
-      // 6 distinct real car exhaust pops/bangs in backfire_pops.mp3, tightened to remove hall tail
-      var windows = [
-        [0.05, 0.55],
-        [0.95, 1.55],
-        [2.30, 2.90],
-        [3.50, 4.10],
-        [4.60, 5.20],
-        [5.75, 6.45]
-      ];
-      for (var i = 0; i < windows.length; i++) {
-        backfirePopBufs.push(sliceTightTransient(audioCtx, popsRaw, windows[i][0], windows[i][1], 0.30, 0.92));
+  /** Extracts a pre-aligned fixed-stride slot [slotIndex * slotSec, +activeSec] with edge de-click. */
+  function sliceFixedSlot(audioCtx, srcBuf, slotIndex, slotSec, activeSec) {
+    var sr = srcBuf.sampleRate;
+    var chCount = srcBuf.numberOfChannels;
+    var s0 = Math.max(0, Math.min(srcBuf.length - 64, Math.floor(slotIndex * slotSec * sr)));
+    var outLen = Math.max(64, Math.min(Math.floor(activeSec * sr), srcBuf.length - s0));
+    var outBuf = audioCtx.createBuffer(chCount, outLen, sr);
+    var fOut = Math.min(Math.floor(0.020 * sr), outLen >> 2);
+    for (var ch = 0; ch < chCount; ch++) {
+      var src = srcBuf.getChannelData(ch);
+      var dst = outBuf.getChannelData(ch);
+      for (var k = 0; k < outLen; k++) {
+        var env = k > outLen - fOut ? (outLen - k) / Math.max(1, fOut) : 1.0;
+        dst[k] = src[s0 + k] * env;
       }
     }
-    if (bangRaw) {
-      backfireBangBuf = sliceTightTransient(audioCtx, bangRaw, 0.0, Math.min(1.2, bangRaw.duration), 0.42, 0.96);
+    return outBuf;
+  }
+
+  function makeExhaustSatCurve() {
+    var curve = new Float32Array(1024);
+    var drive = 1.35;
+    var norm = Math.tanh(drive);
+    for (var i = 0; i < 1024; i++) {
+      var x = (i / 511.5) - 1;
+      curve[i] = Math.tanh(x * drive) / norm;
     }
+    return curve;
+  }
+
+  function startBackfireSamples(audioCtx, popsRaw, bangsRaw) {
+    backfirePopBufs = [];
+    backfireBangBufs = [];
+    if (popsRaw) {
+      var popSlots = Math.floor((popsRaw.duration + 0.02) / 0.50);
+      for (var i = 0; i < popSlots; i++) {
+        backfirePopBufs.push(sliceFixedSlot(audioCtx, popsRaw, i, 0.50, 0.46));
+      }
+    }
+    if (bangsRaw) {
+      var bangSlots = Math.floor((bangsRaw.duration + 0.02) / 0.65);
+      for (var j = 0; j < bangSlots; j++) {
+        backfireBangBufs.push(sliceFixedSlot(audioCtx, bangsRaw, j, 0.65, 0.60));
+      }
+    }
+
+    backfireBusIn = audioCtx.createGain();
+    backfireBusIn.gain.value = 1.0;
+
+    backfireBody = audioCtx.createBiquadFilter();
+    backfireBody.type = 'peaking';
+    backfireBody.frequency.value = 140;
+    backfireBody.Q.value = 0.85;
+    backfireBody.gain.value = 3.5;
+
+    var shaper = audioCtx.createWaveShaper();
+    shaper.curve = makeExhaustSatCurve();
+
+    backfireMasterGain = audioCtx.createGain();
+    backfireMasterGain.gain.value = 1.0;
+
+    // Subtle outdoor asphalt/pipe slapback reflection (~42ms) for exterior depth without hall reverb
+    var slapDelay = audioCtx.createDelay(0.15);
+    slapDelay.delayTime.value = 0.042;
+    var slapLp = audioCtx.createBiquadFilter();
+    slapLp.type = 'lowpass';
+    slapLp.frequency.value = 1350;
+    backfireSlapGain = audioCtx.createGain();
+    backfireSlapGain.gain.value = 0.16;
+
+    backfireBusIn.connect(backfireBody);
+    backfireBody.connect(shaper);
+    shaper.connect(backfireMasterGain);
+    shaper.connect(slapDelay);
+    slapDelay.connect(slapLp);
+    slapLp.connect(backfireSlapGain);
+    backfireSlapGain.connect(backfireMasterGain);
+    backfireMasterGain.connect(audioCtx.destination);
   }
 
   function startTireGraph(audioCtx, squealRaw, gravelRaw) {
@@ -505,53 +571,79 @@
     }
   }
 
-  window.__ivmExhaustBackfire = function (intensity) {
-    if (!ctx || ctx.state !== 'running' || currentUiOnly || currentVolume <= 0.001) return;
-    var heavy = intensity >= 0.72 && backfireBangBuf;
-    var buf = null;
-    if (heavy) {
-      buf = backfireBangBuf;
-    } else if (backfirePopBufs.length > 0) {
-      var idx = Math.floor(Math.random() * backfirePopBufs.length);
-      if (idx === lastPopIndex && backfirePopBufs.length > 1) {
-        idx = (idx + 1) % backfirePopBufs.length;
-      }
-      lastPopIndex = idx;
-      buf = backfirePopBufs[idx];
-    } else if (backfireBangBuf) {
-      buf = backfireBangBuf;
+  function pickNonRepeating(bufs, lastIdx) {
+    var idx = Math.floor(Math.random() * bufs.length);
+    if (idx === lastIdx && bufs.length > 1) {
+      idx = (idx + 1 + Math.floor(Math.random() * (bufs.length - 1))) % bufs.length;
     }
-    if (!buf) return;
+    return idx;
+  }
+
+  window.__ivmExhaustBackfire = function (intensity) {
+    if (!ctx || ctx.state !== 'running' || currentUiOnly || currentVolume <= 0.001 || !backfireBusIn) return;
+    var heavy = intensity >= 0.68 && backfireBangBufs.length > 0;
+    var primaryBuf = null;
+    if (heavy) {
+      lastBangIndex = pickNonRepeating(backfireBangBufs, lastBangIndex);
+      primaryBuf = backfireBangBufs[lastBangIndex];
+    } else if (backfirePopBufs.length > 0) {
+      lastPopIndex = pickNonRepeating(backfirePopBufs, lastPopIndex);
+      primaryBuf = backfirePopBufs[lastPopIndex];
+    } else if (backfireBangBufs.length > 0) {
+      lastBangIndex = pickNonRepeating(backfireBangBufs, lastBangIndex);
+      primaryBuf = backfireBangBufs[lastBangIndex];
+    }
+    if (!primaryBuf) return;
 
     try {
       var now = ctx.currentTime;
-      var src = ctx.createBufferSource();
-      src.buffer = buf;
-      // Slight pitch randomization makes every crackle/pop feel alive and organic
-      var pitchJitter = (heavy ? 0.92 : 0.90) + Math.random() * 0.26;
-      src.playbackRate.value = pitchJitter;
+      var mag = clamp(intensity, 0.20, 1.0);
+      var archPitch = currentVehicleType === 1 ? 0.85 : (currentVehicleType === 2 ? 1.04 : 0.95);
+      var bodyFreq = currentVehicleType === 1 ? 110 : (currentVehicleType === 2 ? 168 : 138);
+      if (backfireBody) {
+        backfireBody.frequency.setTargetAtTime(bodyFreq, now, 0.02);
+        backfireBody.gain.setTargetAtTime(currentCockpit ? 4.5 : 3.2, now, 0.02);
+      }
+      if (backfireSlapGain) {
+        backfireSlapGain.gain.setTargetAtTime(currentCockpit ? 0.02 : 0.16, now, 0.02);
+      }
+      if (backfireMasterGain) {
+        backfireMasterGain.gain.setTargetAtTime(1.0, now, 0.01);
+      }
 
-      var lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = currentCockpit ? (heavy ? 1850 : 2300) : 9800;
-      lp.Q.value = 0.7;
+      function spawnShot(buf, delay, gainScale, pitchScale, cutHz) {
+        var src = ctx.createBufferSource();
+        src.buffer = buf;
+        var jitter = 0.92 + Math.random() * 0.18;
+        src.playbackRate.value = clamp(archPitch * pitchScale * jitter, 0.72, 1.26);
 
-      var bass = ctx.createBiquadFilter();
-      bass.type = 'lowshelf';
-      bass.frequency.value = 165;
-      bass.gain.value = currentCockpit ? 4.5 : 2.0;
+        var lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = cutHz;
+        lp.Q.value = 0.72;
 
-      var g = ctx.createGain();
-      var mag = clamp(intensity, 0.25, 1.0);
-      var gainVal = currentVolume * (heavy ? 0.62 : 0.44) * (0.55 + 0.55 * mag)
-        * (currentCockpit ? 0.74 : 1.0);
-      g.gain.value = gainVal;
+        var g = ctx.createGain();
+        g.gain.value = gainScale;
 
-      src.connect(lp);
-      lp.connect(bass);
-      bass.connect(g);
-      g.connect(ctx.destination);
-      src.start(now);
+        src.connect(lp);
+        lp.connect(g);
+        g.connect(backfireBusIn);
+        src.start(now + delay);
+      }
+
+      var baseGain = currentVolume * (heavy ? 0.56 : 0.36) * (0.48 + 0.58 * mag)
+        * (currentCockpit ? 0.72 : 1.0);
+      var cutHz = currentCockpit
+        ? (heavy ? 1350 : 1050)
+        : ((heavy ? 4200 : 2500) + mag * 700);
+      spawnShot(primaryBuf, 0, baseGain, 1.0, cutHz);
+
+      // High-intensity ignition-cut bangs occasionally crackle with a tight secondary tail pop
+      if (heavy && mag >= 0.85 && backfirePopBufs.length > 0) {
+        lastPopIndex = pickNonRepeating(backfirePopBufs, lastPopIndex);
+        var echoDelay = 0.055 + Math.random() * 0.032;
+        spawnShot(backfirePopBufs[lastPopIndex], echoDelay, baseGain * 0.36, 1.06, cutHz * 0.88);
+      }
     } catch (_) {}
   };
 
@@ -588,8 +680,8 @@
       .catch(function () {});
 
     Promise.all([
-      fetchBuffer(audioCtx, sfxBase + 'backfire_pops.mp3').catch(function () { return null; }),
-      fetchBuffer(audioCtx, sfxBase + 'backfire_bang.mp3').catch(function () { return null; })
+      fetchBuffer(audioCtx, sfxBase + 'backfire_pops.wav').catch(function () { return null; }),
+      fetchBuffer(audioCtx, sfxBase + 'backfire_bangs.wav').catch(function () { return null; })
     ]).then(function (pair) {
       if (ctx && ctx.state !== 'closed') startBackfireSamples(ctx, pair[0], pair[1]);
     });
@@ -622,6 +714,7 @@
     if (turboSpoolGain) turboSpoolGain.gain.setTargetAtTime(0.0, now, 0.025);
     if (tireSquealGain) tireSquealGain.gain.setTargetAtTime(0.0, now, 0.025);
     if (tireGravelGain) tireGravelGain.gain.setTargetAtTime(0.0, now, 0.025);
+    if (backfireMasterGain) backfireMasterGain.gain.setTargetAtTime(0.0, now, 0.02);
   };
 
   window.__ivmEngineSampleClose = function () {
@@ -636,6 +729,12 @@
     try { if (tireGravelSrc) tireGravelSrc.stop(); } catch (_) {}
     engSlots = [];
     exhSlots = [];
+    backfirePopBufs = [];
+    backfireBangBufs = [];
+    backfireBusIn = null;
+    backfireBody = null;
+    backfireSlapGain = null;
+    backfireMasterGain = null;
     turboSpoolSrc = null;
     tireSquealSrc = null;
     tireGravelSrc = null;
@@ -646,6 +745,7 @@
       rpm, throttle, volume, vehicleType, cockpit, gear, uiOnly,
       turboLevel, turboSpool, speedKmh, tireSlip, handbrake, brake, offroad, roadWetness) {
     currentVolume = volume;
+    currentVehicleType = vehicleType || 0;
     currentCockpit = Boolean(cockpit);
     currentUiOnly = Boolean(uiOnly);
     if (!ctx || ctx.state !== 'running') return;
