@@ -102,6 +102,8 @@ public final class NurburgringGpTrack {
         public static final int RACE_CONTROL = 2;
         public static final int GANTRY = 3;
         public static final int DUNLOP_ARCH = 4;
+        public static final int BILSTEIN_BRIDGE = 5;
+        public static final int MARSHAL_POST = 6;
 
         public final int kind;
         public final float x, y, z, yaw, length, width, height;
@@ -119,80 +121,87 @@ public final class NurburgringGpTrack {
         }
     }
 
-    // Control points: {x, z, y, halfWidth, bankingDeg, leftKerb, rightKerb, leftRunoff, rightRunoff, gravelFlags}
-    // gravelFlags: bit 0 = left gravel trap, bit 1 = right gravel trap
-    // Coordinates are scaled uniformly so the closed loop measures ~5,148 m (real FIA GP length).
-    public static final float SCALE_XZ = 1.498f;
+    // Control points: {x, z, y, halfWidth, bankingDeg, leftKerb, rightKerb, leftRunoff, rightRunoff, flags}
+    // flags: bit 0 = left gravel trap, bit 1 = right gravel trap,
+    //        bit 2 = left yellow/black sausage kerb, bit 3 = right yellow/black sausage kerb
+    // Coordinates are scaled uniformly so the closed loop measures ~5,148 m (real FIA Full GP length).
+    public static final float SCALE_XZ = 1.357f;
     public static final float PIT_HALF_WIDTH = 4.6f;
     public static final float PIT_WALL_X = 12.6f * SCALE_XZ;
     public static final float OUTER_PIT_WALL_X = 21f * SCALE_XZ + PIT_HALF_WIDTH + 0.6f;
 
     /** Shared pit-lane opening bounds used identically by barrier rendering and physics. */
     public static boolean isPitOpenZone(float x, float z) {
-        return x > -15f && x < 48f && z > -315f * SCALE_XZ && z < 305f * SCALE_XZ;
+        return x > -15f && x < 44f && z > -295f * SCALE_XZ && z < 285f * SCALE_XZ;
     }
+
+    // Authentic Full FIA Nürburgring GP-Strecke (5.148 km, 15 turns, clockwise):
+    // S/F -> T1 Yokohama-S (R) -> T2-T4 Mercedes-Arena (L-L-R) -> T5 Valvoline (L) -> T6 Ford-Kurve (R)
+    // -> Downhill Dunlop Arch -> T7 Dunlop-Kehre (180° banked R) -> T8-T9 Schumacher-S (uphill L-R)
+    // -> T10 Kumho (R) -> T11 Bit-Kurve (R) -> Back Straight / T12 Advan-Bogen -> T13-T14 NGK Chicane (L-R)
+    // -> T15 Coca-Cola-Kurve (R) -> S/F Straight.
     private static final float[][] CONTROLS = {
             // Start/Finish straight heading North (-Z) along X = 0
-            {   0f,  260f,  32.0f, 7.2f,  0.0f, 0f, 0f,  9f,  8f, 0 }, // 0: Straight entry after Coca-Cola
-            {   0f,  110f,  32.5f, 7.4f,  0.0f, 0f, 0f,  9f,  7f, 0 }, // 1: Main straight south
-            {   0f,    0f,  33.0f, 7.5f,  0.0f, 0f, 0f,  9f,  7f, 0 }, // 2: START / FINISH LINE
-            {   0f, -150f,  34.0f, 7.5f,  0.0f, 0f, 0f,  9f,  7f, 0 }, // 3: Grid / mid straight
-            {   0f, -310f,  35.0f, 7.8f,  0.0f, 0f, 0f, 12f, 10f, 0 }, // 4: Braking zone T1
+            {   0f,  295f,  33.0f, 7.3f,  0.0f, 0f, 0f, 10f,  8f, 0 }, // 0: Straight entry after Coca-Cola
+            {   0f,  135f,  33.4f, 7.5f,  0.0f, 0f, 0f, 10f,  8f, 0 }, // 1: Main straight south
+            {   0f,    0f,  33.8f, 7.5f,  0.0f, 0f, 0f, 10f,  8f, 0 }, // 2: START / FINISH LINE
+            {   0f, -155f,  34.6f, 7.5f,  0.0f, 0f, 0f, 10f,  8f, 0 }, // 3: Grid / mid straight
+            {   0f, -315f,  35.6f, 7.9f,  0.0f, 0f, 0f, 14f, 10f, 0 }, // 4: Heavy braking zone T1
 
-            // T1 Yokohama-S (tight right hairpin)
-            {  10f, -395f,  34.6f, 8.6f,  1.2f, 1f, 1f, 24f, 12f, 1 }, // 5: T1 entry (left gravel runoff)
-            {  52f, -422f,  33.0f, 8.8f,  2.2f, 1f, 1f, 26f, 12f, 1 }, // 6: T1 apex
-            {  92f, -390f,  30.6f, 8.0f,  1.0f, 1f, 0f, 16f, 12f, 0 }, // 7: T1 exit heading SE
+            // T1 Yokohama-S / Castrol-S (sharp ~115° Right hairpin)
+            {  12f, -395f,  35.0f, 8.8f,  1.6f, 1f, 1f, 26f, 12f, 1 | 8 }, // 5: T1 entry (left gravel, right sausage)
+            {  60f, -412f,  33.2f, 8.8f,  2.4f, 1f, 1f, 26f, 12f, 1 | 8 }, // 6: T1 apex
+            { 108f, -380f,  30.6f, 7.8f,  0.8f, 1f, 0f, 16f, 12f, 0 },     // 7: T1 exit heading SE
 
-            // T2 - T3 - T4 Mercedes-Arena
-            { 130f, -346f,  27.8f, 7.4f, -1.5f, 1f, 1f, 12f, 16f, 0 }, // 8: T2 left-hander
-            { 188f, -342f,  25.5f, 7.4f, -1.0f, 0f, 1f, 12f, 16f, 0 }, // 9: Short chute to T3
-            { 244f, -318f,  23.6f, 7.8f,  2.2f, 1f, 1f, 20f, 12f, 1 }, // 10: T3 sharp right apex
-            { 252f, -252f,  22.0f, 7.6f,  1.5f, 1f, 1f, 18f, 12f, 0 }, // 11: Arena east side heading S
-            { 226f, -196f,  20.8f, 7.8f,  2.0f, 1f, 1f, 22f, 12f, 1 }, // 12: T4 right apex (gravel outside)
-            { 164f, -184f,  19.8f, 7.4f,  0.5f, 1f, 1f, 14f, 14f, 0 }, // 13: T4 exit heading W
+            // T2 - T3 - T4 Mercedes-Arena (tight stadium Left-Left-Right complex)
+            { 156f, -372f,  27.8f, 7.6f, -1.6f, 1f, 1f, 12f, 18f, 2 },     // 8: T2 sweeping LEFT
+            { 194f, -422f,  25.2f, 7.8f, -2.2f, 1f, 1f, 10f, 18f, 2 | 4 }, // 9: T3 Arena LEFT hairpin entry
+            { 158f, -482f,  23.4f, 8.0f, -2.0f, 1f, 1f, 10f, 12f, 4 },     // 10: T3 Arena LEFT apex
+            { 106f, -520f,  22.2f, 7.8f,  0.8f, 1f, 1f, 16f,  8f, 0 },     // 11: Transition to T4
+            { 138f, -586f,  20.8f, 7.8f,  2.2f, 1f, 1f, 20f,  9f, 1 },     // 12: T4 Arena exit RIGHT
+            { 242f, -568f,  18.8f, 7.4f,  0.5f, 1f, 0f, 14f, 12f, 0 },     // 13: Launch East out of Arena
 
-            // T5 Valvoline-Kurve & T6 Ford-Kurve (fast downhill sweepers to the East)
-            { 126f, -158f,  18.6f, 7.4f, -1.8f, 1f, 1f, 14f, 18f, 0 }, // 14: T5 left apex turning S
-            { 132f, -104f,  15.0f, 7.2f, -1.4f, 0f, 1f, 12f, 16f, 0 }, // 15: T5 exit plunging downhill
-            { 188f,  -78f,   8.5f, 7.4f, -2.5f, 1f, 1f, 14f, 20f, 2 }, // 16: T6 Ford-Kurve fast left
-            { 290f, -110f,   0.0f, 7.2f, -2.0f, 1f, 1f, 14f, 18f, 0 }, // 17: Fast downhill straight-ish
-            { 430f, -158f,  -8.5f, 7.2f, -1.0f, 0f, 1f, 14f, 16f, 0 }, // 18: Approaching Dunlop arch
-            { 565f, -188f, -15.5f, 7.8f,  0.5f, 1f, 0f, 20f, 14f, 1 }, // 19: Heavy downhill braking Dunlop
+            // T5 Valvoline-Kurve (sweeping downhill LEFT) & T6 Ford-Kurve (tighter downhill RIGHT)
+            { 345f, -536f,  14.5f, 7.4f, -2.2f, 1f, 1f, 14f, 18f, 0 },     // 14: T5 Valvoline-Kurve LEFT
+            { 442f, -560f,   8.0f, 7.4f, -1.8f, 1f, 1f, 14f, 18f, 0 },     // 15: T5 exit downhill
+            { 538f, -545f,   0.5f, 7.8f,  2.6f, 1f, 1f, 24f, 14f, 1 },     // 16: T6 Ford-Kurve RIGHT apex
+            { 604f, -478f,  -6.5f, 7.5f,  1.4f, 1f, 0f, 18f, 14f, 0 },     // 17: T6 exit plunging SE
+            { 668f, -365f, -12.8f, 7.3f,  0.2f, 0f, 1f, 14f, 16f, 0 },     // 18: Steep downhill chute (Dunlop Arch)
+            { 734f, -238f, -17.8f, 7.8f,  0.6f, 1f, 0f, 22f, 14f, 1 },     // 19: Heavy downhill braking Dunlop
 
-            // T7 Dunlop-Kehre (wide banked 180° right hairpin at lowest point)
-            { 662f, -172f, -19.2f, 8.8f,  4.2f, 1f, 1f, 28f, 14f, 1 }, // 20: Dunlop entry (big gravel trap)
-            { 704f, -106f, -20.0f, 9.0f,  5.5f, 1f, 1f, 28f, 14f, 1 }, // 21: Dunlop mid apex (5.5° banking!)
-            { 658f,  -42f, -19.0f, 8.4f,  4.0f, 1f, 1f, 22f, 14f, 1 }, // 22: Dunlop exit heading SW
+            // T7 Dunlop-Kehre (wide, long ~190 m banked 180° RIGHT hairpin at valley floor)
+            { 798f, -122f, -20.5f, 8.8f,  4.5f, 1f, 1f, 28f, 14f, 1 },     // 20: Dunlop entry (deep gravel trap)
+            { 816f,  -20f, -21.2f, 9.2f,  5.8f, 1f, 1f, 28f, 14f, 1 },     // 21: Dunlop mid apex (5.8° banking!)
+            { 746f,   62f, -20.2f, 8.6f,  4.4f, 1f, 1f, 24f, 14f, 1 },     // 22: Dunlop exit climbing SW
+            { 645f,   54f, -16.8f, 7.6f,  1.2f, 1f, 0f, 16f, 14f, 0 },     // 23: Acceleration climb out of valley
 
-            // T8 - T9 Michael-Schumacher-S (iconic high-speed uphill Left-Right!)
-            { 566f,  -20f, -14.5f, 7.4f,  0.5f, 0f, 1f, 14f, 14f, 0 }, // 23: Acceleration climb out of Dunlop
-            { 518f,   28f,  -7.5f, 7.4f, -3.2f, 1f, 1f, 14f, 22f, 2 }, // 24: T8 Schumacher-S fast LEFT
-            { 548f,  112f,   1.5f, 7.4f, -2.0f, 1f, 1f, 14f, 18f, 0 }, // 25: Transition between T8 & T9
-            { 618f,  188f,   9.5f, 7.5f,  2.8f, 1f, 1f, 22f, 14f, 1 }, // 26: T9 Schumacher-S fast RIGHT
-            { 670f,  275f,  16.5f, 7.4f,  1.2f, 1f, 0f, 16f, 14f, 0 }, // 27: Climb toward RTL-Kurve
+            // T8 - T9 Michael-Schumacher-S (iconic high-speed uphill Left-Right flick!)
+            { 564f,  104f, -10.5f, 7.5f, -3.4f, 1f, 1f, 14f, 22f, 2 },     // 24: T8 Schumacher-S fast LEFT
+            { 568f,  204f,  -1.5f, 7.5f, -1.8f, 1f, 1f, 14f, 18f, 0 },     // 25: Uphill transition T8 -> T9
+            { 636f,  298f,   8.0f, 7.6f,  3.0f, 1f, 1f, 22f, 14f, 1 },     // 26: T9 Schumacher-S fast RIGHT
+            { 676f,  396f,  16.5f, 7.5f,  1.4f, 1f, 0f, 16f, 14f, 0 },     // 27: Climb toward Kumho-Kurve
 
-            // T10 RTL-Kurve & T11 Bit-Kurve
-            { 692f,  365f,  22.0f, 7.8f,  2.5f, 1f, 1f, 24f, 14f, 1 }, // 28: T10 RTL-Kurve right apex
-            { 654f,  445f,  25.5f, 7.6f,  1.8f, 1f, 1f, 20f, 14f, 1 }, // 29: Exit RTL toward Bit-Kurve
-            { 590f,  505f,  28.2f, 7.6f,  2.6f, 1f, 1f, 22f, 14f, 1 }, // 30: T11 Bit-Kurve fast right
+            // T10 Kumho / RTL-Kurve & T11 Bit-Kurve / Warsteiner-Kurve
+            { 680f,  492f,  23.5f, 7.8f,  2.6f, 1f, 1f, 24f, 14f, 1 },     // 28: T10 Kumho-Kurve RIGHT
+            { 628f,  566f,  27.8f, 7.6f,  2.0f, 1f, 1f, 22f, 14f, 1 },     // 29: Exit Kumho to Bit-Kurve
+            { 542f,  604f,  30.5f, 7.8f,  2.8f, 1f, 1f, 24f, 14f, 1 },     // 30: T11 Bit-Kurve RIGHT onto Back Straight
 
-            // Back Straight (Veedol / Bilstein straight heading West-North-West)
-            { 485f,  526f,  30.2f, 7.4f,  0.4f, 1f, 0f, 14f, 12f, 0 }, // 31: Back straight launch
-            { 350f,  505f,  32.4f, 7.2f,  0.0f, 0f, 0f, 12f, 12f, 0 }, // 32: Back straight crest
-            { 215f,  474f,  33.6f, 7.6f,  0.0f, 0f, 1f, 14f, 14f, 0 }, // 33: Heavy braking zone NGK
+            // Long Back Straight + T12 Advan-Bogen (flat-out slight left kink under Bilstein Bridge)
+            { 430f,  596f,  32.4f, 7.4f,  0.3f, 1f, 0f, 14f, 12f, 0 },     // 31: Back straight launch
+            { 305f,  568f,  34.2f, 7.3f, -0.4f, 0f, 0f, 12f, 12f, 0 },     // 32: T12 Advan-Bogen crest (Bilstein Bridge)
+            { 195f,  532f,  34.8f, 7.8f,  0.0f, 0f, 1f, 14f, 16f, 0 },     // 33: Heavy braking zone NGK-Schikane
 
-            // T12 - T13 NGK-Schikane (tight Left-Right chicane with high kerbs)
-            { 148f,  482f,  33.5f, 7.8f, -1.2f, 1f, 1f, 18f, 22f, 2 }, // 34: T12 NGK Left apex
-            { 118f,  446f,  33.0f, 7.8f,  1.6f, 1f, 1f, 22f, 16f, 1 }, // 35: T13 NGK Right apex
-            {  86f,  412f,  32.4f, 7.5f,  0.5f, 1f, 1f, 16f, 14f, 0 }, // 36: Short chute to Coca-Cola
+            // T13 - T14 NGK-Schikane / Veedol Chicane (tight Left-Right with high yellow/black sausage kerbs)
+            { 138f,  544f,  34.4f, 8.0f, -1.2f, 1f, 1f, 20f, 24f, 2 | 4 }, // 34: T13 NGK LEFT apex (sausage kerb)
+            { 102f,  502f,  33.8f, 8.0f,  1.6f, 1f, 1f, 24f, 18f, 1 | 8 }, // 35: T14 NGK RIGHT apex (sausage kerb)
+            {  76f,  456f,  33.4f, 7.6f,  0.6f, 1f, 1f, 16f, 14f, 0 },     // 36: Short chute to Coca-Cola
 
-            // T14 - T15 Coca-Cola-Kurve (final right-hander onto main straight)
-            {  34f,  394f,  31.8f, 8.0f,  2.8f, 1f, 1f, 22f, 12f, 1 }, // 37: Coca-Cola apex
-            {   4f,  342f,  31.8f, 7.6f,  1.5f, 1f, 0f, 16f, 10f, 0 }, // 38: Exit onto Start/Finish straight
+            // T15 Coca-Cola-Kurve (final sweeping RIGHT onto Start/Finish straight)
+            {  28f,  428f,  33.0f, 8.2f,  2.8f, 1f, 1f, 24f, 12f, 1 },     // 37: Coca-Cola apex
+            {   3f,  368f,  33.0f, 7.6f,  1.4f, 1f, 0f, 16f, 10f, 0 },     // 38: Exit onto Start/Finish straight
     };
 
-    private static final int SUBDIVISIONS = 22;
+    private static final int SUBDIVISIONS = 28;
 
     // Dense sampled track ring
     private static final int SEG_COUNT;
@@ -208,6 +217,9 @@ public final class NurburgringGpTrack {
     private static final float[] RIGHT_RUNOFF;
     private static final boolean[] LEFT_GRAVEL;
     private static final boolean[] RIGHT_GRAVEL;
+    private static final boolean[] LEFT_SAUSAGE;
+    private static final boolean[] RIGHT_SAUSAGE;
+    private static final float[] BRAKING_RUBBER; // 0..1 heavy-braking rubber darkening on asphalt
     private static final float[] CURVATURE;      // signed 1/R (positive = right turn)
     private static final float[] RACING_OFFSET;  // ideal lateral offset from centerline
     private static final float[] TARGET_SPEED;   // AI cornering target speed (m/s)
@@ -256,6 +268,9 @@ public final class NurburgringGpTrack {
         RIGHT_RUNOFF = new float[SEG_COUNT];
         LEFT_GRAVEL = new boolean[SEG_COUNT];
         RIGHT_GRAVEL = new boolean[SEG_COUNT];
+        LEFT_SAUSAGE = new boolean[SEG_COUNT];
+        RIGHT_SAUSAGE = new boolean[SEG_COUNT];
+        BRAKING_RUBBER = new float[SEG_COUNT];
         CURVATURE = new float[SEG_COUNT];
         RACING_OFFSET = new float[SEG_COUNT];
         TARGET_SPEED = new float[SEG_COUNT];
@@ -287,6 +302,8 @@ public final class NurburgringGpTrack {
                 int g1 = Math.round(p1[9]), g2 = Math.round(p2[9]);
                 LEFT_GRAVEL[idx] = ((g1 & 1) != 0 && t < 0.75f) || ((g2 & 1) != 0 && t > 0.25f);
                 RIGHT_GRAVEL[idx] = ((g1 & 2) != 0 && t < 0.75f) || ((g2 & 2) != 0 && t > 0.25f);
+                LEFT_SAUSAGE[idx] = ((g1 & 4) != 0 && t < 0.65f) || ((g2 & 4) != 0 && t > 0.35f);
+                RIGHT_SAUSAGE[idx] = ((g1 & 8) != 0 && t < 0.65f) || ((g2 & 8) != 0 && t > 0.35f);
                 minX = Math.min(minX, x);
                 maxX = Math.max(maxX, x);
                 minZ = Math.min(minZ, z);
@@ -381,6 +398,12 @@ public final class NurburgringGpTrack {
                 if (allowed < TARGET_SPEED[i]) TARGET_SPEED[i] = allowed;
             }
         }
+        // Compute heavy braking rubber-darkening intensity from target speed deceleration
+        for (int i = 0; i < SEG_COUNT; i++) {
+            int ahead = (i + 3) % SEG_COUNT;
+            float dv = TARGET_SPEED[i] - TARGET_SPEED[ahead];
+            BRAKING_RUBBER[i] = clamp((dv - 1.2f) / 6.5f, 0f, 1f);
+        }
 
         MIN_X = minX - 70f;
         MAX_X = maxX + 70f;
@@ -429,13 +452,13 @@ public final class NurburgringGpTrack {
 
         // Build Pit Lane parallel to the Start/Finish straight on the inside (+X)
         float[][] pitCtrl = {
-                {  9f * SCALE_XZ,  305f * SCALE_XZ, 32.0f },
-                { 18f * SCALE_XZ,  245f * SCALE_XZ, 32.2f },
-                { 21f * SCALE_XZ,  140f * SCALE_XZ, 32.5f },
-                { 21f * SCALE_XZ,    0f * SCALE_XZ, 33.0f },
-                { 21f * SCALE_XZ, -145f * SCALE_XZ, 34.0f },
-                { 18f * SCALE_XZ, -250f * SCALE_XZ, 34.7f },
-                {  9f * SCALE_XZ, -312f * SCALE_XZ, 35.0f },
+                {  9f * SCALE_XZ,  285f * SCALE_XZ, 33.0f },
+                { 18f * SCALE_XZ,  230f * SCALE_XZ, 33.2f },
+                { 21f * SCALE_XZ,  135f * SCALE_XZ, 33.4f },
+                { 21f * SCALE_XZ,    0f * SCALE_XZ, 33.8f },
+                { 21f * SCALE_XZ, -145f * SCALE_XZ, 34.6f },
+                { 18f * SCALE_XZ, -240f * SCALE_XZ, 35.1f },
+                {  9f * SCALE_XZ, -295f * SCALE_XZ, 35.4f },
         };
         int pitSub = 10;
         int pitCount = (pitCtrl.length - 1) * pitSub + 1;
@@ -516,51 +539,91 @@ public final class NurburgringGpTrack {
             }
         }
 
-        // Key architectural landmarks around the GP track
-        int archSeg = segmentAtDistance(segmentDistanceForControl(18) + 45f);
-        int arenaStandSeg = segmentAtDistance(segmentDistanceForControl(11));
+        // Key architectural landmarks around the GP track (bridges, grandstands, pit complex, marshal posts)
+        int archSeg = segmentAtDistance(segmentDistanceForControl(18) + 55f);
+        int bilsteinSeg = segmentAtDistance(segmentDistanceForControl(32));
+        int arenaStandSeg = segmentAtDistance(segmentDistanceForControl(10));
+        int fordStandSeg = segmentAtDistance(segmentDistanceForControl(16));
         int dunlopStandSeg = segmentAtDistance(segmentDistanceForControl(21));
         int ngkStandSeg = segmentAtDistance(segmentDistanceForControl(35));
-        LANDMARKS = new Landmark[] {
-                // Start/Finish overhead gantry spanning main straight
+        int[] marshalSegs = {
+                segmentAtDistance(segmentDistanceForControl(5)),
+                segmentAtDistance(segmentDistanceForControl(9)),
+                segmentAtDistance(segmentDistanceForControl(14)),
+                segmentAtDistance(segmentDistanceForControl(17)),
+                segmentAtDistance(segmentDistanceForControl(21)),
+                segmentAtDistance(segmentDistanceForControl(25)),
+                segmentAtDistance(segmentDistanceForControl(28)),
+                segmentAtDistance(segmentDistanceForControl(31)),
+                segmentAtDistance(segmentDistanceForControl(34)),
+                segmentAtDistance(segmentDistanceForControl(37))
+        };
+        Landmark[] baseLandmarks = new Landmark[] {
+                // Start/Finish overhead FIA timing gantry spanning main straight
                 new Landmark(Landmark.GANTRY, 0f, PY[START_FINISH_SEG], 0f, 0f,
-                        19.5f, 3.4f, 6.8f),
+                        20.5f, 3.8f, 7.2f),
                 // Main Pit Building (east side of pit lane)
-                new Landmark(Landmark.PIT_BUILDING, 38f * SCALE_XZ, 33.0f, 0f, 0f,
-                        18f, 230f, 11.5f),
+                new Landmark(Landmark.PIT_BUILDING, 38f * SCALE_XZ, 33.8f, 0f, 0f,
+                        20f, 250f, 12.5f),
                 // Race Control Tower beside pit building
-                new Landmark(Landmark.RACE_CONTROL, 36f * SCALE_XZ, 33.0f, -135f * SCALE_XZ, 0f,
-                        15f, 15f, 21f),
+                new Landmark(Landmark.RACE_CONTROL, 36f * SCALE_XZ, 34.4f, -142f * SCALE_XZ, 0f,
+                        16f, 16f, 23f),
                 // Main Grandstand (west side of Start/Finish straight)
-                new Landmark(Landmark.GRANDSTAND, -26f * SCALE_XZ, 33.0f, -15f * SCALE_XZ, 0f,
-                        22f, 240f, 15f),
-                // T1 / Mercedes-Arena Grandstand
+                new Landmark(Landmark.GRANDSTAND, -26f * SCALE_XZ, 33.8f, -18f * SCALE_XZ, 0f,
+                        24f, 260f, 16f),
+                // Mercedes-Arena Stadium Grandstand
                 new Landmark(Landmark.GRANDSTAND,
-                        PX[arenaStandSeg] - NX[arenaStandSeg] * 34f,
+                        PX[arenaStandSeg] + NX[arenaStandSeg] * 38f,
                         PY[arenaStandSeg] + 1.5f,
-                        PZ[arenaStandSeg] - NZ[arenaStandSeg] * 34f,
-                        yawFromTangent(TX[arenaStandSeg], TZ[arenaStandSeg]),
-                        18f, 110f, 13f),
-                // Dunlop Footbridge / Arch over downhill approach
+                        PZ[arenaStandSeg] + NZ[arenaStandSeg] * 38f,
+                        yawFromTangent(TX[arenaStandSeg], TZ[arenaStandSeg]) + (float) Math.PI,
+                        20f, 120f, 14f),
+                // Ford-Kurve Grandstand
+                new Landmark(Landmark.GRANDSTAND,
+                        PX[fordStandSeg] - NX[fordStandSeg] * 38f,
+                        PY[fordStandSeg] + 2.0f,
+                        PZ[fordStandSeg] - NZ[fordStandSeg] * 38f,
+                        yawFromTangent(TX[fordStandSeg], TZ[fordStandSeg]),
+                        18f, 95f, 12.5f),
+                // Dunlop Footbridge / Arch over steep downhill approach
                 new Landmark(Landmark.DUNLOP_ARCH,
                         PX[archSeg], PY[archSeg], PZ[archSeg],
                         yawFromTangent(TX[archSeg], TZ[archSeg]),
-                        21f, 4.2f, 7.6f),
-                // Dunlop Hairpin Grandstand (outside)
+                        22f, 4.6f, 7.8f),
+                // Dunlop Hairpin Grandstand (outside valley bank)
                 new Landmark(Landmark.GRANDSTAND,
-                        PX[dunlopStandSeg] - NX[dunlopStandSeg] * 42f,
+                        PX[dunlopStandSeg] - NX[dunlopStandSeg] * 44f,
                         PY[dunlopStandSeg] + 2.5f,
-                        PZ[dunlopStandSeg] - NZ[dunlopStandSeg] * 42f,
+                        PZ[dunlopStandSeg] - NZ[dunlopStandSeg] * 44f,
                         yawFromTangent(TX[dunlopStandSeg], TZ[dunlopStandSeg]),
-                        18f, 95f, 12f),
+                        20f, 110f, 13f),
+                // Bilstein Bridge spanning the Back Straight
+                new Landmark(Landmark.BILSTEIN_BRIDGE,
+                        PX[bilsteinSeg], PY[bilsteinSeg], PZ[bilsteinSeg],
+                        yawFromTangent(TX[bilsteinSeg], TZ[bilsteinSeg]),
+                        22f, 4.2f, 7.6f),
                 // NGK Chicane Grandstand
                 new Landmark(Landmark.GRANDSTAND,
-                        PX[ngkStandSeg] - NX[ngkStandSeg] * 36f,
-                        PY[ngkStandSeg] + 1.0f,
-                        PZ[ngkStandSeg] - NZ[ngkStandSeg] * 36f,
+                        PX[ngkStandSeg] - NX[ngkStandSeg] * 38f,
+                        PY[ngkStandSeg] + 1.2f,
+                        PZ[ngkStandSeg] - NZ[ngkStandSeg] * 38f,
                         yawFromTangent(TX[ngkStandSeg], TZ[ngkStandSeg]),
-                        16f, 88f, 11.5f)
+                        18f, 95f, 12.5f)
         };
+        LANDMARKS = new Landmark[baseLandmarks.length + marshalSegs.length];
+        System.arraycopy(baseLandmarks, 0, LANDMARKS, 0, baseLandmarks.length);
+        for (int m = 0; m < marshalSegs.length; m++) {
+            int seg = marshalSegs[m];
+            float side = (m % 2 == 0) ? -1f : 1f;
+            float off = (side < 0f ? segmentBarrierLeft(seg) : segmentBarrierRight(seg)) + 3.2f;
+            float mx = PX[seg] + NX[seg] * side * off;
+            float mz = PZ[seg] + NZ[seg] * side * off;
+            float my = PY[seg] - clamp(side * off, -(HALF_W[seg] + 3.5f), HALF_W[seg] + 3.5f)
+                    * (float) Math.sin(BANKING[seg]);
+            LANDMARKS[baseLandmarks.length + m] = new Landmark(
+                    Landmark.MARSHAL_POST, mx, my, mz,
+                    yawFromTangent(TX[seg], TZ[seg]), 2.6f, 2.6f, 3.2f);
+        }
 
         // Procedural Eifel forest pine trees outside barriers & landmarks
         Query treeQuery = new Query();
@@ -626,6 +689,9 @@ public final class NurburgringGpTrack {
     public static float segmentRightRunoff(int i) { return RIGHT_RUNOFF[wrapSeg(i)]; }
     public static boolean segmentLeftGravel(int i) { return LEFT_GRAVEL[wrapSeg(i)]; }
     public static boolean segmentRightGravel(int i) { return RIGHT_GRAVEL[wrapSeg(i)]; }
+    public static boolean segmentLeftSausage(int i) { return LEFT_SAUSAGE[wrapSeg(i)]; }
+    public static boolean segmentRightSausage(int i) { return RIGHT_SAUSAGE[wrapSeg(i)]; }
+    public static float segmentBrakingRubber(int i) { return BRAKING_RUBBER[wrapSeg(i)]; }
     public static float segmentDistance(int i) { return CUM_S[wrapSeg(i)]; }
     public static float segmentRacingOffset(int i) { return RACING_OFFSET[wrapSeg(i)]; }
     public static float segmentTargetSpeed(int i) { return TARGET_SPEED[wrapSeg(i)]; }
@@ -977,8 +1043,8 @@ public final class NurburgringGpTrack {
         }
 
         // 2. Outer pit lane wall (along pit boxes / pit building side)
-        if (x > PIT_WALL_X + 1.5f && x < OUTER_PIT_WALL_X + 14f
-                && z > -315f * SCALE_XZ && z < 305f * SCALE_XZ) {
+        boolean inPitOpen = isPitOpenZone(scratch.centerX, scratch.centerZ);
+        if (inPitOpen && x > PIT_WALL_X + 1.5f && x < OUTER_PIT_WALL_X + 14f) {
             float pen = (x + radius) - OUTER_PIT_WALL_X;
             if (pen > 0f) {
                 outNxNzPen[0] = -1f;
@@ -990,7 +1056,6 @@ public final class NurburgringGpTrack {
         }
 
         // 3. Main track left & right Armco guardrails + red/white tire barriers
-        boolean inPitOpen = isPitOpenZone(scratch.centerX, scratch.centerZ);
         if (inPitOpen && scratch.signedOffset > 0f) return false;
 
         boolean onLeft = scratch.signedOffset < 0f;
