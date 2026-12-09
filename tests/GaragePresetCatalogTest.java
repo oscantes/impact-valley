@@ -7,6 +7,8 @@ public final class GaragePresetCatalogTest {
         VehicleSetup setup = new VehicleSetup(230, 250, true, false, true);
         setup.setWheelOffsetMm(0, -70);
         setup.setWheelOffsetMm(1, -60);
+        setup.setRideHeightMm(0, -50);
+        setup.setRideHeightMm(1, -40);
         int[] stages = new int[VehicleUpgradeCatalog.PART_COUNT];
         stages[5] = 4;
         stages[3] = 3;
@@ -16,6 +18,8 @@ public final class GaragePresetCatalogTest {
         check(saved.upgrades[5] == 4, "saving must copy the upgrade array");
         check(saved.frontWheelOffsetMm == -70 && saved.rearWheelOffsetMm == -60,
                 "saving must preserve front and rear wheel offsets");
+        check(saved.frontRideHeightMm == -50 && saved.rearRideHeightMm == -40,
+                "saving must preserve front and rear ride heights");
         saved.upgrades[5] = 1;
         check(catalog.get(2, 1).upgrades[5] == 4,
                 "UI snapshots must not mutate the saved tune");

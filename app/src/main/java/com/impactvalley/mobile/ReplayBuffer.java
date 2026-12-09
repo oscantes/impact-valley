@@ -38,6 +38,7 @@ public final class ReplayBuffer {
         public boolean brakeLight, manualGearbox;
         public int upgradeAero, upgradeTurbo, upgradeBrakes, upgradeTires, upgradeStructure;
         public int frontWheelOffsetMm, rearWheelOffsetMm;
+        public int frontRideHeightMm, rearRideHeightMm;
         public final float[] suspension = new float[4];
         public final float[] wheelSpin = new float[4];
         public final float[] wheelAngularSpeed = new float[4];
@@ -278,6 +279,8 @@ public final class ReplayBuffer {
         out.upgradeStructure = car.upgradeStructure;
         out.frontWheelOffsetMm = car.frontWheelOffsetMm;
         out.rearWheelOffsetMm = car.rearWheelOffsetMm;
+        out.frontRideHeightMm = car.frontRideHeightMm;
+        out.rearRideHeightMm = car.rearRideHeightMm;
         System.arraycopy(car.suspension, 0, out.suspension, 0, 4);
         System.arraycopy(car.wheelSpin, 0, out.wheelSpin, 0, 4);
         System.arraycopy(car.wheelAngularSpeed, 0, out.wheelAngularSpeed, 0, 4);
@@ -466,6 +469,8 @@ public final class ReplayBuffer {
         to.upgradeStructure = from.upgradeStructure;
         to.frontWheelOffsetMm = from.frontWheelOffsetMm;
         to.rearWheelOffsetMm = from.rearWheelOffsetMm;
+        to.frontRideHeightMm = from.frontRideHeightMm;
+        to.rearRideHeightMm = from.rearRideHeightMm;
         to.damageEventCount = from.damageEventCount;
         to.damageEventRevision = from.damageEventRevision;
         to.trafficCount = from.trafficCount;

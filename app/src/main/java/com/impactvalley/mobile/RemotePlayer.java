@@ -32,6 +32,7 @@ public final class RemotePlayer {
     public int paintIndex;
     public int detachedMask;
     public int frontWheelOffsetMm, rearWheelOffsetMm;
+    public int frontRideHeightMm, rearRideHeightMm;
     public float damage;
     public boolean brakeLight;
     public boolean headlights;
@@ -75,6 +76,8 @@ public final class RemotePlayer {
         detachedMask = 0;
         frontWheelOffsetMm = 0;
         rearWheelOffsetMm = 0;
+        frontRideHeightMm = 0;
+        rearRideHeightMm = 0;
         damage = 0f;
         brakeLight = false;
         headlights = false;
@@ -176,6 +179,31 @@ public final class RemotePlayer {
                                   float nengineTemp, int npackedRegionDamage,
                                   int nturboLevel, int nimpactSeq,
                                   int nfrontWheelOffsetMm, int nrearWheelOffsetMm) {
+        applyNetworkState(peerId, playerName,
+                nx, ny, nz, nvx, nvy, nvz,
+                nyaw, npitch, nroll, nsteer, nspeedKmh,
+                nvehicleType, npaintIndex, ndetachedMask, ndamage,
+                nbrakeLight, nheadlights, nhornActive, nengineRunning,
+                nrpm, nthrottle, nturboSpool, ntireSlip,
+                nengineTemp, npackedRegionDamage, nturboLevel, nimpactSeq,
+                nfrontWheelOffsetMm, nrearWheelOffsetMm, 0, 0);
+    }
+
+    public void applyNetworkState(String peerId, String playerName,
+                                  float nx, float ny, float nz,
+                                  float nvx, float nvy, float nvz,
+                                  float nyaw, float npitch, float nroll,
+                                  float nsteer, float nspeedKmh,
+                                  int nvehicleType, int npaintIndex,
+                                  int ndetachedMask, float ndamage,
+                                  boolean nbrakeLight, boolean nheadlights,
+                                  boolean nhornActive, boolean nengineRunning,
+                                  float nrpm, float nthrottle,
+                                  float nturboSpool, float ntireSlip,
+                                  float nengineTemp, int npackedRegionDamage,
+                                  int nturboLevel, int nimpactSeq,
+                                  int nfrontWheelOffsetMm, int nrearWheelOffsetMm,
+                                  int nfrontRideHeightMm, int nrearRideHeightMm) {
         boolean firstPacket = !active || !peerId.equals(this.id);
         float prevDamage = this.damage;
         int prevImpactSeq = this.impactSeq;
@@ -198,6 +226,8 @@ public final class RemotePlayer {
         this.detachedMask = ndetachedMask;
         this.frontWheelOffsetMm = VehicleSetup.normalizeWheelOffsetMm(nfrontWheelOffsetMm);
         this.rearWheelOffsetMm = VehicleSetup.normalizeWheelOffsetMm(nrearWheelOffsetMm);
+        this.frontRideHeightMm = VehicleSetup.normalizeRideHeightMm(nfrontRideHeightMm);
+        this.rearRideHeightMm = VehicleSetup.normalizeRideHeightMm(nrearRideHeightMm);
         this.damage = Math.max(0f, Math.min(1f, ndamage));
         this.brakeLight = nbrakeLight;
         this.headlights = nheadlights;

@@ -363,6 +363,8 @@ public final class Simulation {
         public float maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
         public int frontWheelOffsetMm = VehicleSetup.STOCK_WHEEL_OFFSET_MM;
         public int rearWheelOffsetMm = VehicleSetup.STOCK_WHEEL_OFFSET_MM;
+        public int frontRideHeightMm = VehicleSetup.STOCK_RIDE_HEIGHT_MM;
+        public int rearRideHeightMm = VehicleSetup.STOCK_RIDE_HEIGHT_MM;
         /** 0 = direct full-lock steering at all speeds; 1 = maximum grip-limited speed damping. */
         public float speedSensitiveSteering = 1f;
         /** True when the handbrake was pulled while standing still to hold the car parked. */
@@ -1644,9 +1646,12 @@ public final class Simulation {
                 - car.yawRate * (240f + speed * 8f + Math.abs(car.yawRate) * speed * 42f);
         float pitchTorque = aeroLoads.pitchTorque - car.pitchRate * 250f;
         float rollTorque = aeroLoads.rollTorque - car.rollRate * 260f;
+        syncStrutRideHeight(car);
         int rollStyle = VehicleCatalog.styleOf(car.vehicleType);
-        float rollArm = rollStyle == VehicleCatalog.STYLE_COUPE ? 0.33f
-                : rollStyle == VehicleCatalog.STYLE_UTILITY ? 0.48f : 0.39f;
+        float avgRideM = (car.struts.rideHeightOffsetM[0] + car.struts.rideHeightOffsetM[2]) * 0.5f;
+        float rollArm = clamp((rollStyle == VehicleCatalog.STYLE_COUPE ? 0.33f
+                : rollStyle == VehicleCatalog.STYLE_UTILITY ? 0.48f : 0.39f) + avgRideM * 0.50f,
+                0.22f, 0.60f);
 
         float cosRoll = (float) Math.cos(car.roll), sinRoll = (float) Math.sin(car.roll);
         float cosPitch = (float) Math.cos(car.pitch), sinPitch = (float) Math.sin(car.pitch);
@@ -3047,6 +3052,67 @@ public final class Simulation {
         part.yawRate = clamp(contactX * 2.4f + (front ? .7f : -.7f), -5f, 5f);
         part.pitchRate = (front ? 1f : -1f) * clamp(1.5f + impactSpeed * .045f, 1.5f, 4f);
         part.rollRate = clamp(contactX * 3.2f, -4f, 4f);
+    }
+
+    static void syncStrutRideHeight(Car car) {
+        if (car == null) return;
+        float frontM = clamp(car.frontRideHeightMm * 0.001f,
+                VehicleSetup.MIN_RIDE_HEIGHT_MM * 0.001f,
+                VehicleSetup.MAX_RIDE_HEIGHT_MM * 0.001f);
+        float rearM = clamp(car.rearRideHeightMm * 0.001f,
+                VehicleSetup.MIN_RIDE_HEIGHT_MM * 0.001f,
+                VehicleSetup.MAX_RIDE_HEIGHT_MM * 0.001f);
+        car.struts.rideHeightOffsetM[0] = frontM;
+        car.struts.rideHeightOffsetM[1] = frontM;
+        car.struts.rideHeightOffsetM[2] = rearM;
+        car.struts.rideHeightOffsetM[3] = rearM;
+    }
+
+    /** Computes static resting chassis height, rake, and strut compression on the current surface. */
+    public void settleStaticSuspension() {
+        syncStrutRideHeight(car);
+        VehicleSpec spec = vehicleSpec();
+        int upgrade = upgradeLevel(car.upgradeSuspension);
+        float springBase = 33000f * clamp(spec.spring, 0.5f, 2f) * (1f + 0.06f * upgrade);
+        float staticDeflection = (spec.mass * GRAVITY * 0.25f) / springBase;
+        float span = SuspensionModel.MAX_LENGTH_M - SuspensionModel.MIN_LENGTH_M;
+        float frontStrut = clamp(SuspensionModel.REST_LENGTH_M + car.struts.rideHeightOffsetM[0]
+                - staticDeflection, SuspensionModel.MIN_LENGTH_M, SuspensionModel.MAX_LENGTH_M);
+        float rearStrut = clamp(SuspensionModel.REST_LENGTH_M + car.struts.rideHeightOffsetM[2]
+                - staticDeflection, SuspensionModel.MIN_LENGTH_M, SuspensionModel.MAX_LENGTH_M);
+        float ground = RoadNetwork.drivingSurfaceHeight(car.x, car.z, car.y, simTrackQuery);
+        car.y = ground + 0.5f * (frontStrut + rearStrut) + 0.25f + WHEEL_RADIUS;
+        car.pitch = wrapAngle((frontStrut - rearStrut) / 2.93f);
+        car.roll = 0f;
+        for (int i = 0; i < 4; i++) {
+            float strut = i < 2 ? frontStrut : rearStrut;
+            car.struts.strutLengthM[i] = strut;
+            float comp = clamp((SuspensionModel.MAX_LENGTH_M - strut) / span, 0f, 1f);
+            car.struts.compression[i] = comp;
+            car.suspension[i] = comp;
+        }
+        car.invalidateRenderPrev();
+    }
+
+    /** Updates paused vehicle height, rake, and strut compression immediately after a ride-height edit. */
+    public void previewRideHeightDelta(int prevFrontMm, int prevRearMm) {
+        syncStrutRideHeight(car);
+        float dFront = (car.frontRideHeightMm - prevFrontMm) * 0.001f;
+        float dRear = (car.rearRideHeightMm - prevRearMm) * 0.001f;
+        if (Math.abs(dFront) < 1e-6f && Math.abs(dRear) < 1e-6f) return;
+        float span = SuspensionModel.MAX_LENGTH_M - SuspensionModel.MIN_LENGTH_M;
+        car.y += 0.5f * (dFront + dRear);
+        car.pitch = wrapAngle(car.pitch + (dFront - dRear) / 2.93f);
+        for (int i = 0; i < 4; i++) {
+            float delta = i < 2 ? dFront : dRear;
+            float nextStrut = clamp(car.struts.strutLengthM[i] + delta,
+                    SuspensionModel.MIN_LENGTH_M, SuspensionModel.MAX_LENGTH_M);
+            car.struts.strutLengthM[i] = nextStrut;
+            float comp = clamp((SuspensionModel.MAX_LENGTH_M - nextStrut) / span, 0f, 1f);
+            car.struts.compression[i] = comp;
+            car.suspension[i] = comp;
+        }
+        car.invalidateRenderPrev();
     }
 
     static float wheelLocalX(Car car, int wheel) {

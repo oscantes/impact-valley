@@ -29,8 +29,8 @@
   var hostConn = null;
   // Roster for UI (excludes self? includes all players with isSelf flag)
   var roster = [];
-  // Reusable Float32Array to avoid per-packet GC in hot 25Hz path (26 floats, backward-compatible with 24/16)
-  var STATE_LEN = 26;
+  // Reusable Float32Array to avoid per-packet GC in hot 25Hz path (28 floats, backward-compatible with 26/24/16)
+  var STATE_LEN = 28;
   var rxBuffer = new Float32Array(STATE_LEN);
   var rxBufferLegacy = new Float32Array(16);
 

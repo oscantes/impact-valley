@@ -32,6 +32,11 @@ final class VehicleSetup {
     static final int WHEEL_OFFSET_STEP_MM = 10;
     static final int STOCK_WHEEL_OFFSET_MM = 0;
 
+    static final int MIN_RIDE_HEIGHT_MM = -80;
+    static final int MAX_RIDE_HEIGHT_MM = 80;
+    static final int RIDE_HEIGHT_STEP_MM = 10;
+    static final int STOCK_RIDE_HEIGHT_MM = 0;
+
     int frontColdPressureKpa;
     int rearColdPressureKpa;
     int brakeBiasFrontPct;
@@ -40,6 +45,8 @@ final class VehicleSetup {
     int maxSteerAngleDeg;
     int frontWheelOffsetMm;
     int rearWheelOffsetMm;
+    int frontRideHeightMm;
+    int rearRideHeightMm;
     boolean absEnabled;
     boolean tractionControlEnabled;
     boolean stabilityControlEnabled;
@@ -50,6 +57,7 @@ final class VehicleSetup {
         this(frontPressureKpa, rearPressureKpa,
                 STOCK_BRAKE_BIAS_PCT, STOCK_LSD_LOCK_PCT, STOCK_ARB_BALANCE_PCT,
                 STOCK_STEER_ANGLE_DEG, STOCK_WHEEL_OFFSET_MM, STOCK_WHEEL_OFFSET_MM,
+                STOCK_RIDE_HEIGHT_MM, STOCK_RIDE_HEIGHT_MM,
                 absEnabled, tractionControlEnabled, stabilityControlEnabled);
     }
 
@@ -60,6 +68,7 @@ final class VehicleSetup {
         this(frontPressureKpa, rearPressureKpa,
                 brakeBiasFrontPct, lsdLockPct, arbBalancePct,
                 STOCK_STEER_ANGLE_DEG, STOCK_WHEEL_OFFSET_MM, STOCK_WHEEL_OFFSET_MM,
+                STOCK_RIDE_HEIGHT_MM, STOCK_RIDE_HEIGHT_MM,
                 absEnabled, tractionControlEnabled, stabilityControlEnabled);
     }
 
@@ -71,12 +80,26 @@ final class VehicleSetup {
         this(frontPressureKpa, rearPressureKpa,
                 brakeBiasFrontPct, lsdLockPct, arbBalancePct,
                 maxSteerAngleDeg, STOCK_WHEEL_OFFSET_MM, STOCK_WHEEL_OFFSET_MM,
+                STOCK_RIDE_HEIGHT_MM, STOCK_RIDE_HEIGHT_MM,
                 absEnabled, tractionControlEnabled, stabilityControlEnabled);
     }
 
     VehicleSetup(int frontPressureKpa, int rearPressureKpa,
                  int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
                  int maxSteerAngleDeg, int frontWheelOffsetMm, int rearWheelOffsetMm,
+                 boolean absEnabled, boolean tractionControlEnabled,
+                 boolean stabilityControlEnabled) {
+        this(frontPressureKpa, rearPressureKpa,
+                brakeBiasFrontPct, lsdLockPct, arbBalancePct,
+                maxSteerAngleDeg, frontWheelOffsetMm, rearWheelOffsetMm,
+                STOCK_RIDE_HEIGHT_MM, STOCK_RIDE_HEIGHT_MM,
+                absEnabled, tractionControlEnabled, stabilityControlEnabled);
+    }
+
+    VehicleSetup(int frontPressureKpa, int rearPressureKpa,
+                 int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+                 int maxSteerAngleDeg, int frontWheelOffsetMm, int rearWheelOffsetMm,
+                 int frontRideHeightMm, int rearRideHeightMm,
                  boolean absEnabled, boolean tractionControlEnabled,
                  boolean stabilityControlEnabled) {
         frontColdPressureKpa = normalizePressure(frontPressureKpa);
@@ -87,6 +110,8 @@ final class VehicleSetup {
         this.maxSteerAngleDeg = normalizeSteerAngle(maxSteerAngleDeg);
         this.frontWheelOffsetMm = normalizeWheelOffsetMm(frontWheelOffsetMm);
         this.rearWheelOffsetMm = normalizeWheelOffsetMm(rearWheelOffsetMm);
+        this.frontRideHeightMm = normalizeRideHeightMm(frontRideHeightMm);
+        this.rearRideHeightMm = normalizeRideHeightMm(rearRideHeightMm);
         this.absEnabled = absEnabled;
         this.tractionControlEnabled = tractionControlEnabled;
         this.stabilityControlEnabled = stabilityControlEnabled;
@@ -128,6 +153,14 @@ final class VehicleSetup {
         return offset;
     }
 
+    int setRideHeightMm(int axle, int requestedMm) {
+        int height = normalizeRideHeightMm(requestedMm);
+        if (axle == 0) frontRideHeightMm = height;
+        else if (axle == 1) rearRideHeightMm = height;
+        else throw new IllegalArgumentException("axle must be front or rear");
+        return height;
+    }
+
     void resetHandlingToStock() {
         frontColdPressureKpa = STOCK_PRESSURE_KPA;
         rearColdPressureKpa = STOCK_PRESSURE_KPA;
@@ -137,6 +170,8 @@ final class VehicleSetup {
         maxSteerAngleDeg = STOCK_STEER_ANGLE_DEG;
         frontWheelOffsetMm = STOCK_WHEEL_OFFSET_MM;
         rearWheelOffsetMm = STOCK_WHEEL_OFFSET_MM;
+        frontRideHeightMm = STOCK_RIDE_HEIGHT_MM;
+        rearRideHeightMm = STOCK_RIDE_HEIGHT_MM;
     }
 
     void apply(Simulation.Car car) {
@@ -153,6 +188,9 @@ final class VehicleSetup {
         car.maxSteerAngleDeg = maxSteerAngleDeg;
         car.frontWheelOffsetMm = frontWheelOffsetMm;
         car.rearWheelOffsetMm = rearWheelOffsetMm;
+        car.frontRideHeightMm = frontRideHeightMm;
+        car.rearRideHeightMm = rearRideHeightMm;
+        Simulation.syncStrutRideHeight(car);
     }
 
     void applyPressure(Simulation.Car car, int axle) {
@@ -230,5 +268,13 @@ final class VehicleSetup {
         return MIN_WHEEL_OFFSET_MM + Math.round(
                 (bounded - MIN_WHEEL_OFFSET_MM) / (float) WHEEL_OFFSET_STEP_MM)
                 * WHEEL_OFFSET_STEP_MM;
+    }
+
+    static int normalizeRideHeightMm(int requestedMm) {
+        int bounded = Math.max(MIN_RIDE_HEIGHT_MM,
+                Math.min(MAX_RIDE_HEIGHT_MM, requestedMm));
+        return MIN_RIDE_HEIGHT_MM + Math.round(
+                (bounded - MIN_RIDE_HEIGHT_MM) / (float) RIDE_HEIGHT_STEP_MM)
+                * RIDE_HEIGHT_STEP_MM;
     }
 }

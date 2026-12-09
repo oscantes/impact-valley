@@ -40,6 +40,8 @@ final class SuspensionModel {
         final float[] springHealth = new float[WHEEL_COUNT];
         final float[] damperHealth = new float[WHEEL_COUNT];
         final float[] rideHeightLossM = new float[WHEEL_COUNT];
+        /** Driver-tuned ride height offset in metres (negative lowers, positive lifts). */
+        final float[] rideHeightOffsetM = new float[WHEEL_COUNT];
 
         private final float[] previousRoadHeightM = new float[WHEEL_COUNT];
         private final boolean[] hasRoadSample = new boolean[WHEEL_COUNT];
@@ -49,7 +51,7 @@ final class SuspensionModel {
         /** Full respawn: clear input history so a teleport creates no road kick. */
         void reset() {
             for (int i = 0; i < WHEEL_COUNT; i++) {
-                strutLengthM[i] = REST_LENGTH_M;
+                strutLengthM[i] = REST_LENGTH_M + rideHeightOffsetM[i];
                 mountVerticalSpeedMps[i] = 0f;
                 roadHeightM[i] = 0f;
                 wheelDamage[i] = 0f;
@@ -131,7 +133,9 @@ final class SuspensionModel {
                     * (1f - .43f * hitDamage);
             float damper = damperBase * state.damperHealth[i]
                     * (1f - .48f * hitDamage);
-            float effectiveRest = REST_LENGTH_M - state.rideHeightLossM[i];
+            float effectiveRest = REST_LENGTH_M
+                    + clamp(finite(state.rideHeightOffsetM[i], 0f), -0.10f, 0.10f)
+                    - state.rideHeightLossM[i];
             float springForce = spring * (effectiveRest - length);
             float stopDeflection = Math.max(0f, BUMP_STOP_START_M - length);
             float stopForce = stopDeflection * (84000f + 180000f * stopDeflection);

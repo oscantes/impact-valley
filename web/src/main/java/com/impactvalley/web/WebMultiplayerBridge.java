@@ -14,7 +14,7 @@ public final class WebMultiplayerBridge {
     private static final double WEATHER_INTERVAL_MS = 2000.0;
 
     private final GameController controller;
-    private final float[] statePacket = new float[26];
+    private final float[] statePacket = new float[28];
     private double lastStateSentMs;
     private double lastWeatherSentMs;
     private int lastSentBumpSeq;
@@ -102,6 +102,8 @@ public final class WebMultiplayerBridge {
             statePacket[23] = car.damageEventSeq & 0x7fffff;
             statePacket[24] = car.frontWheelOffsetMm;
             statePacket[25] = car.rearWheelOffsetMm;
+            statePacket[26] = car.frontRideHeightMm;
+            statePacket[27] = car.rearRideHeightMm;
             jsSendState(Float32Array.fromJavaArray(statePacket));
 
             if (sim.lastRemoteBump.sequence != lastSentBumpSeq) {
@@ -160,7 +162,9 @@ public final class WebMultiplayerBridge {
                     pkt.get(20), Math.round(pkt.get(21)),
                     Math.round(pkt.get(22)), Math.round(pkt.get(23)),
                     pkt.getLength() >= 26 ? Math.round(pkt.get(24)) : 0,
-                    pkt.getLength() >= 26 ? Math.round(pkt.get(25)) : 0);
+                    pkt.getLength() >= 26 ? Math.round(pkt.get(25)) : 0,
+                    pkt.getLength() >= 28 ? Math.round(pkt.get(26)) : 0,
+                    pkt.getLength() >= 28 ? Math.round(pkt.get(27)) : 0);
         } else {
             controller.applyRemotePlayerState(
                     slot, peerId, name,

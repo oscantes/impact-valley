@@ -196,6 +196,10 @@ public final class GameController implements HudOverlay.Actions {
                         VehicleSetup.STOCK_WHEEL_OFFSET_MM),
                 preferences.getInt("rear_wheel_offset_mm_" + savedVehicleType,
                         VehicleSetup.STOCK_WHEEL_OFFSET_MM),
+                preferences.getInt("front_ride_height_mm_" + savedVehicleType,
+                        VehicleSetup.STOCK_RIDE_HEIGHT_MM),
+                preferences.getInt("rear_ride_height_mm_" + savedVehicleType,
+                        VehicleSetup.STOCK_RIDE_HEIGHT_MM),
                 preferences.getBoolean("abs_enabled", true),
                 preferences.getBoolean("traction_control_enabled", true),
                 preferences.getBoolean("stability_control_enabled", true));
@@ -207,6 +211,8 @@ public final class GameController implements HudOverlay.Actions {
                 vehicleSetup.maxSteerAngleDeg,
                 vehicleSetup.frontWheelOffsetMm,
                 vehicleSetup.rearWheelOffsetMm,
+                vehicleSetup.frontRideHeightMm,
+                vehicleSetup.rearRideHeightMm,
                 vehicleSetup.absEnabled,
                 vehicleSetup.tractionControlEnabled,
                 vehicleSetup.stabilityControlEnabled);
@@ -300,6 +306,7 @@ public final class GameController implements HudOverlay.Actions {
         }
         synchronized (simulation) {
             upgradeCatalog.applyTo(savedVehicleType, simulation.car);
+            simulation.settleStaticSuspension();
         }
         overlay.setUpgradeLevels(upgradeCatalog.stagesFor(savedVehicleType));
         replay = new ReplayBuffer(simulation);
@@ -340,6 +347,8 @@ public final class GameController implements HudOverlay.Actions {
                         preferences.getInt(key + "max_steer_angle", VehicleSetup.STOCK_STEER_ANGLE_DEG),
                         preferences.getInt(key + "front_offset_mm", VehicleSetup.STOCK_WHEEL_OFFSET_MM),
                         preferences.getInt(key + "rear_offset_mm", VehicleSetup.STOCK_WHEEL_OFFSET_MM),
+                        preferences.getInt(key + "front_ride_mm", VehicleSetup.STOCK_RIDE_HEIGHT_MM),
+                        preferences.getInt(key + "rear_ride_mm", VehicleSetup.STOCK_RIDE_HEIGHT_MM),
                         preferences.getBoolean(key + "abs", true),
                         preferences.getBoolean(key + "tc", true),
                         preferences.getBoolean(key + "esc", true),
@@ -366,6 +375,8 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt(key + "max_steer_angle", preset.maxSteerAngleDeg);
         preferences.putInt(key + "front_offset_mm", preset.frontWheelOffsetMm);
         preferences.putInt(key + "rear_offset_mm", preset.rearWheelOffsetMm);
+        preferences.putInt(key + "front_ride_mm", preset.frontRideHeightMm);
+        preferences.putInt(key + "rear_ride_mm", preset.rearRideHeightMm);
         preferences.putBoolean(key + "abs", preset.abs);
         preferences.putBoolean(key + "tc", preset.tractionControl);
         preferences.putBoolean(key + "esc", preset.stabilityControl);
@@ -802,14 +813,15 @@ public final class GameController implements HudOverlay.Actions {
 
     public boolean isSceneRendering() {
         return overlay.isDriving() || overlay.isReplaying()
-                || overlay.isPausedView() || overlay.isInGameMenu() || overlay.isHudEditing();
+                || overlay.isPausedView() || overlay.isInGameMenu()
+                || overlay.isHudEditing() || overlay.isOnSetup();
     }
 
     public void tick(long frameTimeNanos) {
         if (!active) return;
         boolean simulateWorld = overlay.isDriving()
-                || (multiplayerActive && overlay.isInGameMenu());
-        boolean renderScene = simulateWorld || overlay.isReplaying();
+                || (multiplayerActive && (overlay.isInGameMenu() || overlay.isOnSetup()));
+        boolean renderScene = simulateWorld || overlay.isReplaying() || overlay.isOnSetup();
         if (renderScene != sceneRendering) {
             host.onSceneRenderingChanged(renderScene);
             if (renderScene) host.requestRender();
@@ -864,8 +876,14 @@ public final class GameController implements HudOverlay.Actions {
             float flySpeed = keyFreeCamFast ? 48f : keyFreeCamSlow ? 5.5f : 16f;
             renderer.stepFreeCamera(fwd, right, up, flySpeed, frameDt);
         } else if (frameDt > 0f
-                && (overlay.isDriving() || overlay.isReplaying() || overlay.isPausedView())
+                && (overlay.isDriving() || overlay.isReplaying()
+                        || overlay.isPausedView() || overlay.isOnSetup())
                 && (Math.abs(gpOrbitX) > 0.001f || Math.abs(gpOrbitY) > 0.001f)) {
+            if (overlay.isOnSetup()) {
+                renderer.adjustSetupCameraOrbit(gpOrbitX * 2.2f * frameDt,
+                        gpOrbitY * 1.6f * frameDt);
+                host.requestRender();
+            } else {
             int camMode = renderer.cameraMode;
             // Third-person cameras orbit the eye around the car (negative orbitYaw
             // turns the view right, negative orbitPitch lowers the eye to look up),
@@ -895,6 +913,7 @@ public final class GameController implements HudOverlay.Actions {
             renderer.orbitPitch = clamp(renderer.orbitPitch + pitchSign * gpOrbitY * 1.6f * frameDt,
                     minPitch, maxPitch);
             if (overlay.isPausedView()) host.requestRender();
+            }
         }
         if (frameDt > 0f && overlay.isDriving()
                 && !renderer.isFreeCameraActive() && !rewindingActive) {
@@ -932,7 +951,7 @@ public final class GameController implements HudOverlay.Actions {
             }
             int steps = 0;
             while (!rewindingActive && accumulator >= FIXED_STEP && steps < 6) {
-                if (renderer.isFreeCameraActive() || overlay.isInGameMenu()) {
+                if (renderer.isFreeCameraActive() || overlay.isInGameMenu() || overlay.isOnSetup()) {
                     controls.steer = 0f;
                     controls.throttle = 0f;
                     controls.brake = 0f;
@@ -1161,6 +1180,35 @@ public final class GameController implements HudOverlay.Actions {
             return true;
         }
         if (!overlay.isDriving()) {
+            if (overlay.isOnSetup()) {
+                int action = bindings.actionForKey(code);
+                if (action == ControlBindings.ACT_FOV_DOWN || "BracketLeft".equals(code)) {
+                    applyFovDelta(-2f, true); return true;
+                }
+                if (action == ControlBindings.ACT_FOV_UP || "BracketRight".equals(code)) {
+                    applyFovDelta(2f, true); return true;
+                }
+                if (action == ControlBindings.ACT_RESET_VIEW || "KeyV".equals(code)) {
+                    if (!isRepeat) renderer.resetSetupCamera();
+                    return true;
+                }
+                if ("ArrowUp".equals(code)) { overlay.onMenuGamepadDirection(0, -1); return true; }
+                if ("ArrowDown".equals(code)) { overlay.onMenuGamepadDirection(0, 1); return true; }
+                if ("ArrowLeft".equals(code)) { overlay.onMenuGamepadDirection(-1, 0); return true; }
+                if ("ArrowRight".equals(code)) { overlay.onMenuGamepadDirection(1, 0); return true; }
+                if ("Enter".equals(code) || "Space".equals(code)) {
+                    if (!isRepeat) overlay.onMenuGamepadSelect();
+                    return true;
+                }
+                if ("KeyQ".equals(code)) {
+                    if (!isRepeat) overlay.onMenuGamepadShoulder(-1);
+                    return true;
+                }
+                if ("KeyE".equals(code)) {
+                    if (!isRepeat) overlay.onMenuGamepadShoulder(1);
+                    return true;
+                }
+            }
             if (overlay.isPausedView()) {
                 int action = bindings.actionForKey(code);
                 if (action == ControlBindings.ACT_FOV_DOWN || "BracketLeft".equals(code)) {
@@ -1357,6 +1405,7 @@ public final class GameController implements HudOverlay.Actions {
             simulation.reset();
             vehicleSetup.apply(simulation.car);
             positionAtSpawn(activeSpawnIndex);
+            simulation.settleStaticSuspension();
             simulation.randomizeTraffic(nextTrafficSeed());
             session.reset();
             challenges.abandon();
@@ -1722,10 +1771,12 @@ public final class GameController implements HudOverlay.Actions {
                     recordedAcceleration = recordedBraking = -1f;
                     recordedHandlingFinish = false;
                 }
+                simulation.settleStaticSuspension();
                 rewindBuffer.record(simulation.car, 0f);
             } else {
                 simulation.resetCarInPlace();
                 vehicleSetup.apply(simulation.car);
+                simulation.settleStaticSuspension();
             }
             replanRouteFromCar();
             replay.record(simulation, 0f);
@@ -1943,13 +1994,50 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     @Override
+    public void onFrontRideHeightChanged(int heightMm) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int prevFront = simulation.car.frontRideHeightMm;
+            int prevRear = simulation.car.rearRideHeightMm;
+            int height = vehicleSetup.setRideHeightMm(0, heightMm);
+            vehicleSetup.applyHandling(simulation.car);
+            if (!multiplayerActive) {
+                simulation.previewRideHeightDelta(prevFront, prevRear);
+            }
+            preferences.putInt("front_ride_height_mm_" + simulation.car.vehicleType, height);
+            preferences.flush();
+        }
+    }
+
+    @Override
+    public void onRearRideHeightChanged(int heightMm) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int prevFront = simulation.car.frontRideHeightMm;
+            int prevRear = simulation.car.rearRideHeightMm;
+            int height = vehicleSetup.setRideHeightMm(1, heightMm);
+            vehicleSetup.applyHandling(simulation.car);
+            if (!multiplayerActive) {
+                simulation.previewRideHeightDelta(prevFront, prevRear);
+            }
+            preferences.putInt("rear_ride_height_mm_" + simulation.car.vehicleType, height);
+            preferences.flush();
+        }
+    }
+
+    @Override
     public void onResetSetupHandlingRequested() {
         setActivePresetSlot(-1);
         int vehicleType;
         synchronized (simulation) {
             vehicleType = simulation.car.vehicleType;
+            int prevFront = simulation.car.frontRideHeightMm;
+            int prevRear = simulation.car.rearRideHeightMm;
             vehicleSetup.resetHandlingToStock();
             vehicleSetup.apply(simulation.car);
+            if (!multiplayerActive) {
+                simulation.previewRideHeightDelta(prevFront, prevRear);
+            }
         }
         preferences.putInt("front_cold_pressure_kpa", vehicleSetup.frontColdPressureKpa);
         preferences.putInt("rear_cold_pressure_kpa", vehicleSetup.rearColdPressureKpa);
@@ -1959,6 +2047,8 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("max_steer_angle_deg", vehicleSetup.maxSteerAngleDeg);
         preferences.putInt("front_wheel_offset_mm_" + vehicleType, vehicleSetup.frontWheelOffsetMm);
         preferences.putInt("rear_wheel_offset_mm_" + vehicleType, vehicleSetup.rearWheelOffsetMm);
+        preferences.putInt("front_ride_height_mm_" + vehicleType, vehicleSetup.frontRideHeightMm);
+        preferences.putInt("rear_ride_height_mm_" + vehicleType, vehicleSetup.rearRideHeightMm);
         preferences.flush();
     }
 
@@ -2371,10 +2461,17 @@ public final class GameController implements HudOverlay.Actions {
             vehicleSetup.maxSteerAngleDeg = preset.maxSteerAngleDeg;
             vehicleSetup.frontWheelOffsetMm = preset.frontWheelOffsetMm;
             vehicleSetup.rearWheelOffsetMm = preset.rearWheelOffsetMm;
+            int prevFront = simulation.car.frontRideHeightMm;
+            int prevRear = simulation.car.rearRideHeightMm;
+            vehicleSetup.frontRideHeightMm = preset.frontRideHeightMm;
+            vehicleSetup.rearRideHeightMm = preset.rearRideHeightMm;
             vehicleSetup.absEnabled = preset.abs;
             vehicleSetup.tractionControlEnabled = preset.tractionControl;
             vehicleSetup.stabilityControlEnabled = preset.stabilityControl;
             vehicleSetup.apply(simulation.car);
+            if (!multiplayerActive) {
+                simulation.previewRideHeightDelta(prevFront, prevRear);
+            }
             replay.clear();
             replay.record(simulation, 0f);
         }
@@ -2384,6 +2481,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setVehicleSetup(preset.frontPressureKpa, preset.rearPressureKpa,
                 preset.brakeBiasFrontPct, preset.lsdLockPct, preset.arbBalancePct,
                 preset.maxSteerAngleDeg, preset.frontWheelOffsetMm, preset.rearWheelOffsetMm,
+                preset.frontRideHeightMm, preset.rearRideHeightMm,
                 preset.abs, preset.tractionControl, preset.stabilityControl);
         preferences.putInt("paint", preset.paint);
         preferences.putInt("front_cold_pressure_kpa", preset.frontPressureKpa);
@@ -2394,6 +2492,8 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("max_steer_angle_deg", preset.maxSteerAngleDeg);
         preferences.putInt("front_wheel_offset_mm_" + vehicle, preset.frontWheelOffsetMm);
         preferences.putInt("rear_wheel_offset_mm_" + vehicle, preset.rearWheelOffsetMm);
+        preferences.putInt("front_ride_height_mm_" + vehicle, preset.frontRideHeightMm);
+        preferences.putInt("rear_ride_height_mm_" + vehicle, preset.rearRideHeightMm);
         preferences.putBoolean("abs_enabled", preset.abs);
         preferences.putBoolean("traction_control_enabled", preset.tractionControl);
         preferences.putBoolean("stability_control_enabled", preset.stabilityControl);
@@ -2415,6 +2515,10 @@ public final class GameController implements HudOverlay.Actions {
                     "front_wheel_offset_mm_" + vehicleType, VehicleSetup.STOCK_WHEEL_OFFSET_MM));
             vehicleSetup.setWheelOffsetMm(1, preferences.getInt(
                     "rear_wheel_offset_mm_" + vehicleType, VehicleSetup.STOCK_WHEEL_OFFSET_MM));
+            vehicleSetup.setRideHeightMm(0, preferences.getInt(
+                    "front_ride_height_mm_" + vehicleType, VehicleSetup.STOCK_RIDE_HEIGHT_MM));
+            vehicleSetup.setRideHeightMm(1, preferences.getInt(
+                    "rear_ride_height_mm_" + vehicleType, VehicleSetup.STOCK_RIDE_HEIGHT_MM));
             vehicleSetup.apply(simulation.car);
             if (challenges.selected >= 0) {
                 positionAtChallenge(challenges.selected);
@@ -2425,6 +2529,7 @@ public final class GameController implements HudOverlay.Actions {
             } else {
                 positionAtSpawn(activeSpawnIndex);
             }
+            simulation.settleStaticSuspension();
             replanRouteFromCar();
             replay.record(simulation, 0f);
             rewindBuffer.record(simulation.car, 0f);
@@ -2442,6 +2547,8 @@ public final class GameController implements HudOverlay.Actions {
                 vehicleSetup.maxSteerAngleDeg,
                 vehicleSetup.frontWheelOffsetMm,
                 vehicleSetup.rearWheelOffsetMm,
+                vehicleSetup.frontRideHeightMm,
+                vehicleSetup.rearRideHeightMm,
                 vehicleSetup.absEnabled,
                 vehicleSetup.tractionControlEnabled,
                 vehicleSetup.stabilityControlEnabled);
@@ -2604,6 +2711,29 @@ public final class GameController implements HudOverlay.Actions {
                                        float engineTemp, int packedRegionDamage,
                                        int turboLevel, int impactSeq,
                                        int frontWheelOffsetMm, int rearWheelOffsetMm) {
+        applyRemotePlayerState(slot, peerId, name, x, y, z, vx, vy, vz,
+                yaw, pitch, roll, steer, speedKmh, vehicleType, paintIndex,
+                detachedMask, damage, brakeLight, headlights, hornActive,
+                engineRunning, rpm, throttle, turboSpool, tireSlip,
+                engineTemp, packedRegionDamage, turboLevel, impactSeq,
+                frontWheelOffsetMm, rearWheelOffsetMm, 0, 0);
+    }
+
+    public void applyRemotePlayerState(int slot, String peerId, String name,
+                                       float x, float y, float z,
+                                       float vx, float vy, float vz,
+                                       float yaw, float pitch, float roll,
+                                       float steer, float speedKmh,
+                                       int vehicleType, int paintIndex,
+                                       int detachedMask, float damage,
+                                       boolean brakeLight, boolean headlights,
+                                       boolean hornActive, boolean engineRunning,
+                                       float rpm, float throttle,
+                                       float turboSpool, float tireSlip,
+                                       float engineTemp, int packedRegionDamage,
+                                       int turboLevel, int impactSeq,
+                                       int frontWheelOffsetMm, int rearWheelOffsetMm,
+                                       int frontRideHeightMm, int rearRideHeightMm) {
         if (slot < 0 || slot >= simulation.remotePlayers.length) return;
         synchronized (simulation) {
             simulation.remotePlayers[slot].applyNetworkState(
@@ -2613,7 +2743,8 @@ public final class GameController implements HudOverlay.Actions {
                     brakeLight, headlights, hornActive, engineRunning,
                     rpm, throttle, turboSpool, tireSlip,
                     engineTemp, packedRegionDamage, turboLevel, impactSeq,
-                    frontWheelOffsetMm, rearWheelOffsetMm);
+                    frontWheelOffsetMm, rearWheelOffsetMm,
+                    frontRideHeightMm, rearRideHeightMm);
         }
     }
 

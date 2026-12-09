@@ -19,6 +19,7 @@ public final class VehicleSetupTest {
         hardBrakingStaysStableAndCounterSteerCatchesDrift();
         fastSTurnWithoutBrakingStaysComposedAndSetupParametersTunePhysics();
         wheelOffsetClampsAppliesToPhysicsAndReducesRollWhenWidened();
+        rideHeightClampsSettlesPreviewsAndReducesRollWhenLowered();
         combinedSlipBrakingAndAbsOutperformLockupAndRespondToBias();
         carsAccelerateCleanlyOnDryAndWetGrass();
         System.out.println("Vehicle setup tests passed");
@@ -222,6 +223,10 @@ public final class VehicleSetupTest {
         setup.setWheelOffsetMm(0, -70);
         check(!presets.get(0, 0).matches(stages, setup, 0),
                 "changing front wheel offset must invalidate prior preset match");
+        setup.setWheelOffsetMm(0, VehicleSetup.STOCK_WHEEL_OFFSET_MM);
+        setup.setRideHeightMm(0, -50);
+        check(!presets.get(0, 0).matches(stages, setup, 0),
+                "changing front ride height must invalidate prior preset match");
 
         setup.resetHandlingToStock();
         setup.apply(sim.car);
@@ -231,13 +236,17 @@ public final class VehicleSetupTest {
                         && setup.maxSteerAngleDeg == VehicleSetup.STOCK_STEER_ANGLE_DEG
                         && setup.frontWheelOffsetMm == VehicleSetup.STOCK_WHEEL_OFFSET_MM
                         && setup.rearWheelOffsetMm == VehicleSetup.STOCK_WHEEL_OFFSET_MM
+                        && setup.frontRideHeightMm == VehicleSetup.STOCK_RIDE_HEIGHT_MM
+                        && setup.rearRideHeightMm == VehicleSetup.STOCK_RIDE_HEIGHT_MM
                         && close(sim.car.brakeBiasFront, 0.75f)
                         && close(sim.car.lsdLock, 0.40f)
                         && close(sim.car.arbBalance, 0.10f)
                         && close(sim.car.maxSteerAngleDeg, 28f)
                         && sim.car.frontWheelOffsetMm == 0
-                        && sim.car.rearWheelOffsetMm == 0,
-                "resetHandlingToStock should restore stock brake bias, LSD lock, ARB balance, steering angle, and wheel offsets");
+                        && sim.car.rearWheelOffsetMm == 0
+                        && sim.car.frontRideHeightMm == 0
+                        && sim.car.rearRideHeightMm == 0,
+                "resetHandlingToStock should restore stock brake bias, LSD lock, ARB balance, steering angle, wheel offsets, and ride heights");
     }
 
     private static void wheelOffsetClampsAppliesToPhysicsAndReducesRollWhenWidened() {
@@ -301,6 +310,81 @@ public final class VehicleSetupTest {
             peakRoll = Math.max(peakRoll, Math.abs(sim.car.roll));
         }
         return peakRoll;
+    }
+
+    private static void rideHeightClampsSettlesPreviewsAndReducesRollWhenLowered() {
+        VehicleSetup setup = new VehicleSetup(230, 230, 75, 40, 10, 28, 0, 0, -140, 130, true, true, true);
+        check(setup.frontRideHeightMm == VehicleSetup.MIN_RIDE_HEIGHT_MM
+                        && setup.rearRideHeightMm == VehicleSetup.MAX_RIDE_HEIGHT_MM,
+                "ride height constructor should clamp to [-80, +80] mm");
+        check(VehicleSetup.normalizeRideHeightMm(-54) == -50
+                        && VehicleSetup.normalizeRideHeightMm(66) == 70,
+                "ride height should snap to 10 mm steps");
+
+        Simulation lowSim = new Simulation();
+        lowSim.selectVehicle(2);
+        for (Simulation.TrafficCar traffic : lowSim.trafficCars) traffic.active = false;
+        lowSim.car.x = 0f;
+        lowSim.car.z = 1100f;
+        setup.setRideHeightMm(0, -60);
+        setup.setRideHeightMm(1, -60);
+        setup.apply(lowSim.car);
+        lowSim.settleStaticSuspension();
+        float lowStaticY = lowSim.car.y;
+        float lowStaticComp = lowSim.car.suspension[0];
+
+        Simulation highSim = new Simulation();
+        highSim.selectVehicle(2);
+        for (Simulation.TrafficCar traffic : highSim.trafficCars) traffic.active = false;
+        highSim.car.x = 0f;
+        highSim.car.z = 1100f;
+        setup.setRideHeightMm(0, 60);
+        setup.setRideHeightMm(1, 60);
+        setup.apply(highSim.car);
+        highSim.settleStaticSuspension();
+        float highStaticY = highSim.car.y;
+        float highStaticComp = highSim.car.suspension[0];
+
+        check(Math.abs((highStaticY - lowStaticY) - 0.12f) < 0.005f,
+                "raising vs lowering by +-60 mm should shift resting chassis height by 120 mm: delta="
+                        + (highStaticY - lowStaticY));
+        check(lowStaticComp > highStaticComp + 0.18f,
+                "lower ride height should increase strut compression so wheel stays planted: low="
+                        + lowStaticComp + " vs high=" + highStaticComp);
+
+        // Preview delta when paused must match settled height and rake immediately.
+        int prevF = lowSim.car.frontRideHeightMm;
+        int prevR = lowSim.car.rearRideHeightMm;
+        setup.setRideHeightMm(0, -60);
+        setup.setRideHeightMm(1, 60);
+        setup.applyHandling(lowSim.car);
+        lowSim.previewRideHeightDelta(prevF, prevR);
+        check(lowSim.car.pitch < -0.02f,
+                "lifting rear relative to front should produce forward rake (negative pitch): "
+                        + lowSim.car.pitch);
+
+        // Lowered ride height lowers CG roll arm and reduces peak cornering roll.
+        setup.setRideHeightMm(0, -70);
+        setup.setRideHeightMm(1, -70);
+        setup.apply(lowSim.car);
+        lowSim.settleStaticSuspension();
+        float lowRoll = measureCornerPeakRoll(lowSim);
+
+        setup.setRideHeightMm(0, 70);
+        setup.setRideHeightMm(1, 70);
+        setup.apply(highSim.car);
+        highSim.settleStaticSuspension();
+        float highRoll = measureCornerPeakRoll(highSim);
+        check(lowRoll < highRoll * 0.90f,
+                "lowered ride height should reduce cornering body roll: low="
+                        + Math.toDegrees(lowRoll) + " deg vs high=" + Math.toDegrees(highRoll) + " deg");
+
+        ReplayBuffer replay = new ReplayBuffer(lowSim, 2, 10);
+        replay.record(lowSim, 0.1f);
+        replay.beginPlayback();
+        ReplayBuffer.Frame frame = replay.newFrame();
+        check(replay.sample(frame) && frame.frontRideHeightMm == -70 && frame.rearRideHeightMm == -70,
+                "replay frames should preserve tuned ride heights");
     }
 
     private static void hardBrakingStaysStableAndCounterSteerCatchesDrift() {

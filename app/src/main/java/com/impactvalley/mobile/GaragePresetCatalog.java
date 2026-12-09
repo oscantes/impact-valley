@@ -9,6 +9,7 @@ public final class GaragePresetCatalog {
         public final int frontPressureKpa, rearPressureKpa, paint;
         public final int brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg;
         public final int frontWheelOffsetMm, rearWheelOffsetMm;
+        public final int frontRideHeightMm, rearRideHeightMm;
         public final boolean abs, tractionControl, stabilityControl;
         public float zeroTo100Seconds = -1f;
         public float brake100to0Meters = -1f;
@@ -50,6 +51,19 @@ public final class GaragePresetCatalog {
                int maxSteerAngleDeg, int frontWheelOffsetMm, int rearWheelOffsetMm,
                boolean abs, boolean tractionControl, boolean stabilityControl,
                int paint) {
+            this(upgrades, frontPressureKpa, rearPressureKpa,
+                    brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg,
+                    frontWheelOffsetMm, rearWheelOffsetMm,
+                    VehicleSetup.STOCK_RIDE_HEIGHT_MM, VehicleSetup.STOCK_RIDE_HEIGHT_MM,
+                    abs, tractionControl, stabilityControl, paint);
+        }
+
+        Preset(int[] upgrades, int frontPressureKpa, int rearPressureKpa,
+               int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+               int maxSteerAngleDeg, int frontWheelOffsetMm, int rearWheelOffsetMm,
+               int frontRideHeightMm, int rearRideHeightMm,
+               boolean abs, boolean tractionControl, boolean stabilityControl,
+               int paint) {
             if (upgrades == null || upgrades.length != VehicleUpgradeCatalog.PART_COUNT)
                 throw new IllegalArgumentException("one stage per upgrade is required");
             this.upgrades = upgrades.clone();
@@ -63,6 +77,8 @@ public final class GaragePresetCatalog {
             this.maxSteerAngleDeg = VehicleSetup.normalizeSteerAngle(maxSteerAngleDeg);
             this.frontWheelOffsetMm = VehicleSetup.normalizeWheelOffsetMm(frontWheelOffsetMm);
             this.rearWheelOffsetMm = VehicleSetup.normalizeWheelOffsetMm(rearWheelOffsetMm);
+            this.frontRideHeightMm = VehicleSetup.normalizeRideHeightMm(frontRideHeightMm);
+            this.rearRideHeightMm = VehicleSetup.normalizeRideHeightMm(rearRideHeightMm);
             this.abs = abs;
             this.tractionControl = tractionControl;
             this.stabilityControl = stabilityControl;
@@ -73,6 +89,7 @@ public final class GaragePresetCatalog {
             Preset copy = new Preset(upgrades, frontPressureKpa, rearPressureKpa,
                     brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg,
                     frontWheelOffsetMm, rearWheelOffsetMm,
+                    frontRideHeightMm, rearRideHeightMm,
                     abs, tractionControl, stabilityControl, paint);
             copy.zeroTo100Seconds = zeroTo100Seconds;
             copy.brake100to0Meters = brake100to0Meters;
@@ -93,6 +110,8 @@ public final class GaragePresetCatalog {
                     || maxSteerAngleDeg != setup.maxSteerAngleDeg
                     || frontWheelOffsetMm != setup.frontWheelOffsetMm
                     || rearWheelOffsetMm != setup.rearWheelOffsetMm
+                    || frontRideHeightMm != setup.frontRideHeightMm
+                    || rearRideHeightMm != setup.rearRideHeightMm
                     || abs != setup.absEnabled
                     || tractionControl != setup.tractionControlEnabled
                     || stabilityControl != setup.stabilityControlEnabled
@@ -126,6 +145,7 @@ public final class GaragePresetCatalog {
                 setup.rearColdPressureKpa, setup.brakeBiasFrontPct,
                 setup.lsdLockPct, setup.arbBalancePct, setup.maxSteerAngleDeg,
                 setup.frontWheelOffsetMm, setup.rearWheelOffsetMm,
+                setup.frontRideHeightMm, setup.rearRideHeightMm,
                 setup.absEnabled, setup.tractionControlEnabled,
                 setup.stabilityControlEnabled, paint);
         // Saving an unchanged setup retains its measured results. Changing any

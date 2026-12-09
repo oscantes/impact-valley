@@ -31,6 +31,10 @@ public final class GameRenderer {
     private volatile boolean freeCamActive;
     private volatile boolean afkCinematicActive;
     private volatile boolean lookBackActive;
+    private volatile boolean setupCameraActive;
+    public volatile float setupOrbitYaw = 2.42f;
+    public volatile float setupOrbitPitch = 0.14f;
+    public volatile float setupCameraDistance = 4.55f;
     private volatile long afkOrbitEpochMillis;
     private volatile int freeCamMutationSerial;
     private final Object freeCamLock = new Object();
@@ -85,6 +89,7 @@ public final class GameRenderer {
 
     private int program, uMvp, uModel, uCamera, uTint, uAlpha, uFog, uFogColor, uLight, uWetness;
     private int uHeadlightOrigin, uHeadlightDirection, uHeadlightPower;
+    private int uTaillightOrigin, uTaillightPower;
     private int skyProgram, skyVao, uSkyHorizon, uSkyCloud, uSkyRain, uSkyYaw,
             uSkyPitch, uSkyTime, uSkyLight;
     private int mirrorProgram, uMirrorMvp, uMirrorTex, uMirrorTint;
@@ -183,7 +188,13 @@ public final class GameRenderer {
     private final Mesh[][] playerCockpitSideMirrorHousing = new Mesh[VCOUNT][2];
     private final Mesh[] playerInstrumentBacklight = new Mesh[VCOUNT];
     private final Mesh[][] playerLitHeadlights = new Mesh[VCOUNT][2];
+    private final Mesh[][] playerUnlitHeadlights = new Mesh[VCOUNT][2];
+    private final Mesh[][] playerHeadlightDrl = new Mesh[VCOUNT][2];
+    private final Mesh[][] playerHeadlightGlow = new Mesh[VCOUNT][2];
     private final Mesh[] playerRunningTailLights = new Mesh[VCOUNT];
+    private final Mesh[] playerUnlitTailLights = new Mesh[VCOUNT];
+    private final Mesh[] playerTailLightGlow = new Mesh[VCOUNT];
+    private final Mesh[] playerBrakeLightGlow = new Mesh[VCOUNT];
     private final Mesh[] playerGlassCracks = new Mesh[VCOUNT];
     private final Mesh[][] damagedHeadlights = new Mesh[VCOUNT][2];
     private final Mesh[] playerWheels = new Mesh[VCOUNT];
@@ -248,6 +259,7 @@ public final class GameRenderer {
     private final float[] dropletClearedUntil = new float[96];
     private final float[] windshieldCorners = new float[12];
     private final float[] headlightOrigin = new float[3];
+    private final float[] taillightOrigin = new float[3];
     private float weatherVisibility = 4300f, asphaltWetness, gravelWetness;
     private float grassWetness, asphaltWaterFilm, weatherVisualTime;
     private TrafficSnapshot[] traffic = new TrafficSnapshot[0];
@@ -420,6 +432,36 @@ public final class GameRenderer {
         return lookBackActive;
     }
 
+    public void setSetupCameraActive(boolean active) {
+        if (setupCameraActive == active) return;
+        setupCameraActive = active;
+        if (active) {
+            resetSetupCamera();
+        } else {
+            cameraResetGeneration++;
+        }
+    }
+
+    public boolean isSetupCameraActive() {
+        return setupCameraActive;
+    }
+
+    public void resetSetupCamera() {
+        setupOrbitYaw = 2.42f;
+        setupOrbitPitch = 0.14f;
+        setupCameraDistance = 4.55f;
+        cameraResetGeneration++;
+    }
+
+    public void adjustSetupCameraOrbit(float deltaYaw, float deltaPitch) {
+        float nextYaw = setupOrbitYaw + deltaYaw;
+        float pi = (float) Math.PI;
+        while (nextYaw > pi) nextYaw -= 2f * pi;
+        while (nextYaw < -pi) nextYaw += 2f * pi;
+        setupOrbitYaw = nextYaw;
+        setupOrbitPitch = clamp(setupOrbitPitch + deltaPitch, -0.04f, 0.95f);
+    }
+
     /** Detaches into a BeamNG-style free camera starting at the active camera's pose. */
     public void enterFreeCamera() {
         synchronized (freeCamLock) {
@@ -550,6 +592,8 @@ public final class GameRenderer {
         uHeadlightOrigin = gl.glGetUniformLocation(program, "uHeadlightOrigin");
         uHeadlightDirection = gl.glGetUniformLocation(program, "uHeadlightDirection");
         uHeadlightPower = gl.glGetUniformLocation(program, "uHeadlightPower");
+        uTaillightOrigin = gl.glGetUniformLocation(program, "uTaillightOrigin");
+        uTaillightPower = gl.glGetUniformLocation(program, "uTaillightPower");
         skyProgram = createProgram(SKY_VERTEX_SHADER, SKY_FRAGMENT_SHADER);
         uSkyHorizon = gl.glGetUniformLocation(skyProgram, "uHorizon");
         uSkyCloud = gl.glGetUniformLocation(skyProgram, "uCloud");
@@ -872,14 +916,15 @@ public final class GameRenderer {
 
         // 6. Exterior glass (fixed windshield/rear + door glass) + crystal-clear cockpit glass from the REAL 3D glass mesh
         if (rawGlass != null && rawGlass.length > 0) {
+            float[] cleanedGlass = cleanLampCoverGlass(type, rawGlass);
             disposeIfNonNull(playerWindows[type]);
             disposeIfNonNull(playerWindowFixed[type]);
             disposeIfNonNull(playerFlexCockpitGlass[type]);
-            playerWindows[type] = uploadFloatArray(rawGlass, false);
+            playerWindows[type] = uploadFloatArray(cleanedGlass, false);
             playerWindowFixed[type] = uploadFloatArray(
-                    FlexbodyMeshLoader.filterByRegion(rawGlass, rawGlassReg, FlexbodyMeshLoader.REG_FIXED, false, 0, 0, 0), false);
-            float[] clearCockpitGlass = new float[rawGlass.length];
-            System.arraycopy(rawGlass, 0, clearCockpitGlass, 0, rawGlass.length);
+                    FlexbodyMeshLoader.filterByRegion(cleanedGlass, rawGlassReg, FlexbodyMeshLoader.REG_FIXED, false, 0, 0, 0), false);
+            float[] clearCockpitGlass = new float[cleanedGlass.length];
+            System.arraycopy(cleanedGlass, 0, clearCockpitGlass, 0, cleanedGlass.length);
             for (int k = 0; k + 10 < clearCockpitGlass.length; k += STRIDE) {
                 clearCockpitGlass[k + 6] = 0.68f;
                 clearCockpitGlass[k + 7] = 0.84f;
@@ -895,9 +940,9 @@ public final class GameRenderer {
                 disposeIfNonNull(playerDoorGlass[type][region]);
                 disposeIfNonNull(detachedPanelGlass[type][region]);
                 playerDoorGlass[type][region] = uploadFloatArray(
-                        FlexbodyMeshLoader.filterByRegion(rawGlass, rawGlassReg, region, false, 0, 0, 0), false);
+                        FlexbodyMeshLoader.filterByRegion(cleanedGlass, rawGlassReg, region, false, 0, 0, 0), false);
                 detachedPanelGlass[type][region] = uploadFloatArray(
-                        FlexbodyMeshLoader.filterByRegion(rawGlass, rawGlassReg, region, true, cx, cy, cz), false);
+                        FlexbodyMeshLoader.filterByRegion(cleanedGlass, rawGlassReg, region, true, cx, cy, cz), false);
             }
         }
 
@@ -916,21 +961,92 @@ public final class GameRenderer {
             playerInterior[type] = uploadFloatArray(rawInt, false);
         }
 
-        // 9. Headlights & taillights (replace if present in pack)
-        if (rawHead != null && rawHead.length > 0) {
-            float[] leftHead = filterSideX(rawHead, -1);
-            float[] rightHead = filterSideX(rawHead, 1);
-            disposeIfNonNull(playerLitHeadlights[type][0]);
-            disposeIfNonNull(playerLitHeadlights[type][1]);
-            playerLitHeadlights[type][0] = uploadFloatArray(leftHead, false);
-            playerLitHeadlights[type][1] = uploadFloatArray(rightHead, false);
+        // 9. Headlights & taillights: split front/rear cleanly, upgrade to HDR automotive LEDs/halogen,
+        //    add genuine BMW M4 LED DRLs & 3D L-shaped OLED taillights, and build additive glow halos.
+        boolean modernLed = (type == 2 || type == 5);
+        float[] frontHead = (rawHead != null && rawHead.length > 0) ? filterByZ(rawHead, false, 0.25f) : new float[0];
+        float[] misclassifiedRear = (rawHead != null && rawHead.length > 0) ? filterByZ(rawHead, true, 0.25f) : new float[0];
+        float[] combinedTail = concatVerts(rawTail, misclassifiedRear);
+
+        for (int side = 0; side < 2; side++) {
+            float sign = side == 0 ? -1f : 1f;
+            disposeIfNonNull(playerLitHeadlights[type][side]);
+            disposeIfNonNull(playerUnlitHeadlights[type][side]);
+            disposeIfNonNull(playerHeadlightDrl[type][side]);
+            disposeIfNonNull(playerHeadlightGlow[type][side]);
+
+            if (frontHead.length > 0) {
+                float[] sideRaw = filterSideX(frontHead, side == 0 ? -1 : 1);
+                float[] litVerts = modernLed
+                        ? restyleLampVerts(sideRaw, 0.94f, 0.98f, 1.00f, 1f, 3.25f)
+                        : restyleLampVerts(sideRaw, 1.00f, 0.94f, 0.78f, 1f, 3.12f);
+                float[] unlitVerts = modernLed
+                        ? restyleLampVerts(sideRaw, 0.26f, 0.30f, 0.36f, 1f, 0.88f)
+                        : restyleLampVerts(sideRaw, 0.56f, 0.58f, 0.60f, 1f, 0.82f);
+                if (type == 2) {
+                    // BMW M4 Laserlight: keep clean dark projector housing + sculpted twin-hex LEDs & blue laser accent
+                    float[] m4Lit = buildM4FrontLedSignature(sign, false).toArray();
+                    litVerts = concatVerts(restyleLampVerts(sideRaw, 0.82f, 0.90f, 1.00f, 1f, 2.75f), m4Lit);
+                    playerHeadlightDrl[type][side] = buildM4FrontLedSignature(sign, true).upload(gl, false);
+                } else {
+                    playerHeadlightDrl[type][side] = null;
+                }
+                playerLitHeadlights[type][side] = uploadFloatArray(litVerts, false);
+                playerUnlitHeadlights[type][side] = uploadFloatArray(unlitVerts, false);
+            } else if (type == 4) {
+                // Koral 45 (Yugo): pack has 0 lamp tris, so fit crisp rectangular halogen lamps flush on fascia
+                playerLitHeadlights[type][side] = buildFittedCar4Headlight(sign, true).upload(gl, false);
+                playerUnlitHeadlights[type][side] = buildFittedCar4Headlight(sign, false).upload(gl, false);
+                playerHeadlightDrl[type][side] = null;
+            } else {
+                playerLitHeadlights[type][side] = buildLitHeadlight(entry.bodyStyle, sign).upload(gl, false);
+                playerUnlitHeadlights[type][side] = null;
+                playerHeadlightDrl[type][side] = null;
+            }
+            playerHeadlightGlow[type][side] = buildVehicleHeadlightGlow(type, sign).upload(gl, false);
         }
-        if (rawTail != null && rawTail.length > 0) {
-            disposeIfNonNull(playerBrakeLights[type]);
-            disposeIfNonNull(playerRunningTailLights[type]);
-            playerBrakeLights[type] = uploadFloatArray(rawTail, false);
-            playerRunningTailLights[type] = uploadFloatArray(rawTail, false);
+
+        disposeIfNonNull(playerBrakeLights[type]);
+        disposeIfNonNull(playerRunningTailLights[type]);
+        disposeIfNonNull(playerUnlitTailLights[type]);
+        disposeIfNonNull(playerTailLightGlow[type]);
+        disposeIfNonNull(playerBrakeLightGlow[type]);
+
+        if (combinedTail.length > 0) {
+            float[] runVerts = modernLed
+                    ? restyleLampVerts(combinedTail, 0.96f, 0.05f, 0.04f, 1f, 3.05f)
+                    : restyleLampVerts(combinedTail, 0.96f, 0.10f, 0.06f, 1f, 3.05f);
+            float[] brakeVerts = modernLed
+                    ? restyleLampVerts(combinedTail, 1.00f, 0.13f, 0.05f, 1f, 3.65f)
+                    : restyleLampVerts(combinedTail, 1.00f, 0.18f, 0.07f, 1f, 3.55f);
+            float[] unlitVerts = restyleLampVerts(combinedTail, 0.34f, 0.04f, 0.04f, 1f, 0.86f);
+            if (type == 2) {
+                // BMW M4: genuine 3D L-shaped OLED taillight blades + intense brake LED array & 3rd brake light
+                runVerts = concatVerts(
+                        restyleLampVerts(combinedTail, 0.72f, 0.03f, 0.03f, 1f, 2.75f),
+                        buildM4RearLedSignature(false).toArray());
+                brakeVerts = concatVerts(
+                        restyleLampVerts(combinedTail, 1.00f, 0.10f, 0.04f, 1f, 3.45f),
+                        buildM4RearLedSignature(true).toArray());
+            } else if (type == 5) {
+                // Apex GT: sleek full-width supercar rear LED lightblade
+                runVerts = concatVerts(runVerts, buildApexGtRearLedBar(false).toArray());
+                brakeVerts = concatVerts(brakeVerts, buildApexGtRearLedBar(true).toArray());
+            }
+            playerRunningTailLights[type] = uploadFloatArray(runVerts, false);
+            playerBrakeLights[type] = uploadFloatArray(brakeVerts, false);
+            playerUnlitTailLights[type] = uploadFloatArray(unlitVerts, false);
+        } else if (type == 4) {
+            playerRunningTailLights[type] = buildFittedCar4TailLight(false, true).upload(gl, false);
+            playerBrakeLights[type] = buildFittedCar4TailLight(true, true).upload(gl, false);
+            playerUnlitTailLights[type] = buildFittedCar4TailLight(false, false).upload(gl, false);
+        } else {
+            playerRunningTailLights[type] = buildRunningTailLights(entry.bodyStyle).upload(gl, false);
+            playerBrakeLights[type] = buildBrakeLights(entry.bodyStyle).upload(gl, false);
+            playerUnlitTailLights[type] = null;
         }
+        playerTailLightGlow[type] = buildVehicleTailLightGlow(type, false).upload(gl, false);
+        playerBrakeLightGlow[type] = buildVehicleTailLightGlow(type, true).upload(gl, false);
 
         hasFlexbody[type] = true;
         // Invalidate cached remote deformed peers of this type so they upgrade immediately
@@ -990,6 +1106,346 @@ public final class GameRenderer {
             }
         }
         return out;
+    }
+
+    /** Separates front (Z < zSplit) and rear (Z >= zSplit) triangles so misclassified rear LEDs move to taillights. */
+    private static float[] filterByZ(float[] verts, boolean keepRear, float zSplit) {
+        if (verts == null || verts.length == 0) return new float[0];
+        int triCount = verts.length / (3 * STRIDE);
+        int keep = 0;
+        for (int t = 0; t < triCount; t++) {
+            int i = t * 3 * STRIDE;
+            float cz = (verts[i + 2] + verts[i + STRIDE + 2] + verts[i + STRIDE * 2 + 2]) / 3f;
+            if (keepRear ? (cz >= zSplit) : (cz < zSplit)) keep++;
+        }
+        float[] out = new float[keep * 3 * STRIDE];
+        int o = 0;
+        for (int t = 0; t < triCount; t++) {
+            int i = t * 3 * STRIDE;
+            float cz = (verts[i + 2] + verts[i + STRIDE + 2] + verts[i + STRIDE * 2 + 2]) / 3f;
+            if (keepRear ? (cz >= zSplit) : (cz < zSplit)) {
+                System.arraycopy(verts, i, out, o, 3 * STRIDE);
+                o += 3 * STRIDE;
+            }
+        }
+        return out;
+    }
+
+    private static float[] concatVerts(float[] a, float[] b) {
+        int la = a == null ? 0 : a.length;
+        int lb = b == null ? 0 : b.length;
+        float[] out = new float[la + lb];
+        if (la > 0) System.arraycopy(a, 0, out, 0, la);
+        if (lb > 0) System.arraycopy(b, 0, out, la, lb);
+        return out;
+    }
+
+    private static float[] restyleLampVerts(float[] src, float r, float g, float b, float a, float gloss) {
+        if (src == null || src.length == 0) return new float[0];
+        float[] out = new float[src.length];
+        System.arraycopy(src, 0, out, 0, src.length);
+        for (int k = 0; k + 10 < out.length; k += STRIDE) {
+            out[k + 6] = r;
+            out[k + 7] = g;
+            out[k + 8] = b;
+            out[k + 9] = a;
+            out[k + 10] = gloss;
+        }
+        return out;
+    }
+
+    /**
+     * Converts dark window-tinted outer headlamp/taillamp covers into crystal-clear or ruby
+     * polycarbonate lenses so LEDs underneath shine crisply instead of looking like dark broken glass.
+     */
+    private static float[] cleanLampCoverGlass(int type, float[] rawGlass) {
+        float[] out = new float[rawGlass.length];
+        System.arraycopy(rawGlass, 0, out, 0, rawGlass.length);
+        int triCount = out.length / (3 * STRIDE);
+        for (int t = 0; t < triCount; t++) {
+            int i = t * 3 * STRIDE;
+            float cy = (out[i + 1] + out[i + STRIDE + 1] + out[i + STRIDE * 2 + 1]) / 3f;
+            float cz = (out[i + 2] + out[i + STRIDE + 2] + out[i + STRIDE * 2 + 2]) / 3f;
+            if ((type == 2 || type == 0 || type == 4) && cz < -1.55f && cy < 0.85f) {
+                for (int v = 0; v < 3; v++) {
+                    int k = i + v * STRIDE;
+                    out[k + 6] = 0.88f;
+                    out[k + 7] = 0.94f;
+                    out[k + 8] = 1.00f;
+                    out[k + 9] = 0.12f;
+                    out[k + 10] = 0.95f;
+                }
+            } else if (type == 2 && cz > 1.70f && cy < 0.96f) {
+                for (int v = 0; v < 3; v++) {
+                    int k = i + v * STRIDE;
+                    out[k + 6] = 0.48f;
+                    out[k + 7] = 0.04f;
+                    out[k + 8] = 0.05f;
+                    out[k + 9] = 0.16f;
+                    out[k + 10] = 0.95f;
+                }
+            }
+        }
+        return out;
+    }
+
+    private static float m4FrontZ(float absX) {
+        float t = clamp((absX - 0.46f) / 0.36f, 0f, 1f);
+        return -2.232f + t * 0.215f + t * t * 0.015f;
+    }
+
+    private static float m4RearZ(float absX) {
+        float t = clamp((absX - 0.30f) / 0.50f, 0f, 1f);
+        return 2.256f - t * 0.042f - t * t * 0.118f;
+    }
+
+    /** Genuine BMW M4 Laserlight: twin angular hexagonal LED DRLs, dual projectors & blue laser accents. */
+    private static Builder buildM4FrontLedSignature(float side, boolean drlOnly) {
+        Builder b = new Builder();
+        int drlWhite = 0xFFEFF8FF;
+        int projCore = 0xFFFFFFFF;
+        int laserBlue = 0xFF28A4FF;
+        float drlGloss = drlOnly ? 3.20f : 3.45f;
+
+        // Inner angular M4 hexagonal "U" DRL tube
+        float[] i0 = p(side * 0.485f, 0.676f, m4FrontZ(0.485f));
+        float[] i1 = p(side * 0.500f, 0.628f, m4FrontZ(0.500f));
+        float[] i2 = p(side * 0.595f, 0.625f, m4FrontZ(0.595f));
+        float[] i3 = p(side * 0.618f, 0.676f, m4FrontZ(0.618f));
+        b.ledTube(i0, i1, 0.0085f, 0.009f, drlWhite, drlGloss);
+        b.ledTube(i1, i2, 0.0095f, 0.010f, drlWhite, drlGloss);
+        b.ledTube(i2, i3, 0.0085f, 0.009f, drlWhite, drlGloss);
+
+        // Outer swept angular M4 hexagonal "U" DRL tube
+        float[] o0 = p(side * 0.648f, 0.680f, m4FrontZ(0.648f));
+        float[] o1 = p(side * 0.665f, 0.630f, m4FrontZ(0.665f));
+        float[] o2 = p(side * 0.770f, 0.635f, m4FrontZ(0.770f));
+        float[] o3 = p(side * 0.808f, 0.692f, m4FrontZ(0.808f));
+        b.ledTube(o0, o1, 0.0085f, 0.009f, drlWhite, drlGloss);
+        b.ledTube(o1, o2, 0.0095f, 0.010f, drlWhite, drlGloss);
+        b.ledTube(o2, o3, 0.0085f, 0.009f, drlWhite, drlGloss);
+
+        // Signature BMW Laserlight cyan-blue eyebrow accents
+        b.ledTube(p(side * 0.510f, 0.695f, m4FrontZ(0.510f) + 0.008f),
+                p(side * 0.600f, 0.696f, m4FrontZ(0.600f) + 0.008f),
+                0.0055f, 0.006f, laserBlue, 3.25f);
+        b.ledTube(p(side * 0.675f, 0.700f, m4FrontZ(0.675f) + 0.008f),
+                p(side * 0.775f, 0.705f, m4FrontZ(0.775f) + 0.008f),
+                0.0055f, 0.006f, laserBlue, 3.25f);
+
+        if (!drlOnly) {
+            // Dual high-output LED/Laser projector cores inside the DRL rings
+            b.box(side * 0.552f, 0.660f, m4FrontZ(0.552f) + 0.010f, 0.068f, 0.044f, 0.022f, projCore, 3.75f);
+            b.box(side * 0.722f, 0.666f, m4FrontZ(0.722f) + 0.010f, 0.072f, 0.046f, 0.022f, projCore, 3.75f);
+        }
+        return b;
+    }
+
+    /** Genuine BMW M4 3D L-shaped OLED taillight blades wrapping into the rear fenders + 3rd brake light. */
+    private static Builder buildM4RearLedSignature(boolean brake) {
+        Builder b = new Builder();
+        int bladeOuter = brake ? 0xFFFF1A0E : 0xFFFF0E0C;
+        int bladeCore = brake ? 0xFFFF6E3A : 0xFFFF3622;
+        float mainGloss = brake ? 3.85f : 3.30f;
+        float coreGloss = brake ? 4.00f : 3.45f;
+
+        for (float side : new float[]{-1f, 1f}) {
+            // Primary lower sweeping BMW M4 L-blade (trunk -> corner -> quarter-panel wraparound)
+            float[] l0 = p(side * 0.305f, 0.878f, m4RearZ(0.305f));
+            float[] l1 = p(side * 0.445f, 0.874f, m4RearZ(0.445f));
+            float[] l2 = p(side * 0.590f, 0.866f, m4RearZ(0.590f));
+            float[] l3 = p(side * 0.715f, 0.854f, m4RearZ(0.715f));
+            float[] l4 = p(side * 0.778f, 0.868f, 2.095f);
+            float[] l5 = p(side * 0.798f, 0.910f, 1.985f);
+            b.ledTube(l0, l1, 0.012f, 0.010f, bladeOuter, mainGloss);
+            b.ledTube(l1, l2, 0.013f, 0.010f, bladeOuter, mainGloss);
+            b.ledTube(l2, l3, 0.014f, 0.011f, bladeOuter, mainGloss);
+            b.ledTube(l3, l4, 0.014f, 0.011f, bladeOuter, mainGloss);
+            b.ledTube(l4, l5, 0.012f, 0.010f, bladeOuter, mainGloss);
+
+            // Crisp glowing inner OLED filament core right along the primary L-blade
+            float[] c0 = p(side * 0.312f, 0.878f, m4RearZ(0.312f) + 0.005f);
+            float[] c1 = p(side * 0.450f, 0.874f, m4RearZ(0.450f) + 0.005f);
+            float[] c2 = p(side * 0.595f, 0.866f, m4RearZ(0.595f) + 0.005f);
+            float[] c3 = p(side * 0.718f, 0.855f, m4RearZ(0.718f) + 0.005f);
+            b.ledTube(c0, c1, 0.0055f, 0.005f, bladeCore, coreGloss);
+            b.ledTube(c1, c2, 0.0060f, 0.005f, bladeCore, coreGloss);
+            b.ledTube(c2, c3, 0.0065f, 0.005f, bladeCore, coreGloss);
+
+            // Upper parallel M4 OLED accent blade
+            float[] u0 = p(side * 0.335f, 0.901f, m4RearZ(0.335f) - 0.002f);
+            float[] u1 = p(side * 0.550f, 0.896f, m4RearZ(0.550f) - 0.002f);
+            float[] u2 = p(side * 0.725f, 0.894f, m4RearZ(0.725f) - 0.002f);
+            float[] u3 = p(side * 0.785f, 0.916f, 2.040f);
+            b.ledTube(u0, u1, 0.0065f, 0.007f, bladeOuter, mainGloss);
+            b.ledTube(u1, u2, 0.0070f, 0.007f, bladeOuter, mainGloss);
+            b.ledTube(u2, u3, 0.0065f, 0.007f, bladeOuter, mainGloss);
+
+            if (brake) {
+                // Intense brake-light LED cells filling the center channel between the L-blades
+                float[] m0 = p(side * 0.390f, 0.888f, m4RearZ(0.390f) + 0.003f);
+                float[] m1 = p(side * 0.560f, 0.883f, m4RearZ(0.560f) + 0.003f);
+                float[] m2 = p(side * 0.700f, 0.876f, m4RearZ(0.700f) + 0.003f);
+                b.ledTube(m0, m1, 0.011f, 0.008f, bladeCore, 3.95f);
+                b.ledTube(m1, m2, 0.012f, 0.008f, bladeCore, 3.95f);
+            }
+        }
+        if (brake) {
+            // High-mount LED 3rd brake light strip at top of rear glass
+            b.box(0f, 1.242f, 1.320f, 0.34f, 0.014f, 0.014f, 0xFFFF2416, 3.80f);
+        }
+        return b;
+    }
+
+    /** Fitted halogen headlights for Koral 45 (car_4), whose .ivmesh has 0 lamp tris. */
+    private static Builder buildFittedCar4Headlight(float side, boolean lit) {
+        Builder b = new Builder();
+        int col = lit ? 0xFFFFF0C8 : 0xFF8C9096;
+        float gl = lit ? 3.20f : 0.84f;
+        b.box(side * 0.58f, 0.80f, -1.946f, 0.24f, 0.13f, 0.022f, col, gl);
+        if (lit) {
+            b.box(side * 0.58f, 0.80f, -1.954f, 0.14f, 0.08f, 0.010f, 0xFFFFFAE8, 3.60f);
+        }
+        return b;
+    }
+
+    /** Fitted rear taillights for Koral 45 (car_4), whose .ivmesh has 0 lamp tris. */
+    private static Builder buildFittedCar4TailLight(boolean brake, boolean lit) {
+        Builder b = new Builder();
+        int col = !lit ? 0xFF5A1010 : (brake ? 0xFFFF2414 : 0xFFE61610);
+        float gl = !lit ? 0.80f : (brake ? 3.65f : 3.10f);
+        for (float side : new float[]{-1f, 1f}) {
+            b.box(side * 0.59f, 0.79f, 1.918f, 0.28f, 0.105f, 0.022f, col, gl);
+            if (lit && brake) {
+                b.box(side * 0.59f, 0.79f, 1.926f, 0.18f, 0.055f, 0.010f, 0xFFFF6A38, 3.85f);
+            }
+        }
+        return b;
+    }
+
+    /** Sleek supercar rear LED lightblade for Apex GT (car_5). */
+    private static Builder buildApexGtRearLedBar(boolean brake) {
+        Builder b = new Builder();
+        int col = brake ? 0xFFFF2414 : 0xFFFF100E;
+        int core = brake ? 0xFFFF7040 : 0xFFFF3824;
+        float g1 = brake ? 3.85f : 3.25f;
+        for (float side : new float[]{-1f, 1f}) {
+            b.ledTube(p(side * 0.12f, 0.635f, 2.316f), p(side * 0.72f, 0.632f, 2.290f),
+                    brake ? 0.014f : 0.010f, 0.010f, col, g1);
+            b.ledTube(p(side * 0.14f, 0.635f, 2.321f), p(side * 0.70f, 0.632f, 2.295f),
+                    0.005f, 0.005f, core, g1 + 0.15f);
+        }
+        return b;
+    }
+
+    /** Additive radial LED/halogen glow halo + subtle volumetric forward beam cone for each vehicle. */
+    private static Builder buildVehicleHeadlightGlow(int type, float side) {
+        Builder b = new Builder();
+        boolean modernLed = (type == 2 || type == 5);
+        int centerCol = modernLed ? 0xFFEAF4FF : 0xFFFFF2D4;
+        int midCol = modernLed ? 0xFF7CB8FF : 0xFFFFD898;
+        int beamCol = modernLed ? 0xFFC8E2FF : 0xFFFFE6B8;
+
+        float x, y, z, rx, ry;
+        switch (type) {
+            case 0: x = 0.60f; y = 0.69f; z = -2.275f; rx = 0.34f; ry = 0.24f; break;
+            case 1: x = 0.67f; y = 0.61f; z = -2.095f; rx = 0.28f; ry = 0.26f; break;
+            case 2: x = 0.64f; y = 0.665f; z = -2.185f; rx = 0.38f; ry = 0.25f; break;
+            case 3: x = 0.56f; y = 0.675f; z = -2.245f; rx = 0.32f; ry = 0.24f; break;
+            case 4: x = 0.58f; y = 0.80f; z = -1.972f; rx = 0.30f; ry = 0.22f; break;
+            case 5: x = 0.69f; y = 0.695f; z = -2.165f; rx = 0.36f; ry = 0.22f; break;
+            default: x = 0.60f; y = 0.72f; z = -2.30f; rx = 0.32f; ry = 0.24f; break;
+        }
+        if (type == 2) {
+            // Dual-projector crisp BMW M4 Laserlight blooms (angled gently to follow the swept fascia)
+            b.glowDisc(side * 0.555f, 0.662f, -2.220f,
+                    1f, 0f, -side * 0.20f, 0f, 1f, 0f,
+                    0.30f, 0.22f, centerCol, 0.52f, midCol, 0.22f, 12, 3.0f);
+            b.glowDisc(side * 0.725f, 0.668f, -2.125f,
+                    1f, 0f, -side * 0.32f, 0f, 1f, 0f,
+                    0.32f, 0.23f, centerCol, 0.55f, midCol, 0.24f, 12, 3.0f);
+            // Subtle volumetric forward laserlight beam haze
+            b.glowBeamCone(side * 0.64f, 0.660f, -2.17f,
+                    side * 0.82f, 0.30f, -6.50f,
+                    0.11f, 0.065f, 0.68f, 0.36f, beamCol, 0.085f, 8, 3.0f);
+        } else {
+            b.glowDisc(side * x, y, z,
+                    1f, 0f, -side * 0.16f, 0f, 1f, 0f,
+                    rx, ry, centerCol, 0.48f, midCol, 0.20f, 12, 3.0f);
+            b.glowBeamCone(side * x, y, z,
+                    side * (x + 0.18f), Math.max(0.24f, y - 0.36f), z - 4.20f,
+                    0.10f, 0.065f, 0.62f, 0.34f, beamCol, 0.075f, 8, 3.0f);
+        }
+        return b;
+    }
+
+    /** Additive crimson LED/incandescent bloom hugging each vehicle's rear taillights. */
+    private static Builder buildVehicleTailLightGlow(int type, boolean brake) {
+        Builder b = new Builder();
+        int centerCol = brake ? 0xFFFF5228 : 0xFFFF1A10;
+        int midCol = brake ? 0xFFFF1408 : 0xFFD80806;
+        float cAlpha = brake ? 0.58f : 0.34f;
+        float mAlpha = brake ? 0.26f : 0.14f;
+        float scale = brake ? 1.28f : 1.0f;
+
+        for (float side : new float[]{-1f, 1f}) {
+            if (type == 2) {
+                // Multi-point BMW M4 L-blade crimson halo following the exact sweeping rear contour
+                b.glowDisc(side * 0.42f, 0.878f, m4RearZ(0.42f) + 0.028f,
+                        1f, 0f, side * 0.14f, 0f, 1f, 0f,
+                        0.26f * scale, 0.15f * scale, centerCol, cAlpha, midCol, mAlpha, 12, 3.0f);
+                b.glowDisc(side * 0.62f, 0.870f, m4RearZ(0.62f) + 0.028f,
+                        1f, 0f, side * 0.26f, 0f, 1f, 0f,
+                        0.28f * scale, 0.16f * scale, centerCol, cAlpha * 1.05f, midCol, mAlpha, 12, 3.0f);
+                b.glowDisc(side * 0.77f, 0.878f, 2.125f,
+                        0.72f, 0f, side * 0.69f, 0f, 1f, 0f,
+                        0.22f * scale, 0.16f * scale, centerCol, cAlpha * 0.88f, midCol, mAlpha * 0.85f, 10, 3.0f);
+            } else {
+                float x, y, z, rx, ry;
+                switch (type) {
+                    case 0: x = 0.55f; y = 0.79f; z = 2.345f; rx = 0.30f; ry = 0.18f; break;
+                    case 1: x = 0.80f; y = 0.62f; z = 2.065f; rx = 0.24f; ry = 0.22f; break;
+                    case 3: x = 0.62f; y = 0.67f; z = 2.305f; rx = 0.28f; ry = 0.17f; break;
+                    case 4: x = 0.59f; y = 0.79f; z = 1.945f; rx = 0.26f; ry = 0.16f; break;
+                    case 5: x = 0.45f; y = 0.635f; z = 2.338f; rx = 0.42f; ry = 0.14f; break;
+                    default: x = 0.60f; y = 0.80f; z = 2.48f; rx = 0.28f; ry = 0.18f; break;
+                }
+                b.glowDisc(side * x, y, z,
+                        1f, 0f, side * 0.14f, 0f, 1f, 0f,
+                        rx * scale, ry * scale, centerCol, cAlpha, midCol, mAlpha, 12, 3.0f);
+            }
+        }
+        if (type == 2 && brake) {
+            b.glowDisc(0f, 1.242f, 1.345f, 1f, 0f, 0f, 0f, 1f, 0f,
+                    0.28f, 0.08f, 0xFFFF361C, 0.42f, 0xFFE00C08, 0.16f, 10, 3.0f);
+        }
+        return b;
+    }
+
+    /** Renders additive headlight & taillight blooms/volumetric cones in the translucent pass. */
+    private void drawVehicleAdditiveLampGlows(int type, float[] m, float headPower, float tailPower,
+                                              boolean braking, boolean leftBroken, boolean rightBroken,
+                                              float opacityScale) {
+        if (headPower <= .01f && tailPower <= .01f && !braking) return;
+        gl.glDepthMask(false);
+        gl.glBlendFunc(GlApi.GL_SRC_ALPHA, GlApi.GL_ONE);
+        if (headPower > .01f) {
+            float hp = clamp(headPower, 0f, 1f) * opacityScale;
+            gl.glUniform1f(uAlpha, hp);
+            if (!leftBroken && playerHeadlightGlow[type][0] != null)
+                draw(playerHeadlightGlow[type][0], m, 1f, 1f, 1f);
+            if (!rightBroken && playerHeadlightGlow[type][1] != null)
+                draw(playerHeadlightGlow[type][1], m, 1f, 1f, 1f);
+        }
+        if (braking && playerBrakeLightGlow[type] != null) {
+            gl.glUniform1f(uAlpha, (0.78f + 0.22f * clamp(tailPower, 0f, 1f)) * opacityScale);
+            draw(playerBrakeLightGlow[type], m, 1f, 1f, 1f);
+        } else if (tailPower > .01f && playerTailLightGlow[type] != null) {
+            gl.glUniform1f(uAlpha, clamp(tailPower, 0f, 1f) * opacityScale);
+            draw(playerTailLightGlow[type], m, 1f, 1f, 1f);
+        }
+        gl.glUniform1f(uAlpha, opacityScale);
+        gl.glBlendFunc(GlApi.GL_SRC_ALPHA, GlApi.GL_ONE_MINUS_SRC_ALPHA);
     }
 
     public void onDrawFrame() {
@@ -1083,7 +1539,7 @@ public final class GameRenderer {
         weatherVisualTime += dt;
         navAnimTime += dt;
         updateCamera(dt);
-        boolean cockpitView = !freeCamActive && !afkCinematicActive && cameraMode == 2;
+        boolean cockpitView = !freeCamActive && !afkCinematicActive && !setupCameraActive && cameraMode == 2;
         prepareEffectMeshes();
         prepareWeatherMesh();
         prepareWindshieldMesh(dt);
@@ -1145,6 +1601,13 @@ public final class GameRenderer {
                 + (frontLampBroken(1) ? 0 : 1);
         gl.glUniform1f(uHeadlightPower,
                 headlightLevel * workingHeadlights * .5f);
+        VehicleCatalog.Entry curCarEntry = VehicleCatalog.get(vehicleType);
+        transformCarPoint(0f, .78f, curCarEntry.bodyRearZ + .05f, taillightOrigin);
+        gl.glUniform3f(uTaillightOrigin, taillightOrigin[0],
+                taillightOrigin[1], taillightOrigin[2]);
+        float tailSpill = (headlightLevel > .01f ? .42f * headlightLevel : 0f)
+                + (brakeLight ? .78f : 0f);
+        gl.glUniform1f(uTaillightPower, tailSpill);
         Mat4.setIdentityM(model, 0);
         for (int i = 0; i < terrainTiles.length; i++) {
             if (terrainTileVisible(terrainTileXs[i], terrainTileZs[i]))
@@ -1251,6 +1714,8 @@ public final class GameRenderer {
                         draw(playerDoorGlass[vehicleType][region], carModel, 1f, 1f, 1f);
             }
             if (glassDamage > .18f) draw(playerGlassCracks[vehicleType], carModel, 1f, 1f, 1f);
+            drawVehicleAdditiveLampGlows(vehicleType, carModel, headlightLevel, headlightLevel,
+                    brakeLight, frontLampBroken(0), frontLampBroken(1), ghostCar ? carRewindOpacity : 1f);
             if (!ghostCar) gl.glDepthMask(true);
         } else {
             gl.glDepthMask(false);
@@ -1308,21 +1773,30 @@ public final class GameRenderer {
                     draw(playerPanelTrim[vehicleType][region], carModel, 1f, 1f, 1f);
         }
         if (!depthOnly) {
-            if (!flex) {
-                for (int side = 0; side < 2; side++)
-                    if (frontLampBroken(side))
+            for (int side = 0; side < 2; side++) {
+                boolean broken = frontLampBroken(side);
+                if (broken) {
+                    if (!flex) {
                         draw(damagedHeadlights[vehicleType][side], carModel, 1f, 1f, 1f);
+                    } else if (playerUnlitHeadlights[vehicleType][side] != null) {
+                        draw(playerUnlitHeadlights[vehicleType][side], carModel, 0.35f, 0.35f, 0.38f);
+                    }
+                } else if (headlightLevel > .01f) {
+                    draw(playerLitHeadlights[vehicleType][side], carModel, 1f, 1f, 1f);
+                } else {
+                    if (playerUnlitHeadlights[vehicleType][side] != null)
+                        draw(playerUnlitHeadlights[vehicleType][side], carModel, 1f, 1f, 1f);
+                    if (ignitionOn && playerHeadlightDrl[vehicleType][side] != null)
+                        draw(playerHeadlightDrl[vehicleType][side], carModel, 0.92f, 0.96f, 1f);
+                }
             }
-            if (headlightLevel > .01f) {
-                gl.glUniform1f(uLight, weatherLight + 1.7f * headlightLevel);
-                for (int side = 0; side < 2; side++)
-                    if (!frontLampBroken(side))
-                        draw(playerLitHeadlights[vehicleType][side], carModel,
-                                1f, 1f, 1f);
+            if (brakeLight) {
+                draw(playerBrakeLights[vehicleType], carModel, 1f, 1f, 1f);
+            } else if (headlightLevel > .01f) {
                 draw(playerRunningTailLights[vehicleType], carModel, 1f, 1f, 1f);
-                gl.glUniform1f(uLight, weatherLight);
+            } else if (playerUnlitTailLights[vehicleType] != null) {
+                draw(playerUnlitTailLights[vehicleType], carModel, 1f, 1f, 1f);
             }
-            if (brakeLight) draw(playerBrakeLights[vehicleType], carModel, 1f, 1f, 1f);
         }
         if (frontBumperDamage < .88f && !detachedPartActive[0]) {
             System.arraycopy(carModel, 0, model, 0, 16);
@@ -1788,6 +2262,38 @@ public final class GameRenderer {
             Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
             return;
         }
+        if (setupCameraActive) {
+            followRig.reset();
+            float angle = -carYaw + setupOrbitYaw;
+            float p = clamp(setupOrbitPitch, -0.04f, 0.95f);
+            float dist = clamp(setupCameraDistance, 3.2f, 6.8f);
+            float horiz = dist * (float) Math.cos(p);
+            float ox = (float) Math.sin(angle) * horiz;
+            float oz = (float) Math.cos(angle) * horiz;
+            float oy = 0.72f + dist * (float) Math.sin(p);
+            float baseY = carY - 1.075f;
+            float targetY = baseY + 0.62f;
+            float fwdCamX = -ox, fwdCamZ = -oz;
+            float fwdLen = Math.max(0.001f, (float) Math.hypot(fwdCamX, fwdCamZ));
+            float camRightX = -fwdCamZ / fwdLen;
+            float camRightZ = fwdCamX / fwdLen;
+            float fov = clamp(46f + fovOffset * 0.45f, MIN_FOV, 68f);
+            float aspect = (float) width / Math.max(1, height);
+            float shiftM = 0.37f * dist * (float) Math.tan(Math.toRadians(fov * 0.5f)) * aspect;
+            camera[0] = carX + ox - camRightX * shiftM;
+            camera[1] = baseY + oy;
+            camera[2] = carZ + oz - camRightZ * shiftM;
+            target[0] = carX - camRightX * shiftM;
+            target[1] = targetY;
+            target[2] = carZ - camRightZ * shiftM;
+            cameraUp[0] = 0f; cameraUp[1] = 1f; cameraUp[2] = 0f;
+            cameraReady = true;
+            Mat4.setLookAtM(view, 0, camera[0], camera[1], camera[2], target[0], target[1], target[2],
+                    cameraUp[0], cameraUp[1], cameraUp[2]);
+            Mat4.perspectiveM(projection, 0, fov, aspect, .07f, graphics.farClipDistance());
+            Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
+            return;
+        }
         int mode = afkCinematicActive ? 4 : (cameraMode % 4);
         boolean lookBack = lookBackActive && !afkCinematicActive;
         float sy = (float) Math.sin(carYaw), cy = (float) Math.cos(carYaw);
@@ -2017,17 +2523,23 @@ public final class GameRenderer {
             draw(playerTrim[npcType], trafficModel, 1f, 1f, 1f);
             float trafficBeam = npc.racing ? Math.max(headlightVisualLevel, .85f)
                     : headlightVisualLevel;
-            if (trafficBeam > .01f) {
-                gl.glUniform1f(uLight,
-                        weatherLight + 1.7f * trafficBeam);
-                for (int side = 0; side < 2; side++)
+            for (int side = 0; side < 2; side++) {
+                if (trafficBeam > .01f) {
                     draw(playerLitHeadlights[npcType][side], trafficModel, 1f, 1f, 1f);
-                if (headlightVisualLevel > .01f)
-                    draw(playerRunningTailLights[npcType], trafficModel, 1f, 1f, 1f);
-                gl.glUniform1f(uLight, weatherLight);
+                } else {
+                    if (playerUnlitHeadlights[npcType][side] != null)
+                        draw(playerUnlitHeadlights[npcType][side], trafficModel, 1f, 1f, 1f);
+                    if (playerHeadlightDrl[npcType][side] != null)
+                        draw(playerHeadlightDrl[npcType][side], trafficModel, 0.92f, 0.96f, 1f);
+                }
             }
-            if (npc.brakeLight)
+            if (npc.brakeLight) {
                 draw(playerBrakeLights[npcType], trafficModel, 1f, 1f, 1f);
+            } else if (headlightVisualLevel > .01f) {
+                draw(playerRunningTailLights[npcType], trafficModel, 1f, 1f, 1f);
+            } else if (playerUnlitTailLights[npcType] != null) {
+                draw(playerUnlitTailLights[npcType], trafficModel, 1f, 1f, 1f);
+            }
             if (npc.damage > .23f) draw(trafficScars[npcType], trafficModel, 1f, 1f, 1f);
             if (npc.damage < .83f) {
                 draw(playerFrontBumper[npcType], trafficModel, 1f, 1f, 1f);
@@ -2050,6 +2562,8 @@ public final class GameRenderer {
             gl.glDepthMask(false);
             draw(playerWindows[npcType], trafficModel, 1f, 1f, 1f);
             if (npc.damage > .45f) draw(playerGlassCracks[npcType], trafficModel, 1f, 1f, 1f);
+            drawVehicleAdditiveLampGlows(npcType, trafficModel, trafficBeam, headlightVisualLevel,
+                    npc.brakeLight, false, false, 1f);
             gl.glDepthMask(true);
             for (int i = 0; i < 4; i++) {
                 System.arraycopy(trafficModel, 0, wheelModel, 0, 16);
@@ -2141,16 +2655,23 @@ public final class GameRenderer {
                         draw(playerPanelTrim[peerType][region], trafficModel, 1f, 1f, 1f);
                 }
             }
-            if (headlightVisualLevel > .01f || peer.headlights) {
-                float lampBoost = Math.max(headlightVisualLevel, peer.headlights ? 0.85f : 0f);
-                gl.glUniform1f(uLight, weatherLight + 1.7f * lampBoost);
-                for (int side = 0; side < 2; side++)
+            float peerLampPower = Math.max(headlightVisualLevel, peer.headlights ? 0.85f : 0f);
+            for (int side = 0; side < 2; side++) {
+                if (peerLampPower > .01f) {
                     draw(playerLitHeadlights[peerType][side], trafficModel, 1f, 1f, 1f);
-                draw(playerRunningTailLights[peerType], trafficModel, 1f, 1f, 1f);
-                gl.glUniform1f(uLight, weatherLight);
+                } else {
+                    if (playerUnlitHeadlights[peerType][side] != null)
+                        draw(playerUnlitHeadlights[peerType][side], trafficModel, 1f, 1f, 1f);
+                    if (playerHeadlightDrl[peerType][side] != null)
+                        draw(playerHeadlightDrl[peerType][side], trafficModel, 0.92f, 0.96f, 1f);
+                }
             }
             if (peer.brakeLight) {
                 draw(playerBrakeLights[peerType], trafficModel, 1f, 1f, 1f);
+            } else if (peerLampPower > .01f) {
+                draw(playerRunningTailLights[peerType], trafficModel, 1f, 1f, 1f);
+            } else if (playerUnlitTailLights[peerType] != null) {
+                draw(playerUnlitTailLights[peerType], trafficModel, 1f, 1f, 1f);
             }
             if (peer.damage > .20f && !hasFlexbody[peerType]) draw(trafficScars[peerType], trafficModel, 1f, 1f, 1f);
             if ((peer.detachedMask & (1 << Simulation.PART_FRONT_BUMPER)) == 0 && peer.damage < .88f) {
@@ -2194,6 +2715,8 @@ public final class GameRenderer {
                 }
             }
             if (peer.damage > .42f) draw(playerGlassCracks[peerType], trafficModel, 1f, 1f, 1f);
+            drawVehicleAdditiveLampGlows(peerType, trafficModel, peerLampPower, peerLampPower,
+                    peer.brakeLight, false, false, 1f);
             gl.glDepthMask(true);
 
             for (int i = 0; i < 4; i++) {
@@ -2396,9 +2919,11 @@ public final class GameRenderer {
         float wx = playerWheelTrackX(i);
         float wz = flex ? (i < 2 ? flexbodyFrontWheelZ[vehicleType] : flexbodyRearWheelZ[vehicleType])
                 : (i < 2 ? -1.47f : 1.43f);
-        float baseY = flex ? .36f : .43f;
         float compression = clamp(suspension[i], 0f, 1f);
-        Mat4.translateM(wheelModel, 0, side * wx, baseY - .15f * compression, wz);
+        float wheelLocalY = flex
+                ? Math.min(0.50f, 0.125f + 0.58f * compression)
+                : Math.min(0.57f, 0.195f + 0.58f * compression);
+        Mat4.translateM(wheelModel, 0, side * wx, wheelLocalY, wz);
         if (i < 2) Mat4.rotateM(wheelModel, 0, -visualSteer * DEG, 0, 1, 0);
         // A bent hub visibly leans and wobbles after suspension or wheel damage.
         Mat4.rotateM(wheelModel, 0, side * wheelDamage[i] * 15f, 0, 0, 1);
@@ -2709,7 +3234,10 @@ public final class GameRenderer {
             float localZ=hasFlexbody[vehicleType]
                     ?(i<2?flexbodyFrontWheelZ[vehicleType]:flexbodyRearWheelZ[vehicleType])
                     :(i<2?-1.47f:1.43f);
-            float localY=.43f-.19f*clamp(suspension[i],0f,1f);
+            float comp = clamp(suspension[i], 0f, 1f);
+            float localY = hasFlexbody[vehicleType]
+                    ? Math.min(0.50f, 0.125f + 0.58f * comp)
+                    : Math.min(0.57f, 0.195f + 0.58f * comp);
             float wx=carModel[0]*localX+carModel[4]*localY
                     +carModel[8]*localZ+carModel[12];
             float wz=carModel[2]*localX+carModel[6]*localY
@@ -3971,6 +4499,7 @@ public final class GameRenderer {
         gl.glUniform1f(uLight, weatherLight);
         gl.glUniform1f(uWetness, asphaltWetness);
         gl.glUniform1f(uHeadlightPower, 0f);
+        gl.glUniform1f(uTaillightPower, 0f);
 
         Mat4.setIdentityM(model, 0);
         for (int i = 0; i < terrainTiles.length; i++) {
@@ -4171,8 +4700,8 @@ public final class GameRenderer {
     private static final String FRAGMENT_SHADER =
             "#version 300 es\nprecision highp float;\n" +
             "in vec3 vPosition;in vec3 vNormal;in vec4 vColor;in float vGloss;\n" +
-            "uniform vec3 uCamera,uFogColor,uHeadlightOrigin,uHeadlightDirection;" +
-            "uniform float uFogEnd,uLight,uWetness,uHeadlightPower;" +
+            "uniform vec3 uCamera,uFogColor,uHeadlightOrigin,uHeadlightDirection,uTaillightOrigin;" +
+            "uniform float uFogEnd,uLight,uWetness,uHeadlightPower,uTaillightPower;" +
             "out vec4 fragColor;\n" +
             "void main(){vec3 n=normalize(vNormal)*(gl_FrontFacing?1.0:-1.0);" +
             "vec3 sun=normalize(vec3(-0.45,0.78,0.36));float diffuse=max(dot(n,sun),0.0);" +
@@ -4203,11 +4732,19 @@ public final class GameRenderer {
             "float cone=dot(normalize(fromLamp),uHeadlightDirection);" +
             "beam=smoothstep(0.86,0.985,cone)" +
             "*pow(max(0.0,1.0-distanceToLamp/54.0),1.4)*uHeadlightPower;}" +
+            "float tailGlow=0.0;" +
+            "if(uTaillightPower>0.0){vec3 fromTail=vPosition-uTaillightOrigin;" +
+            "float distTail=length(fromTail);" +
+            "float rearCone=smoothstep(-0.15,0.45,dot(normalize(fromTail),-uHeadlightDirection));" +
+            "tailGlow=rearCone*pow(max(0.0,1.0-distTail/11.5),2.2)*uTaillightPower*(0.72+0.65*road);}" +
             "vec3 hemi=mix(vec3(0.41,0.44,0.49),vec3(0.54,0.57,0.61),n.y*0.5+0.5);" +
             "vec3 lit=albedo*uLight*(hemi+0.64*diffuse)" +
-            "+albedo*vec3(1.0,0.93,0.78)*beam*1.9" +
+            "+albedo*vec3(0.96,0.97,1.0)*beam*2.05" +
+            "+(albedo*0.65+vec3(0.35,0.04,0.02))*vec3(1.0,0.09,0.06)*tailGlow*1.35" +
             "+vec3(spec*(uLight*0.56+beam))+skyRefl*clearcoat*max(uLight,0.35);" +
-            "if(emissive>0.5){float glow=mix(0.48,1.25,1.0-clamp(uLight,0.0,1.0));lit=max(lit,albedo*glow);}" +
+            "if(emissive>0.5){if(vGloss>2.2){vec3 emitted=albedo*(vGloss-2.0);" +
+            "lit=emitted/(vec3(1.0)+emitted*0.18)*1.18;}" +
+            "else{float glow=mix(0.48,1.25,1.0-clamp(uLight,0.0,1.0));lit=max(lit,albedo*glow);}}" +
             "float fog=smoothstep(uFogEnd*0.47,uFogEnd,viewDist);" +
             "fragColor=vec4(mix(lit,uFogColor,fog),vColor.a);}\n";
 
@@ -4719,6 +5256,87 @@ public final class GameRenderer {
                     tri(p(x,ya,z),p(x+ca*radius,ya,z+sa*radius),p(x+cb*radius,ya,z+sb*radius),color,1,gloss);
                     tri(p(x,yb,z),p(x+cb*radius,yb,z+sb*radius),p(x+ca*radius,yb,z+sa*radius),color,1,gloss);
                 }
+            }
+        }
+        float[] toArray() {
+            float[] out = new float[size];
+            System.arraycopy(values, 0, out, 0, size);
+            return out;
+        }
+        void ledTube(float[] a, float[] b, float halfH, float halfD, int color, float gloss) {
+            float[] a0 = p(a[0], a[1] - halfH, a[2] + halfD);
+            float[] a1 = p(a[0], a[1] + halfH, a[2] + halfD);
+            float[] a2 = p(a[0], a[1] + halfH, a[2] - halfD);
+            float[] a3 = p(a[0], a[1] - halfH, a[2] - halfD);
+            float[] b0 = p(b[0], b[1] - halfH, b[2] + halfD);
+            float[] b1 = p(b[0], b[1] + halfH, b[2] + halfD);
+            float[] b2 = p(b[0], b[1] + halfH, b[2] - halfD);
+            float[] b3 = p(b[0], b[1] - halfH, b[2] - halfD);
+            quad(a0, b0, b1, a1, color, 1f, gloss);
+            quad(b3, a3, a2, b2, color, 1f, gloss);
+            quad(a1, b1, b2, a2, color, 1f, gloss);
+            quad(a3, b3, b0, a0, color, 1f, gloss);
+        }
+        void glowDisc(float cx, float cy, float cz,
+                      float ux, float uy, float uz,
+                      float vx, float vy, float vz,
+                      float rx, float ry,
+                      int centerColor, float centerAlpha,
+                      int midColor, float midAlpha, int segments, float gloss) {
+            float nx = uy * vz - uz * vy;
+            float ny = uz * vx - ux * vz;
+            float nz = ux * vy - uy * vx;
+            float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6f;
+            nx /= nl; ny /= nl; nz /= nl;
+            float[] c = p(cx, cy, cz);
+            for (int i = 0; i < segments; i++) {
+                double a0 = 2.0 * Math.PI * i / segments;
+                double a1 = 2.0 * Math.PI * (i + 1) / segments;
+                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+                float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+                float[] m0 = p(cx + (ux * c0 * rx + vx * s0 * ry) * 0.42f,
+                        cy + (uy * c0 * rx + vy * s0 * ry) * 0.42f,
+                        cz + (uz * c0 * rx + vz * s0 * ry) * 0.42f);
+                float[] m1 = p(cx + (ux * c1 * rx + vx * s1 * ry) * 0.42f,
+                        cy + (uy * c1 * rx + vy * s1 * ry) * 0.42f,
+                        cz + (uz * c1 * rx + vz * s1 * ry) * 0.42f);
+                float[] o0 = p(cx + ux * c0 * rx + vx * s0 * ry,
+                        cy + uy * c0 * rx + vy * s0 * ry,
+                        cz + uz * c0 * rx + vz * s0 * ry);
+                float[] o1 = p(cx + ux * c1 * rx + vx * s1 * ry,
+                        cy + uy * c1 * rx + vy * s1 * ry,
+                        cz + uz * c1 * rx + vz * s1 * ry);
+                vertex(c, nx, ny, nz, centerColor, centerAlpha, gloss);
+                vertex(m0, nx, ny, nz, midColor, midAlpha, gloss);
+                vertex(m1, nx, ny, nz, midColor, midAlpha, gloss);
+                vertex(m0, nx, ny, nz, midColor, midAlpha, gloss);
+                vertex(o0, nx, ny, nz, midColor, 0f, gloss);
+                vertex(o1, nx, ny, nz, midColor, 0f, gloss);
+                vertex(m0, nx, ny, nz, midColor, midAlpha, gloss);
+                vertex(o1, nx, ny, nz, midColor, 0f, gloss);
+                vertex(m1, nx, ny, nz, midColor, midAlpha, gloss);
+            }
+        }
+        void glowBeamCone(float sx, float sy, float sz,
+                          float ex, float ey, float ez,
+                          float startRx, float startRy,
+                          float endRx, float endRy,
+                          int color, float startAlpha, int segments, float gloss) {
+            for (int i = 0; i < segments; i++) {
+                double a0 = 2.0 * Math.PI * i / segments;
+                double a1 = 2.0 * Math.PI * (i + 1) / segments;
+                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+                float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+                float[] p0 = p(sx + c0 * startRx, sy + s0 * startRy, sz);
+                float[] p1 = p(sx + c1 * startRx, sy + s1 * startRy, sz);
+                float[] q0 = p(ex + c0 * endRx, ey + s0 * endRy, ez);
+                float[] q1 = p(ex + c1 * endRx, ey + s1 * endRy, ez);
+                vertex(p0, 0f, 1f, 0f, color, startAlpha, gloss);
+                vertex(q0, 0f, 1f, 0f, color, 0f, gloss);
+                vertex(q1, 0f, 1f, 0f, color, 0f, gloss);
+                vertex(p0, 0f, 1f, 0f, color, startAlpha, gloss);
+                vertex(q1, 0f, 1f, 0f, color, 0f, gloss);
+                vertex(p1, 0f, 1f, 0f, color, startAlpha, gloss);
             }
         }
         Mesh upload(GlApi gl, boolean dynamic) {
