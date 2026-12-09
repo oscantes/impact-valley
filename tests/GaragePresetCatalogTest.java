@@ -5,6 +5,8 @@ public final class GaragePresetCatalogTest {
     public static void main(String[] args) {
         GaragePresetCatalog catalog = new GaragePresetCatalog();
         VehicleSetup setup = new VehicleSetup(230, 250, true, false, true);
+        setup.setWheelOffsetMm(0, -70);
+        setup.setWheelOffsetMm(1, -60);
         int[] stages = new int[VehicleUpgradeCatalog.PART_COUNT];
         stages[5] = 4;
         stages[3] = 3;
@@ -12,6 +14,8 @@ public final class GaragePresetCatalogTest {
         stages[5] = 0;
         GaragePresetCatalog.Preset saved = catalog.get(2, 1);
         check(saved.upgrades[5] == 4, "saving must copy the upgrade array");
+        check(saved.frontWheelOffsetMm == -70 && saved.rearWheelOffsetMm == -60,
+                "saving must preserve front and rear wheel offsets");
         saved.upgrades[5] = 1;
         check(catalog.get(2, 1).upgrades[5] == 4,
                 "UI snapshots must not mutate the saved tune");

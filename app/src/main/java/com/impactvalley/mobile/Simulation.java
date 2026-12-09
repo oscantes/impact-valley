@@ -331,8 +331,12 @@ public final class Simulation {
         public float engineTorqueNm;
         /** -1 reverse, 0 neutral, 1 through 6 forward. */
         public int gear;
+        /** Transmission mode: MODE_AUTO_DRIVE (0), MODE_AUTO_SPORT (1), or MODE_MANUAL (2). */
+        public int transmissionMode = GearboxModel.MODE_AUTO_DRIVE;
         /** Automatic by default; sequential selection is saved in game settings. */
         public boolean manualGearbox;
+        /** Stateful automatic shift controller (aggression, kickdown, lift-off hold). */
+        final PowertrainModel.AutoShiftState autoShift = new PowertrainModel.AutoShiftState();
         /** Short on-screen response when a sequential request is unsafe. */
         public String shiftWarning = "";
         public float shiftWarningSeconds;
@@ -357,6 +361,8 @@ public final class Simulation {
         public float lsdLock = 0.40f;
         public float arbBalance = 0.10f;
         public float maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
+        public int frontWheelOffsetMm = VehicleSetup.STOCK_WHEEL_OFFSET_MM;
+        public int rearWheelOffsetMm = VehicleSetup.STOCK_WHEEL_OFFSET_MM;
         /** 0 = direct full-lock steering at all speeds; 1 = maximum grip-limited speed damping. */
         public float speedSensitiveSteering = 1f;
         /** True when the handbrake was pulled while standing still to hold the car parked. */
@@ -954,11 +960,24 @@ public final class Simulation {
     }
 
     public void setManualGearbox(boolean manual) {
-        car.manualGearbox = manual;
+        setTransmissionMode(manual ? GearboxModel.MODE_MANUAL : GearboxModel.MODE_AUTO_DRIVE);
+    }
+
+    public void setTransmissionMode(int mode) {
+        int normalized = GearboxModel.normalizeMode(mode);
+        car.transmissionMode = normalized;
+        car.manualGearbox = normalized == GearboxModel.MODE_MANUAL;
         pendingShift = 0;
         car.shiftWarningSeconds = 0f;
         car.shiftWarning = "";
-        if (!manual && car.gear == 0) car.gear = 1;
+        if (!car.manualGearbox && car.gear == 0) car.gear = 1;
+        if (normalized == GearboxModel.MODE_AUTO_SPORT) {
+            car.autoShift.aggression = Math.max(car.autoShift.aggression, 0.56f);
+        }
+    }
+
+    public int getTransmissionMode() {
+        return car.transmissionMode;
     }
 
     /** Called once per touch or keyboard tap; one shift can wait for clutch release. */
@@ -1081,6 +1100,7 @@ public final class Simulation {
         car.tractionControlActive = false;
         car.stabilityControlActive = false;
         car.powertrain.reset();
+        car.autoShift.reset();
         car.brakes.reset();
         car.struts.reset();
         car.stabilityState.reset();
@@ -1364,6 +1384,7 @@ public final class Simulation {
                         spec.redlineRpm + ecuLevel * 100f, WHEEL_RADIUS);
                 pendingShift = 0;
                 if (nextGear != car.gear) {
+                    car.autoShift.lastShiftDown = nextGear < car.gear && nextGear > 0 && car.gear > 0;
                     car.shiftCooldown = GearboxModel.shiftSeconds(car.gear,
                             nextGear, gearboxLevel);
                     car.gear = nextGear;
@@ -1375,22 +1396,31 @@ public final class Simulation {
                 }
             }
         } else {
+            boolean sportAuto = car.transmissionMode == GearboxModel.MODE_AUTO_SPORT;
             if (car.gear != -1 && brake > 0.18f && throttle < 0.08f
                     && bodyFwdSpeed < 0.65f) {
                 car.gear = -1;
-                car.shiftCooldown = 0.25f * (1f - 0.08f * gearboxLevel);
+                car.autoShift.lastShiftDown = false;
+                car.shiftCooldown = GearboxModel.autoShiftSeconds(1, -1, gearboxLevel, sportAuto);
             } else if (car.gear == -1 && throttle > 0.12f && bodyFwdSpeed > -0.65f) {
                 car.gear = 1;
-                car.shiftCooldown = 0.25f * (1f - 0.08f * gearboxLevel);
+                car.autoShift.lastShiftDown = false;
+                car.shiftCooldown = GearboxModel.autoShiftSeconds(-1, 1, gearboxLevel, sportAuto);
             }
-            if (car.gear > 0 && car.shiftCooldown <= 0f) {
-                int nextGear = PowertrainModel.nextForwardGear(car.gear, car.rpm,
-                        bodyFwdSpeed, throttle, spec.gearRatios, spec.finalDrive,
+            if (car.gear > 0) {
+                float maxDrivenSlip = Math.max(Math.abs(car.powertrain.slipRatio[2]),
+                        Math.abs(car.powertrain.slipRatio[3]));
+                float lateralAccel = bodyFwdSpeed * car.yawRate;
+                int nextGear = PowertrainModel.stepAutoShift(car.autoShift, dt,
+                        car.gear, car.rpm, bodyFwdSpeed, throttle, brake,
+                        lateralAccel, maxDrivenSlip,
+                        spec.gearRatios, spec.finalDrive,
                         spec.upshiftRpm + ecuLevel * 85f, spec.downshiftRpm,
-                        WHEEL_RADIUS);
+                        spec.redlineRpm + ecuLevel * 100f, WHEEL_RADIUS,
+                        sportAuto, car.shiftCooldown <= 0f);
                 if (nextGear != car.gear) {
-                    car.shiftCooldown = (nextGear > car.gear ? .42f : .32f)
-                            * (1f - .08f * gearboxLevel);
+                    car.shiftCooldown = GearboxModel.autoShiftSeconds(car.gear,
+                            nextGear, gearboxLevel, sportAuto);
                     car.gear = nextGear;
                 }
             }
@@ -1549,6 +1579,7 @@ public final class Simulation {
                 engineTorque, car.engineHealth, spec.redlineRpm + ecuLevel * 100f,
                 ratio, spec.finalDrive, efficiency, bodyFwdSpeed,
                 .36f + (spec.mass - 1540f) * .00018f, car.shiftCooldown > 0f,
+                car.shiftCooldown > 0f && car.autoShift.lastShiftDown,
                 car.ignitionOn && (car.engineRunning || cranking), cranking);
         car.rpm = PowertrainModel.engineRpm(car.powertrain);
         car.brakeLight = (brake > .08f && !automaticReverse)
@@ -1558,10 +1589,11 @@ public final class Simulation {
         // Differential capacity uses the same yaw-rotated wheel footprints as
         // the tire solver below; fixed world offsets invent a split surface
         // whenever the car is sideways near a shoulder.
-        float rearLeftX = car.x + c * WHEEL_X[2] - s * WHEEL_Z[2];
-        float rearLeftZ = car.z + s * WHEEL_X[2] + c * WHEEL_Z[2];
-        float rearRightX = car.x + c * WHEEL_X[3] - s * WHEEL_Z[3];
-        float rearRightZ = car.z + s * WHEEL_X[3] + c * WHEEL_Z[3];
+        float rlLx = wheelLocalX(car, 2), rrLx = wheelLocalX(car, 3);
+        float rearLeftX = car.x + c * rlLx - s * WHEEL_Z[2];
+        float rearLeftZ = car.z + s * rlLx + c * WHEEL_Z[2];
+        float rearRightX = car.x + c * rrLx - s * WHEEL_Z[3];
+        float rearRightZ = car.z + s * rrLx + c * WHEEL_Z[3];
         float leftCapacity = car.detachedParts[4].active ? 0f : Math.max(100f, car.wheelLoad[2]
                 * (1f - car.wheelDamage[2]) * surfaceGrip(rearLeftX, rearLeftZ, car.y));
         float rightCapacity = car.detachedParts[5].active ? 0f : Math.max(100f, car.wheelLoad[3]
@@ -1615,7 +1647,8 @@ public final class Simulation {
         // transfer load across each axle before tire forces are calculated.
         for (int i = 0; i < 4; i++) {
             float damage = car.wheelDamage[i];
-            float lx = WHEEL_X[i] - Math.signum(WHEEL_X[i]) * damage * .08f;
+            float baseLx = wheelLocalX(car, i);
+            float lx = baseLx - Math.signum(baseLx) * damage * .08f;
             float lz = WHEEL_Z[i] + (i < 2 ? 1f : -1f) * damage * .10f;
             float ly = -.25f;
             float rolledX = lx * cosRoll - ly * sinRoll;
@@ -1655,8 +1688,10 @@ public final class Simulation {
             float rearH = 0.5f * (car.struts.roadHeightM[2] + car.struts.roadHeightM[3]);
             float rightH = 0.5f * (car.struts.roadHeightM[1] + car.struts.roadHeightM[3]);
             float leftH = 0.5f * (car.struts.roadHeightM[0] + car.struts.roadHeightM[2]);
+            float trackSpan = Math.max(0.8f, ((wheelLocalX(car, 1) - wheelLocalX(car, 0))
+                    + (wheelLocalX(car, 3) - wheelLocalX(car, 2))) * 0.5f);
             float slopeFwd = clamp((frontH - rearH) / 2.93f, -0.35f, 0.35f);
-            float slopeRight = clamp((rightH - leftH) / 1.76f, -0.35f, 0.35f);
+            float slopeRight = clamp((rightH - leftH) / trackSpan, -0.35f, 0.35f);
             if (Math.abs(slopeFwd) > 0.002f || Math.abs(slopeRight) > 0.002f) {
                 float slopeFwdForce = -groundedNormalSum * slopeFwd;
                 float slopeRightForce = -groundedNormalSum * slopeRight;
@@ -1669,7 +1704,8 @@ public final class Simulation {
         int wheelsOnTrackOrKerb = 0;
         for (int i = 0; i < 4; i++) {
             float damage = car.wheelDamage[i];
-            float lx = WHEEL_X[i] - Math.signum(WHEEL_X[i]) * damage * .08f;
+            float baseLx = wheelLocalX(car, i);
+            float lx = baseLx - Math.signum(baseLx) * damage * .08f;
             float lz = WHEEL_Z[i] + (i < 2 ? 1f : -1f) * damage * .10f;
             float wx = wheelContactX[i];
             float wz = wheelContactZ[i];
@@ -2916,10 +2952,20 @@ public final class Simulation {
         part.rollRate = clamp(contactX * 3.2f, -4f, 4f);
     }
 
+    static float wheelLocalX(Car car, int wheel) {
+        float base = WHEEL_X[wheel];
+        if (car == null) return base;
+        int offsetMm = wheel < 2 ? car.frontWheelOffsetMm : car.rearWheelOffsetMm;
+        float offsetM = clamp(offsetMm * 0.001f,
+                VehicleSetup.MIN_WHEEL_OFFSET_MM * 0.001f,
+                VehicleSetup.MAX_WHEEL_OFFSET_MM * 0.001f);
+        return base + Math.signum(base) * offsetM;
+    }
+
     private void detachWheel(int wheel, float impactSpeed) {
         DetachedPart part = car.detachedParts[wheel + 2];
         if (part.active) return;
-        float lx = WHEEL_X[wheel], lz = WHEEL_Z[wheel];
+        float lx = wheelLocalX(car, wheel), lz = WHEEL_Z[wheel];
         float ly = -.645f - .19f * clamp(car.suspension[wheel], 0f, 1f);
         float cr = (float) Math.cos(car.roll), sr = (float) Math.sin(car.roll);
         float cp = (float) Math.cos(car.pitch), sp = (float) Math.sin(car.pitch);
@@ -4213,7 +4259,7 @@ public final class Simulation {
         if (!roofFirst && Math.abs(lx) > .56f && impactSpeed > 4f) {
             int axle = lz < 0f ? 0 : 2;
             int wheel = axle + (lx > 0f ? 1 : 0);
-            float dx = Math.abs(lx) - .88f;
+            float dx = Math.abs(lx) - Math.abs(wheelLocalX(car, wheel));
             float dz = lz - WHEEL_Z[wheel];
             float mountDistance2 = dx * dx + dz * dz;
             if (mountDistance2 < 1.44f) {

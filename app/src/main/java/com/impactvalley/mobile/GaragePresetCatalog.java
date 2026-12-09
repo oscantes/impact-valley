@@ -8,6 +8,7 @@ public final class GaragePresetCatalog {
         public final int[] upgrades;
         public final int frontPressureKpa, rearPressureKpa, paint;
         public final int brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg;
+        public final int frontWheelOffsetMm, rearWheelOffsetMm;
         public final boolean abs, tractionControl, stabilityControl;
         public float zeroTo100Seconds = -1f;
         public float brake100to0Meters = -1f;
@@ -38,6 +39,17 @@ public final class GaragePresetCatalog {
                int maxSteerAngleDeg,
                boolean abs, boolean tractionControl, boolean stabilityControl,
                int paint) {
+            this(upgrades, frontPressureKpa, rearPressureKpa,
+                    brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg,
+                    VehicleSetup.STOCK_WHEEL_OFFSET_MM, VehicleSetup.STOCK_WHEEL_OFFSET_MM,
+                    abs, tractionControl, stabilityControl, paint);
+        }
+
+        Preset(int[] upgrades, int frontPressureKpa, int rearPressureKpa,
+               int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+               int maxSteerAngleDeg, int frontWheelOffsetMm, int rearWheelOffsetMm,
+               boolean abs, boolean tractionControl, boolean stabilityControl,
+               int paint) {
             if (upgrades == null || upgrades.length != VehicleUpgradeCatalog.PART_COUNT)
                 throw new IllegalArgumentException("one stage per upgrade is required");
             this.upgrades = upgrades.clone();
@@ -49,6 +61,8 @@ public final class GaragePresetCatalog {
             this.lsdLockPct = VehicleSetup.normalizeLsdLock(lsdLockPct);
             this.arbBalancePct = VehicleSetup.normalizeArbBalance(arbBalancePct);
             this.maxSteerAngleDeg = VehicleSetup.normalizeSteerAngle(maxSteerAngleDeg);
+            this.frontWheelOffsetMm = VehicleSetup.normalizeWheelOffsetMm(frontWheelOffsetMm);
+            this.rearWheelOffsetMm = VehicleSetup.normalizeWheelOffsetMm(rearWheelOffsetMm);
             this.abs = abs;
             this.tractionControl = tractionControl;
             this.stabilityControl = stabilityControl;
@@ -58,6 +72,7 @@ public final class GaragePresetCatalog {
         public Preset copy() {
             Preset copy = new Preset(upgrades, frontPressureKpa, rearPressureKpa,
                     brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg,
+                    frontWheelOffsetMm, rearWheelOffsetMm,
                     abs, tractionControl, stabilityControl, paint);
             copy.zeroTo100Seconds = zeroTo100Seconds;
             copy.brake100to0Meters = brake100to0Meters;
@@ -76,6 +91,8 @@ public final class GaragePresetCatalog {
                     || lsdLockPct != setup.lsdLockPct
                     || arbBalancePct != setup.arbBalancePct
                     || maxSteerAngleDeg != setup.maxSteerAngleDeg
+                    || frontWheelOffsetMm != setup.frontWheelOffsetMm
+                    || rearWheelOffsetMm != setup.rearWheelOffsetMm
                     || abs != setup.absEnabled
                     || tractionControl != setup.tractionControlEnabled
                     || stabilityControl != setup.stabilityControlEnabled
@@ -108,6 +125,7 @@ public final class GaragePresetCatalog {
         Preset next = new Preset(upgrades, setup.frontColdPressureKpa,
                 setup.rearColdPressureKpa, setup.brakeBiasFrontPct,
                 setup.lsdLockPct, setup.arbBalancePct, setup.maxSteerAngleDeg,
+                setup.frontWheelOffsetMm, setup.rearWheelOffsetMm,
                 setup.absEnabled, setup.tractionControlEnabled,
                 setup.stabilityControlEnabled, paint);
         // Saving an unchanged setup retains its measured results. Changing any

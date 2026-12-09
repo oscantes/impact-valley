@@ -27,12 +27,19 @@ final class VehicleSetup {
     static final int STEER_ANGLE_STEP_DEG = 2;
     static final int STOCK_STEER_ANGLE_DEG = 28;
 
+    static final int MIN_WHEEL_OFFSET_MM = -100;
+    static final int MAX_WHEEL_OFFSET_MM = 100;
+    static final int WHEEL_OFFSET_STEP_MM = 10;
+    static final int STOCK_WHEEL_OFFSET_MM = 0;
+
     int frontColdPressureKpa;
     int rearColdPressureKpa;
     int brakeBiasFrontPct;
     int lsdLockPct;
     int arbBalancePct;
     int maxSteerAngleDeg;
+    int frontWheelOffsetMm;
+    int rearWheelOffsetMm;
     boolean absEnabled;
     boolean tractionControlEnabled;
     boolean stabilityControlEnabled;
@@ -42,7 +49,7 @@ final class VehicleSetup {
                  boolean stabilityControlEnabled) {
         this(frontPressureKpa, rearPressureKpa,
                 STOCK_BRAKE_BIAS_PCT, STOCK_LSD_LOCK_PCT, STOCK_ARB_BALANCE_PCT,
-                STOCK_STEER_ANGLE_DEG,
+                STOCK_STEER_ANGLE_DEG, STOCK_WHEEL_OFFSET_MM, STOCK_WHEEL_OFFSET_MM,
                 absEnabled, tractionControlEnabled, stabilityControlEnabled);
     }
 
@@ -52,7 +59,7 @@ final class VehicleSetup {
                  boolean stabilityControlEnabled) {
         this(frontPressureKpa, rearPressureKpa,
                 brakeBiasFrontPct, lsdLockPct, arbBalancePct,
-                STOCK_STEER_ANGLE_DEG,
+                STOCK_STEER_ANGLE_DEG, STOCK_WHEEL_OFFSET_MM, STOCK_WHEEL_OFFSET_MM,
                 absEnabled, tractionControlEnabled, stabilityControlEnabled);
     }
 
@@ -61,12 +68,25 @@ final class VehicleSetup {
                  int maxSteerAngleDeg,
                  boolean absEnabled, boolean tractionControlEnabled,
                  boolean stabilityControlEnabled) {
+        this(frontPressureKpa, rearPressureKpa,
+                brakeBiasFrontPct, lsdLockPct, arbBalancePct,
+                maxSteerAngleDeg, STOCK_WHEEL_OFFSET_MM, STOCK_WHEEL_OFFSET_MM,
+                absEnabled, tractionControlEnabled, stabilityControlEnabled);
+    }
+
+    VehicleSetup(int frontPressureKpa, int rearPressureKpa,
+                 int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+                 int maxSteerAngleDeg, int frontWheelOffsetMm, int rearWheelOffsetMm,
+                 boolean absEnabled, boolean tractionControlEnabled,
+                 boolean stabilityControlEnabled) {
         frontColdPressureKpa = normalizePressure(frontPressureKpa);
         rearColdPressureKpa = normalizePressure(rearPressureKpa);
         this.brakeBiasFrontPct = normalizeBrakeBias(brakeBiasFrontPct);
         this.lsdLockPct = normalizeLsdLock(lsdLockPct);
         this.arbBalancePct = normalizeArbBalance(arbBalancePct);
         this.maxSteerAngleDeg = normalizeSteerAngle(maxSteerAngleDeg);
+        this.frontWheelOffsetMm = normalizeWheelOffsetMm(frontWheelOffsetMm);
+        this.rearWheelOffsetMm = normalizeWheelOffsetMm(rearWheelOffsetMm);
         this.absEnabled = absEnabled;
         this.tractionControlEnabled = tractionControlEnabled;
         this.stabilityControlEnabled = stabilityControlEnabled;
@@ -100,6 +120,14 @@ final class VehicleSetup {
         return maxSteerAngleDeg;
     }
 
+    int setWheelOffsetMm(int axle, int requestedMm) {
+        int offset = normalizeWheelOffsetMm(requestedMm);
+        if (axle == 0) frontWheelOffsetMm = offset;
+        else if (axle == 1) rearWheelOffsetMm = offset;
+        else throw new IllegalArgumentException("axle must be front or rear");
+        return offset;
+    }
+
     void resetHandlingToStock() {
         frontColdPressureKpa = STOCK_PRESSURE_KPA;
         rearColdPressureKpa = STOCK_PRESSURE_KPA;
@@ -107,6 +135,8 @@ final class VehicleSetup {
         lsdLockPct = STOCK_LSD_LOCK_PCT;
         arbBalancePct = STOCK_ARB_BALANCE_PCT;
         maxSteerAngleDeg = STOCK_STEER_ANGLE_DEG;
+        frontWheelOffsetMm = STOCK_WHEEL_OFFSET_MM;
+        rearWheelOffsetMm = STOCK_WHEEL_OFFSET_MM;
     }
 
     void apply(Simulation.Car car) {
@@ -121,6 +151,8 @@ final class VehicleSetup {
         car.lsdLock = lsdLockPct / 100f;
         car.arbBalance = arbBalancePct / 100f;
         car.maxSteerAngleDeg = maxSteerAngleDeg;
+        car.frontWheelOffsetMm = frontWheelOffsetMm;
+        car.rearWheelOffsetMm = rearWheelOffsetMm;
     }
 
     void applyPressure(Simulation.Car car, int axle) {
@@ -190,5 +222,13 @@ final class VehicleSetup {
         return MIN_STEER_ANGLE_DEG + Math.round(
                 (bounded - MIN_STEER_ANGLE_DEG) / (float) STEER_ANGLE_STEP_DEG)
                 * STEER_ANGLE_STEP_DEG;
+    }
+
+    static int normalizeWheelOffsetMm(int requestedMm) {
+        int bounded = Math.max(MIN_WHEEL_OFFSET_MM,
+                Math.min(MAX_WHEEL_OFFSET_MM, requestedMm));
+        return MIN_WHEEL_OFFSET_MM + Math.round(
+                (bounded - MIN_WHEEL_OFFSET_MM) / (float) WHEEL_OFFSET_STEP_MM)
+                * WHEEL_OFFSET_STEP_MM;
     }
 }

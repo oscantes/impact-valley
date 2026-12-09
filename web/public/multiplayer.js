@@ -29,8 +29,8 @@
   var hostConn = null;
   // Roster for UI (excludes self? includes all players with isSelf flag)
   var roster = [];
-  // Reusable Float32Array to avoid per-packet GC in hot 25Hz path (24 floats, backward-compatible with 16)
-  var STATE_LEN = 24;
+  // Reusable Float32Array to avoid per-packet GC in hot 25Hz path (26 floats, backward-compatible with 24/16)
+  var STATE_LEN = 26;
   var rxBuffer = new Float32Array(STATE_LEN);
   var rxBufferLegacy = new Float32Array(16);
 
@@ -242,8 +242,10 @@
   function handleIncomingState(slot, peerId, name, arr) {
     if (!callbacks || !callbacks.onRemote || !arr || arr.length < 16) return;
     if (peerId === localId) return;
-    if (arr.length >= STATE_LEN) {
-      for (var i = 0; i < STATE_LEN; i++) rxBuffer[i] = arr[i];
+    if (arr.length >= 24) {
+      var copyLen = Math.min(arr.length, STATE_LEN);
+      for (var i = 0; i < copyLen; i++) rxBuffer[i] = arr[i];
+      for (var k = copyLen; k < STATE_LEN; k++) rxBuffer[k] = 0;
       callbacks.onRemote(slot, peerId, name || 'Driver', rxBuffer);
     } else {
       for (var j = 0; j < 16; j++) rxBufferLegacy[j] = arr[j];

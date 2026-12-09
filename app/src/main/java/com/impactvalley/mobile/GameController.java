@@ -178,6 +178,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setControlBindings(bindings);
 
         restorePresets();
+        int savedVehicleType = VehicleCatalog.clampId(preferences.getInt("vehicle_type", 0));
         vehicleSetup = new VehicleSetup(
                 preferences.getInt("front_cold_pressure_kpa",
                         VehicleSetup.STOCK_PRESSURE_KPA),
@@ -191,6 +192,10 @@ public final class GameController implements HudOverlay.Actions {
                         VehicleSetup.STOCK_ARB_BALANCE_PCT),
                 preferences.getInt("max_steer_angle_deg",
                         VehicleSetup.STOCK_STEER_ANGLE_DEG),
+                preferences.getInt("front_wheel_offset_mm_" + savedVehicleType,
+                        VehicleSetup.STOCK_WHEEL_OFFSET_MM),
+                preferences.getInt("rear_wheel_offset_mm_" + savedVehicleType,
+                        VehicleSetup.STOCK_WHEEL_OFFSET_MM),
                 preferences.getBoolean("abs_enabled", true),
                 preferences.getBoolean("traction_control_enabled", true),
                 preferences.getBoolean("stability_control_enabled", true));
@@ -200,6 +205,8 @@ public final class GameController implements HudOverlay.Actions {
                 vehicleSetup.lsdLockPct,
                 vehicleSetup.arbBalancePct,
                 vehicleSetup.maxSteerAngleDeg,
+                vehicleSetup.frontWheelOffsetMm,
+                vehicleSetup.rearWheelOffsetMm,
                 vehicleSetup.absEnabled,
                 vehicleSetup.tractionControlEnabled,
                 vehicleSetup.stabilityControlEnabled);
@@ -221,15 +228,20 @@ public final class GameController implements HudOverlay.Actions {
         }
         int savedQuality = clampInt(preferences.getInt("quality", GraphicsSettings.HIGH),
                 GraphicsSettings.LOW, GraphicsSettings.HIGH);
+        boolean legacyManual = preferences.getBoolean("manual_gearbox", false);
+        int savedTransmissionMode = GearboxModel.normalizeMode(preferences.getInt(
+                "transmission_mode",
+                legacyManual ? GearboxModel.MODE_MANUAL : GearboxModel.MODE_AUTO_DRIVE));
         overlay.setSettings(
                 savedQuality,
                 preferences.getInt("paint", 0),
                 preferences.getInt("control_mode", 0),
                 preferences.getFloat("steering_sensitivity", 0.68f),
                 preferences.getFloat("sound_volume", 0.8f),
-                preferences.getBoolean("manual_gearbox", false),
+                savedTransmissionMode == GearboxModel.MODE_MANUAL,
                 preferences.getBoolean("auto_wipers", true),
                 preferences.getBoolean("menu_clicks", true));
+        overlay.setTransmissionMode(savedTransmissionMode);
         GraphicsSettings savedGraphics = new GraphicsSettings(savedQuality);
         savedGraphics.setViewDistance(preferences.getInt("gfx_view_distance", savedQuality));
         savedGraphics.setTerrainDetail(preferences.getInt("gfx_terrain_detail", savedQuality));
@@ -272,10 +284,9 @@ public final class GameController implements HudOverlay.Actions {
         gpRightCenterX = clamp(preferences.getFloat("gp_center_rx", 0f), -0.5f, 0.5f);
         gpRightCenterY = clamp(preferences.getFloat("gp_center_ry", 0f), -0.5f, 0.5f);
         overlay.setGamepadDeadzones(gpLeftDeadzone, gpRightDeadzone);
-        int savedVehicleType = VehicleCatalog.clampId(preferences.getInt("vehicle_type", 0));
         synchronized (simulation) {
             simulation.selectVehicle(savedVehicleType);
-            simulation.setManualGearbox(preferences.getBoolean("manual_gearbox", false));
+            simulation.setTransmissionMode(savedTransmissionMode);
             simulation.car.speedSensitiveSteering = speedSensitiveSteering;
             vehicleSetup.apply(simulation.car);
         }
@@ -327,6 +338,8 @@ public final class GameController implements HudOverlay.Actions {
                         preferences.getInt(key + "lsd_lock", VehicleSetup.STOCK_LSD_LOCK_PCT),
                         preferences.getInt(key + "arb_balance", VehicleSetup.STOCK_ARB_BALANCE_PCT),
                         preferences.getInt(key + "max_steer_angle", VehicleSetup.STOCK_STEER_ANGLE_DEG),
+                        preferences.getInt(key + "front_offset_mm", VehicleSetup.STOCK_WHEEL_OFFSET_MM),
+                        preferences.getInt(key + "rear_offset_mm", VehicleSetup.STOCK_WHEEL_OFFSET_MM),
                         preferences.getBoolean(key + "abs", true),
                         preferences.getBoolean(key + "tc", true),
                         preferences.getBoolean(key + "esc", true),
@@ -351,6 +364,8 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt(key + "lsd_lock", preset.lsdLockPct);
         preferences.putInt(key + "arb_balance", preset.arbBalancePct);
         preferences.putInt(key + "max_steer_angle", preset.maxSteerAngleDeg);
+        preferences.putInt(key + "front_offset_mm", preset.frontWheelOffsetMm);
+        preferences.putInt(key + "rear_offset_mm", preset.rearWheelOffsetMm);
         preferences.putBoolean(key + "abs", preset.abs);
         preferences.putBoolean(key + "tc", preset.tractionControl);
         preferences.putBoolean(key + "esc", preset.stabilityControl);
@@ -1839,11 +1854,13 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     @Override
-    public void onTransmissionModeChanged(boolean manual) {
+    public void onTransmissionModeChanged(int mode) {
+        int normalized = GearboxModel.normalizeMode(mode);
         synchronized (simulation) {
-            simulation.setManualGearbox(manual);
+            simulation.setTransmissionMode(normalized);
         }
-        preferences.putBoolean("manual_gearbox", manual);
+        preferences.putInt("transmission_mode", normalized);
+        preferences.putBoolean("manual_gearbox", normalized == GearboxModel.MODE_MANUAL);
         preferences.flush();
     }
 
@@ -1904,9 +1921,33 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     @Override
-    public void onResetSetupHandlingRequested() {
+    public void onFrontWheelOffsetChanged(int offsetMm) {
         setActivePresetSlot(-1);
         synchronized (simulation) {
+            int offset = vehicleSetup.setWheelOffsetMm(0, offsetMm);
+            vehicleSetup.applyHandling(simulation.car);
+            preferences.putInt("front_wheel_offset_mm_" + simulation.car.vehicleType, offset);
+            preferences.flush();
+        }
+    }
+
+    @Override
+    public void onRearWheelOffsetChanged(int offsetMm) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int offset = vehicleSetup.setWheelOffsetMm(1, offsetMm);
+            vehicleSetup.applyHandling(simulation.car);
+            preferences.putInt("rear_wheel_offset_mm_" + simulation.car.vehicleType, offset);
+            preferences.flush();
+        }
+    }
+
+    @Override
+    public void onResetSetupHandlingRequested() {
+        setActivePresetSlot(-1);
+        int vehicleType;
+        synchronized (simulation) {
+            vehicleType = simulation.car.vehicleType;
             vehicleSetup.resetHandlingToStock();
             vehicleSetup.apply(simulation.car);
         }
@@ -1916,6 +1957,8 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("lsd_lock_pct", vehicleSetup.lsdLockPct);
         preferences.putInt("arb_balance_pct", vehicleSetup.arbBalancePct);
         preferences.putInt("max_steer_angle_deg", vehicleSetup.maxSteerAngleDeg);
+        preferences.putInt("front_wheel_offset_mm_" + vehicleType, vehicleSetup.frontWheelOffsetMm);
+        preferences.putInt("rear_wheel_offset_mm_" + vehicleType, vehicleSetup.rearWheelOffsetMm);
         preferences.flush();
     }
 
@@ -2326,6 +2369,8 @@ public final class GameController implements HudOverlay.Actions {
             vehicleSetup.lsdLockPct = preset.lsdLockPct;
             vehicleSetup.arbBalancePct = preset.arbBalancePct;
             vehicleSetup.maxSteerAngleDeg = preset.maxSteerAngleDeg;
+            vehicleSetup.frontWheelOffsetMm = preset.frontWheelOffsetMm;
+            vehicleSetup.rearWheelOffsetMm = preset.rearWheelOffsetMm;
             vehicleSetup.absEnabled = preset.abs;
             vehicleSetup.tractionControlEnabled = preset.tractionControl;
             vehicleSetup.stabilityControlEnabled = preset.stabilityControl;
@@ -2338,7 +2383,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setUpgradeLevels(preset.upgrades);
         overlay.setVehicleSetup(preset.frontPressureKpa, preset.rearPressureKpa,
                 preset.brakeBiasFrontPct, preset.lsdLockPct, preset.arbBalancePct,
-                preset.maxSteerAngleDeg,
+                preset.maxSteerAngleDeg, preset.frontWheelOffsetMm, preset.rearWheelOffsetMm,
                 preset.abs, preset.tractionControl, preset.stabilityControl);
         preferences.putInt("paint", preset.paint);
         preferences.putInt("front_cold_pressure_kpa", preset.frontPressureKpa);
@@ -2347,6 +2392,8 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("lsd_lock_pct", preset.lsdLockPct);
         preferences.putInt("arb_balance_pct", preset.arbBalancePct);
         preferences.putInt("max_steer_angle_deg", preset.maxSteerAngleDeg);
+        preferences.putInt("front_wheel_offset_mm_" + vehicle, preset.frontWheelOffsetMm);
+        preferences.putInt("rear_wheel_offset_mm_" + vehicle, preset.rearWheelOffsetMm);
         preferences.putBoolean("abs_enabled", preset.abs);
         preferences.putBoolean("traction_control_enabled", preset.tractionControl);
         preferences.putBoolean("stability_control_enabled", preset.stabilityControl);
@@ -2364,6 +2411,10 @@ public final class GameController implements HudOverlay.Actions {
             rewindBuffer.clear();
             simulation.selectVehicle(vehicleType);
             upgradeCatalog.applyTo(vehicleType, simulation.car);
+            vehicleSetup.setWheelOffsetMm(0, preferences.getInt(
+                    "front_wheel_offset_mm_" + vehicleType, VehicleSetup.STOCK_WHEEL_OFFSET_MM));
+            vehicleSetup.setWheelOffsetMm(1, preferences.getInt(
+                    "rear_wheel_offset_mm_" + vehicleType, VehicleSetup.STOCK_WHEEL_OFFSET_MM));
             vehicleSetup.apply(simulation.car);
             if (challenges.selected >= 0) {
                 positionAtChallenge(challenges.selected);
@@ -2383,6 +2434,17 @@ public final class GameController implements HudOverlay.Actions {
         lastSoundImpact = null;
         overlay.setVehicleType(vehicleType);
         overlay.setUpgradeLevels(upgradeCatalog.stagesFor(vehicleType));
+        overlay.setVehicleSetup(vehicleSetup.frontColdPressureKpa,
+                vehicleSetup.rearColdPressureKpa,
+                vehicleSetup.brakeBiasFrontPct,
+                vehicleSetup.lsdLockPct,
+                vehicleSetup.arbBalancePct,
+                vehicleSetup.maxSteerAngleDeg,
+                vehicleSetup.frontWheelOffsetMm,
+                vehicleSetup.rearWheelOffsetMm,
+                vehicleSetup.absEnabled,
+                vehicleSetup.tractionControlEnabled,
+                vehicleSetup.stabilityControlEnabled);
         if (audio != null) audio.setVehicleType(vehicleType);
         preferences.putInt("vehicle_type", vehicleType);
         preferences.flush();
@@ -2521,6 +2583,27 @@ public final class GameController implements HudOverlay.Actions {
                                        float turboSpool, float tireSlip,
                                        float engineTemp, int packedRegionDamage,
                                        int turboLevel, int impactSeq) {
+        applyRemotePlayerState(slot, peerId, name, x, y, z, vx, vy, vz,
+                yaw, pitch, roll, steer, speedKmh, vehicleType, paintIndex,
+                detachedMask, damage, brakeLight, headlights, hornActive,
+                engineRunning, rpm, throttle, turboSpool, tireSlip,
+                engineTemp, packedRegionDamage, turboLevel, impactSeq, 0, 0);
+    }
+
+    public void applyRemotePlayerState(int slot, String peerId, String name,
+                                       float x, float y, float z,
+                                       float vx, float vy, float vz,
+                                       float yaw, float pitch, float roll,
+                                       float steer, float speedKmh,
+                                       int vehicleType, int paintIndex,
+                                       int detachedMask, float damage,
+                                       boolean brakeLight, boolean headlights,
+                                       boolean hornActive, boolean engineRunning,
+                                       float rpm, float throttle,
+                                       float turboSpool, float tireSlip,
+                                       float engineTemp, int packedRegionDamage,
+                                       int turboLevel, int impactSeq,
+                                       int frontWheelOffsetMm, int rearWheelOffsetMm) {
         if (slot < 0 || slot >= simulation.remotePlayers.length) return;
         synchronized (simulation) {
             simulation.remotePlayers[slot].applyNetworkState(
@@ -2529,7 +2612,8 @@ public final class GameController implements HudOverlay.Actions {
                     vehicleType, paintIndex, detachedMask, damage,
                     brakeLight, headlights, hornActive, engineRunning,
                     rpm, throttle, turboSpool, tireSlip,
-                    engineTemp, packedRegionDamage, turboLevel, impactSeq);
+                    engineTemp, packedRegionDamage, turboLevel, impactSeq,
+                    frontWheelOffsetMm, rearWheelOffsetMm);
         }
     }
 

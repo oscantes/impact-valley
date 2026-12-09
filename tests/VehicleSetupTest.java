@@ -18,6 +18,7 @@ public final class VehicleSetupTest {
         handbrakeProvidesStrongRearDecelerationAndDriftInitiation();
         hardBrakingStaysStableAndCounterSteerCatchesDrift();
         fastSTurnWithoutBrakingStaysComposedAndSetupParametersTunePhysics();
+        wheelOffsetClampsAppliesToPhysicsAndReducesRollWhenWidened();
         combinedSlipBrakingAndAbsOutperformLockupAndRespondToBias();
         carsAccelerateCleanlyOnDryAndWetGrass();
         System.out.println("Vehicle setup tests passed");
@@ -217,6 +218,10 @@ public final class VehicleSetupTest {
         setup.setLsdLockPct(20);
         check(!presets.get(0, 0).matches(stages, setup, 0),
                 "changing LSD lock must invalidate prior preset match");
+        setup.setLsdLockPct(VehicleSetup.MAX_LSD_LOCK_PCT);
+        setup.setWheelOffsetMm(0, -70);
+        check(!presets.get(0, 0).matches(stages, setup, 0),
+                "changing front wheel offset must invalidate prior preset match");
 
         setup.resetHandlingToStock();
         setup.apply(sim.car);
@@ -224,11 +229,78 @@ public final class VehicleSetupTest {
                         && setup.lsdLockPct == VehicleSetup.STOCK_LSD_LOCK_PCT
                         && setup.arbBalancePct == VehicleSetup.STOCK_ARB_BALANCE_PCT
                         && setup.maxSteerAngleDeg == VehicleSetup.STOCK_STEER_ANGLE_DEG
+                        && setup.frontWheelOffsetMm == VehicleSetup.STOCK_WHEEL_OFFSET_MM
+                        && setup.rearWheelOffsetMm == VehicleSetup.STOCK_WHEEL_OFFSET_MM
                         && close(sim.car.brakeBiasFront, 0.75f)
                         && close(sim.car.lsdLock, 0.40f)
                         && close(sim.car.arbBalance, 0.10f)
-                        && close(sim.car.maxSteerAngleDeg, 28f),
-                "resetHandlingToStock should restore stock brake bias, LSD lock, ARB balance, and steering angle");
+                        && close(sim.car.maxSteerAngleDeg, 28f)
+                        && sim.car.frontWheelOffsetMm == 0
+                        && sim.car.rearWheelOffsetMm == 0,
+                "resetHandlingToStock should restore stock brake bias, LSD lock, ARB balance, steering angle, and wheel offsets");
+    }
+
+    private static void wheelOffsetClampsAppliesToPhysicsAndReducesRollWhenWidened() {
+        VehicleSetup setup = new VehicleSetup(230, 230, 75, 40, 10, 28, -145, 165, true, true, true);
+        check(setup.frontWheelOffsetMm == VehicleSetup.MIN_WHEEL_OFFSET_MM
+                        && setup.rearWheelOffsetMm == VehicleSetup.MAX_WHEEL_OFFSET_MM,
+                "wheel offset constructor should clamp to [-100, +100] mm");
+        check(VehicleSetup.normalizeWheelOffsetMm(-73) == -70
+                        && VehicleSetup.normalizeWheelOffsetMm(46) == 50,
+                "wheel offset should snap to 10 mm steps");
+
+        Simulation narrowSim = new Simulation();
+        narrowSim.selectVehicle(2);
+        for (Simulation.TrafficCar traffic : narrowSim.trafficCars) traffic.active = false;
+        narrowSim.car.x = 0f;
+        narrowSim.car.z = 1100f;
+        narrowSim.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        setup.setWheelOffsetMm(0, -100);
+        setup.setWheelOffsetMm(1, -100);
+        setup.apply(narrowSim.car);
+        check(Math.abs(Simulation.wheelLocalX(narrowSim.car, 0) - (-0.78f)) < 1e-4f
+                        && Math.abs(Simulation.wheelLocalX(narrowSim.car, 3) - 0.78f) < 1e-4f,
+                "negative offset should pull both left and right wheels inward");
+
+        Simulation wideSim = new Simulation();
+        wideSim.selectVehicle(2);
+        for (Simulation.TrafficCar traffic : wideSim.trafficCars) traffic.active = false;
+        wideSim.car.x = 0f;
+        wideSim.car.z = 1100f;
+        wideSim.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        setup.setWheelOffsetMm(0, 100);
+        setup.setWheelOffsetMm(1, 100);
+        setup.apply(wideSim.car);
+        check(Math.abs(Simulation.wheelLocalX(wideSim.car, 0) - (-0.98f)) < 1e-4f
+                        && Math.abs(Simulation.wheelLocalX(wideSim.car, 3) - 0.98f) < 1e-4f,
+                "positive offset should push both left and right wheels outward");
+
+        float narrowRoll = measureCornerPeakRoll(narrowSim);
+        float wideRoll = measureCornerPeakRoll(wideSim);
+        check(wideRoll < narrowRoll * 0.85f,
+                "wider wheel offset should noticeably reduce cornering body roll: wide="
+                        + Math.toDegrees(wideRoll) + " deg vs narrow=" + Math.toDegrees(narrowRoll) + " deg");
+
+        ReplayBuffer replay = new ReplayBuffer(wideSim, 2, 10);
+        replay.record(wideSim, 0.1f);
+        replay.beginPlayback();
+        ReplayBuffer.Frame frame = replay.newFrame();
+        check(replay.sample(frame) && frame.frontWheelOffsetMm == 100 && frame.rearWheelOffsetMm == 100,
+                "replay frames should preserve tuned wheel offsets");
+    }
+
+    private static float measureCornerPeakRoll(Simulation sim) {
+        Simulation.Controls controls = new Simulation.Controls();
+        controls.throttle = 1f;
+        for (int i = 0; i < 200 && sim.car.speedKmh < 75f; i++) sim.step(1f / 60f, controls);
+        controls.throttle = 0.2f;
+        controls.steer = 0.85f;
+        float peakRoll = 0f;
+        for (int i = 0; i < 60; i++) {
+            sim.step(1f / 60f, controls);
+            peakRoll = Math.max(peakRoll, Math.abs(sim.car.roll));
+        }
+        return peakRoll;
     }
 
     private static void hardBrakingStaysStableAndCounterSteerCatchesDrift() {

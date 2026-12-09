@@ -42,12 +42,14 @@ public final class HudOverlay {
         void onAutoWipersChanged(boolean enabled);
         void onPaintChanged(int paint);
         void onControlModeChanged(int mode);
-        void onTransmissionModeChanged(boolean manual);
+        void onTransmissionModeChanged(int mode);
         void onTirePressureChanged(int axle, int coldPressureKpa);
         void onBrakeBiasChanged(int frontPercent);
         void onLsdLockChanged(int lockPercent);
         void onArbBalanceChanged(int balancePercent);
         void onMaxSteerAngleChanged(int angleDeg);
+        default void onFrontWheelOffsetChanged(int offsetMm) { }
+        default void onRearWheelOffsetChanged(int offsetMm) { }
         void onResetSetupHandlingRequested();
         void onAbsChanged(boolean enabled);
         void onTractionControlChanged(boolean enabled);
@@ -379,6 +381,7 @@ public final class HudOverlay {
     private int selectedHandlingMode;
     private int activePresetSlot = -1;
     private int controlMode = CONTROLS_BUTTONS;
+    private int transmissionMode = GearboxModel.MODE_AUTO_DRIVE;
     private boolean manualGearbox;
     private int frontColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
     private int rearColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
@@ -386,6 +389,8 @@ public final class HudOverlay {
     private int lsdLockPct = VehicleSetup.STOCK_LSD_LOCK_PCT;
     private int arbBalancePct = VehicleSetup.STOCK_ARB_BALANCE_PCT;
     private int maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
+    private int frontWheelOffsetMm = VehicleSetup.STOCK_WHEEL_OFFSET_MM;
+    private int rearWheelOffsetMm = VehicleSetup.STOCK_WHEEL_OFFSET_MM;
     private boolean absEnabled = true;
     private boolean tractionControlEnabled = true;
     private boolean stabilityControlEnabled = true;
@@ -504,8 +509,27 @@ public final class HudOverlay {
         this.sensitivity = clamp(sensitivity, 0f, 1f);
         this.volume = clamp(volume, 0f, 1f);
         this.manualGearbox = manualGearbox;
+        this.transmissionMode = manualGearbox
+                ? GearboxModel.MODE_MANUAL : GearboxModel.MODE_AUTO_DRIVE;
         this.autoWipersEnabled = autoWipersEnabled;
         this.menuClicksEnabled = menuClicksEnabled;
+        invalidate();
+    }
+
+    public void setTransmissionMode(int mode) {
+        this.transmissionMode = GearboxModel.normalizeMode(mode);
+        this.manualGearbox = this.transmissionMode == GearboxModel.MODE_MANUAL;
+        invalidate();
+    }
+
+    private void selectTransmissionMode(int nextMode) {
+        int normalized = GearboxModel.normalizeMode(nextMode);
+        menuClick();
+        if (normalized != transmissionMode) {
+            transmissionMode = normalized;
+            manualGearbox = normalized == GearboxModel.MODE_MANUAL;
+            actions.onTransmissionModeChanged(normalized);
+        }
         invalidate();
     }
 
@@ -967,12 +991,26 @@ public final class HudOverlay {
                                 int maxSteerAngleDeg,
                                 boolean absEnabled, boolean tractionControlEnabled,
                                 boolean stabilityControlEnabled) {
+        setVehicleSetup(frontColdPressureKpa, rearColdPressureKpa,
+                brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg,
+                VehicleSetup.STOCK_WHEEL_OFFSET_MM, VehicleSetup.STOCK_WHEEL_OFFSET_MM,
+                absEnabled, tractionControlEnabled, stabilityControlEnabled);
+    }
+
+    public void setVehicleSetup(int frontColdPressureKpa, int rearColdPressureKpa,
+                                int brakeBiasFrontPct, int lsdLockPct, int arbBalancePct,
+                                int maxSteerAngleDeg, int frontWheelOffsetMm,
+                                int rearWheelOffsetMm,
+                                boolean absEnabled, boolean tractionControlEnabled,
+                                boolean stabilityControlEnabled) {
         this.frontColdPressureKpa = VehicleSetup.normalizePressure(frontColdPressureKpa);
         this.rearColdPressureKpa = VehicleSetup.normalizePressure(rearColdPressureKpa);
         this.brakeBiasFrontPct = VehicleSetup.normalizeBrakeBias(brakeBiasFrontPct);
         this.lsdLockPct = VehicleSetup.normalizeLsdLock(lsdLockPct);
         this.arbBalancePct = VehicleSetup.normalizeArbBalance(arbBalancePct);
         this.maxSteerAngleDeg = VehicleSetup.normalizeSteerAngle(maxSteerAngleDeg);
+        this.frontWheelOffsetMm = VehicleSetup.normalizeWheelOffsetMm(frontWheelOffsetMm);
+        this.rearWheelOffsetMm = VehicleSetup.normalizeWheelOffsetMm(rearWheelOffsetMm);
         this.absEnabled = absEnabled;
         this.tractionControlEnabled = tractionControlEnabled;
         this.stabilityControlEnabled = stabilityControlEnabled;
@@ -1040,6 +1078,27 @@ public final class HudOverlay {
         invalidate();
     }
 
+    private void changeWheelOffset(int axle, int stepDirection) {
+        int oldOffset = axle == 0 ? frontWheelOffsetMm : rearWheelOffsetMm;
+        int next = VehicleSetup.normalizeWheelOffsetMm(oldOffset
+                + stepDirection * VehicleSetup.WHEEL_OFFSET_STEP_MM);
+        if (next == oldOffset) return;
+        menuClick();
+        if (axle == 0) {
+            frontWheelOffsetMm = next;
+            actions.onFrontWheelOffsetChanged(next);
+        } else {
+            rearWheelOffsetMm = next;
+            actions.onRearWheelOffsetChanged(next);
+        }
+        invalidate();
+    }
+
+    private static String formatWheelOffset(int offsetMm) {
+        if (offsetMm == 0) return "0 MM";
+        return (offsetMm > 0 ? "+" : "") + offsetMm + " MM";
+    }
+
     private void resetSetupHandling() {
         menuClick();
         frontColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
@@ -1048,6 +1107,8 @@ public final class HudOverlay {
         lsdLockPct = VehicleSetup.STOCK_LSD_LOCK_PCT;
         arbBalancePct = VehicleSetup.STOCK_ARB_BALANCE_PCT;
         maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
+        frontWheelOffsetMm = VehicleSetup.STOCK_WHEEL_OFFSET_MM;
+        rearWheelOffsetMm = VehicleSetup.STOCK_WHEEL_OFFSET_MM;
         actions.onResetSetupHandlingRequested();
         invalidate();
     }
@@ -1419,7 +1480,7 @@ public final class HudOverlay {
         if (RoadNetwork.isCircuitMap()) {
             label(canvas, "5.15 KM FIA GP CIRCUIT", x + 50f, 495f, 25f, CYAN, faceBold,
                     UiCanvas.ALIGN_LEFT);
-            label(canvas, "15 turns  \u2022  55 m elevation  \u2022  banked corners", x + 50f, 530f, 23f, MUTED, face,
+            label(canvas, "15 turns  \u2022  57 m elevation  \u2022  banked corners", x + 50f, 530f, 23f, MUTED, face,
                     UiCanvas.ALIGN_LEFT);
             label(canvas, "TRACK DAY & HOTLAP", x + 50f, 605f, 25f, CYAN, faceBold,
                     UiCanvas.ALIGN_LEFT);
@@ -1707,39 +1768,39 @@ public final class HudOverlay {
     }
 
     private void drawSetup(UiCanvas canvas) {
-        label(canvas, "VEHICLE SETUP", 92f, 212f, 64f, WHITE,
+        label(canvas, "VEHICLE SETUP", 92f, 204f, 60f, WHITE,
                 faceNarrow, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Tune tires, steering angle, brake bias, LSD, anti-roll, transmission, and assists.",
-                96f, 250f, 22f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        round(canvas, 90f, 276f, canvasWidth - 90f, 928f, 30f, PANEL_SOFT);
+        label(canvas, "Tune tires, wheel offset, steering angle, brake bias, LSD, anti-roll, and assists.",
+                96f, 240f, 21f, MUTED, face, UiCanvas.ALIGN_LEFT);
+        round(canvas, 90f, 262f, canvasWidth - 90f, 938f, 30f, PANEL_SOFT);
 
         float[] live = simulation.car.tires.pressureKpa;
         int compound = TireModel.normalizeCompound(upgradeLevels[1]);
-        drawSetupRow(canvas, 288f, "TIRE COMPOUND",
+        drawSetupRow(canvas, 274f, "TIRE COMPOUND",
                 TireModel.compoundDescription(compound),
                 TireModel.compoundShortName(compound),
                 compound > 0,
                 compound < TireModel.COMPOUND_COUNT - 1);
-        drawSetupRow(canvas, 374f, "FRONT TIRE",
+        drawSetupRow(canvas, 344f, "FRONT TIRE",
                 "LIVE " + Math.round(live[0]) + " / " + Math.round(live[1])
                         + " KPA · 230–250 OPTIMAL",
                 frontColdPressureKpa + " KPA",
                 frontColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
                 frontColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
-        drawSetupRow(canvas, 460f, "REAR TIRE",
+        drawSetupRow(canvas, 414f, "REAR TIRE",
                 "LIVE " + Math.round(live[2]) + " / " + Math.round(live[3])
                         + " KPA · 230–250 OPTIMAL",
                 rearColdPressureKpa + " KPA",
                 rearColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
                 rearColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
-        drawSetupRow(canvas, 546f, "BRAKE BIAS",
+        drawSetupRow(canvas, 484f, "BRAKE BIAS",
                 "Higher = stable understeer · Lower = trail-brake rotation",
                 brakeBiasFrontPct + "% FRONT",
                 brakeBiasFrontPct > VehicleSetup.MIN_BRAKE_BIAS_PCT,
                 brakeBiasFrontPct < VehicleSetup.MAX_BRAKE_BIAS_PCT);
         String lsdLabel = lsdLockPct == 0 ? "0% OPEN"
                 : lsdLockPct >= 100 ? "100% LOCKED" : lsdLockPct + "% LSD";
-        drawSetupRow(canvas, 632f, "LSD LOCK",
+        drawSetupRow(canvas, 554f, "LSD LOCK",
                 "Open = smooth turn-in · High = drift rear lock",
                 lsdLabel,
                 lsdLockPct > VehicleSetup.MIN_LSD_LOCK_PCT,
@@ -1747,29 +1808,53 @@ public final class HudOverlay {
         String arbLabel = arbBalancePct == 0 ? "NEUTRAL"
                 : arbBalancePct > 0 ? "+" + arbBalancePct + "% FRONT"
                 : "+" + (-arbBalancePct) + "% REAR";
-        drawSetupRow(canvas, 718f, "ARB BALANCE",
+        drawSetupRow(canvas, 624f, "ARB BALANCE",
                 "Front = stable understeer · Rear = sharper rotation",
                 arbLabel,
                 arbBalancePct > VehicleSetup.MIN_ARB_BALANCE_PCT,
                 arbBalancePct < VehicleSetup.MAX_ARB_BALANCE_PCT);
-        drawSetupRow(canvas, 804f, "STEERING ANGLE",
+        drawSetupRow(canvas, 694f, "STEERING ANGLE",
                 "Lower = calm high-speed control · Higher = tighter drift lock",
                 maxSteerAngleDeg + "° LOCK",
                 maxSteerAngleDeg > VehicleSetup.MIN_STEER_ANGLE_DEG,
                 maxSteerAngleDeg < VehicleSetup.MAX_STEER_ANGLE_DEG);
+        drawSetupRow(canvas, 764f, "FRONT WHEEL OFFSET",
+                "Negative = tucked inward · Positive = wider track stance",
+                formatWheelOffset(frontWheelOffsetMm),
+                frontWheelOffsetMm > VehicleSetup.MIN_WHEEL_OFFSET_MM,
+                frontWheelOffsetMm < VehicleSetup.MAX_WHEEL_OFFSET_MM);
+        drawSetupRow(canvas, 834f, "REAR WHEEL OFFSET",
+                "Negative = tucked inward · Positive = wider track stance",
+                formatWheelOffset(rearWheelOffsetMm),
+                rearWheelOffsetMm > VehicleSetup.MIN_WHEEL_OFFSET_MM,
+                rearWheelOffsetMm < VehicleSetup.MAX_WHEEL_OFFSET_MM);
         label(canvas, "Setup persists through reset, repair, vehicle switches, and presets.",
-                132f, 912f, 19f, CYAN, face, UiCanvas.ALIGN_LEFT);
+                132f, 922f, 19f, CYAN, face, UiCanvas.ALIGN_LEFT);
 
         float rightL = 1200f;
         float rightR = canvasWidth - 126f;
         float btnL = rightL + 32f;
         float btnR = rightR - 32f;
-        float midX = (btnL + btnR) * 0.5f;
+        float modeGap = 10f;
+        float modeW = (btnR - btnL - modeGap * 2f) / 3f;
         round(canvas, rightL, 302f, rightR, 424f, 22f, PANEL);
         label(canvas, "TRANSMISSION", btnL, 342f, 26f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        pill(canvas, btnL, 358f, midX - 10f, 408f, "AUTOMATIC", !manualGearbox);
-        pill(canvas, midX + 10f, 358f, btnR, 408f, "SEQUENTIAL", manualGearbox);
+        String modeHint = transmissionMode == GearboxModel.MODE_AUTO_SPORT
+                ? "High revs · brake downshifts"
+                : transmissionMode == GearboxModel.MODE_MANUAL
+                ? "Manual sequential shifting"
+                : "Smooth cruise · kickdown";
+        label(canvas, modeHint, btnR, 340f, 17f,
+                transmissionMode == GearboxModel.MODE_AUTO_SPORT
+                        ? UiCanvas.argb(255, 255, 206, 68) : MUTED,
+                face, UiCanvas.ALIGN_RIGHT);
+        pill(canvas, btnL, 358f, btnL + modeW, 408f, "AUTO D",
+                transmissionMode == GearboxModel.MODE_AUTO_DRIVE);
+        pill(canvas, btnL + modeW + modeGap, 358f, btnL + modeW * 2f + modeGap, 408f,
+                "SPORT S", transmissionMode == GearboxModel.MODE_AUTO_SPORT);
+        pill(canvas, btnL + modeW * 2f + modeGap * 2f, 358f, btnR, 408f,
+                "SEQUENTIAL", transmissionMode == GearboxModel.MODE_MANUAL);
 
         round(canvas, rightL, 440f, rightR, 870f, 23f, PANEL);
         label(canvas, "DRIVER ASSISTS", btnL, 478f, 26f, WHITE,
@@ -1806,15 +1891,15 @@ public final class HudOverlay {
     private void drawSetupRow(UiCanvas canvas, float top, String title,
                               String subtitle, String value,
                               boolean canDecrease, boolean canIncrease) {
-        round(canvas, 126f, top, 1140f, top + 80f, 16f, PANEL);
-        label(canvas, title, 156f, top + 32f, 23f, WHITE,
+        round(canvas, 126f, top, 1140f, top + 64f, 14f, PANEL);
+        label(canvas, title, 156f, top + 27f, 21f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, subtitle, 156f, top + 62f, 16f, MUTED,
+        label(canvas, subtitle, 156f, top + 51f, 15f, MUTED,
                 face, UiCanvas.ALIGN_LEFT);
-        label(canvas, value, 776f, top + 49f, 25f, CYAN,
+        label(canvas, value, 776f, top + 40f, 22f, CYAN,
                 faceBold, UiCanvas.ALIGN_RIGHT);
-        pill(canvas, 804f, top + 10f, 934f, top + 70f, "−", canDecrease);
-        pill(canvas, 962f, top + 10f, 1092f, top + 70f, "+", canIncrease);
+        pill(canvas, 804f, top + 7f, 934f, top + 57f, "−", canDecrease);
+        pill(canvas, 962f, top + 7f, 1092f, top + 57f, "+", canIncrease);
     }
 
     private void drawUpgrades(UiCanvas canvas) {
@@ -2082,18 +2167,20 @@ public final class HudOverlay {
         label(canvas, "N \u2191", mapX + mapW - 50f, mapY + 42f, 22f,
                 WHITE, faceBold, UiCanvas.ALIGN_CENTER);
         if (circuit) {
-            label(canvas, "START / FINISH", ngpMapScreenX(0f, mapX, mapW) + 56f,
-                    ngpMapScreenY(25f, mapY, mapH), 16.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, "MERCEDES ARENA", ngpMapScreenX(295f, mapX, mapW),
-                    ngpMapScreenY(-585f, mapY, mapH), 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
-            label(canvas, "DUNLOP-KEHRE", ngpMapScreenX(980f, mapX, mapW) - 18f,
-                    ngpMapScreenY(-360f, mapY, mapH), 16.5f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
-            label(canvas, "SCHUMACHER-S", ngpMapScreenX(900f, mapX, mapW) - 6f,
-                    ngpMapScreenY(260f, mapY, mapH), 16.5f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
-            label(canvas, "NGK SCHIKANE", ngpMapScreenX(210f, mapX, mapW),
-                    ngpMapScreenY(820f, mapY, mapH), 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
-            label(canvas, "5.15 KM  \u2022  15 TURNS  \u2022  CLOCKWISE  \u2022  55 M ELEVATION",
-                    mapX + 18f, 887f, 17.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "START / FINISH", ngpMapScreenX(0f, mapX, mapW) + 54f,
+                    ngpMapScreenY(25f, mapY, mapH), 16f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "MERCEDES ARENA", ngpMapScreenX(210f * NurburgringGpTrack.SCALE_XZ, mapX, mapW),
+                    ngpMapScreenY(-615f * NurburgringGpTrack.SCALE_XZ, mapY, mapH), 16f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "FORD-KURVE", ngpMapScreenX(565f * NurburgringGpTrack.SCALE_XZ, mapX, mapW),
+                    ngpMapScreenY(-605f * NurburgringGpTrack.SCALE_XZ, mapY, mapH), 15.5f, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "DUNLOP-KEHRE", ngpMapScreenX(755f * NurburgringGpTrack.SCALE_XZ, mapX, mapW) - 18f,
+                    ngpMapScreenY(-65f * NurburgringGpTrack.SCALE_XZ, mapY, mapH), 16f, ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+            label(canvas, "SCHUMACHER-S", ngpMapScreenX(695f * NurburgringGpTrack.SCALE_XZ, mapX, mapW) - 8f,
+                    ngpMapScreenY(295f * NurburgringGpTrack.SCALE_XZ, mapY, mapH), 16f, WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
+            label(canvas, "NGK SCHIKANE", ngpMapScreenX(145f * NurburgringGpTrack.SCALE_XZ, mapX, mapW),
+                    ngpMapScreenY(608f * NurburgringGpTrack.SCALE_XZ, mapY, mapH), 16f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "FULL FIA GP  \u2022  5.15 KM  \u2022  15 TURNS  \u2022  CLOCKWISE  \u2022  57 M ELEVATION",
+                    mapX + 18f, 887f, 17f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
         } else {
             label(canvas, "CRASH LAB", mapScreenX(-45f, mapX, mapW) - 105f,
                     mapScreenY(15f, mapY, mapH) - 24f, 20f, WHITE,
@@ -3476,7 +3563,7 @@ public final class HudOverlay {
         float gaugeCy = h - 206f + activeHudOffsetY(HUD_SPEEDOMETER);
         if (showSpeedometer && renderer.cameraMode != 2) {
             drawGauge(canvas, gaugeCx, gaugeCy, Math.abs(speed), rpm, gear,
-                    selectedVehicle, ecuStage, manualGearbox,
+                    selectedVehicle, ecuStage, transmissionMode,
                     ignitionOn, engineRunning, starterSeconds, engine);
         }
         if (editing) {
@@ -4770,7 +4857,7 @@ public final class HudOverlay {
 
     private void drawGauge(UiCanvas canvas, float cx, float cy, float speed,
                            float rpm, int gear, int vehicleType, int ecuStage,
-                           boolean manual, boolean ignitionOn,
+                           int transMode, boolean ignitionOn,
                            boolean engineRunning, float starterSeconds,
                            float engineHealth) {
         float redline = (vehicleType == 1 ? 6200f :
@@ -4848,11 +4935,14 @@ public final class HudOverlay {
         float podR = cx - 50f;
         float podB = cy + 144f;
         float podCx = (podL + podR) * 0.5f;
+        boolean manual = transMode == GearboxModel.MODE_MANUAL;
+        boolean sport = transMode == GearboxModel.MODE_AUTO_SPORT;
+        int sportGold = UiCanvas.argb(255, 255, 206, 68);
         int podBorder = !ignitionOn ? UiCanvas.argb(110, 144, 171, 181)
-                : manual ? ORANGE : CYAN;
+                : manual ? ORANGE : sport ? sportGold : CYAN;
         int gearColor = !ignitionOn ? MUTED
                 : gear < 0 ? RED
-                : manual ? ORANGE : WHITE;
+                : manual ? ORANGE : sport ? sportGold : WHITE;
         round(canvas, podL, podT, podR, podB, 16f, UiCanvas.argb(236, 9, 25, 34));
         strokeRound(canvas, podL, podT, podR, podB, 16f, podBorder, 2.2f);
         fill(canvas, podL + 16f, podT + 1f, podR - 16f, podT + 3.2f, podBorder);
@@ -4860,8 +4950,9 @@ public final class HudOverlay {
                 podCx, podT + 48f, 40f, gearColor, faceBold, UiCanvas.ALIGN_CENTER);
         fill(canvas, podL + 16f, podT + 60f, podR - 16f, podT + 61.5f,
                 UiCanvas.argb(72, 144, 171, 181));
-        label(canvas, manual ? "SEQ" : "AUTO", podCx, podT + 82f,
-                15.5f, !ignitionOn ? MUTED : manual ? ORANGE : CYAN,
+        String modeLabel = manual ? "SEQ" : sport ? "SPORT" : "AUTO D";
+        label(canvas, modeLabel, podCx, podT + 82f,
+                15.5f, !ignitionOn ? MUTED : manual ? ORANGE : sport ? sportGold : CYAN,
                 faceBold, UiCanvas.ALIGN_CENTER);
     }
 
@@ -5928,34 +6019,31 @@ public final class HudOverlay {
             float btnR = w - 158f;
             float midX = (btnL + btnR) * 0.5f;
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) { menuClick(); closeSetup(); }
-            else if (in(x, y, 804f, 298f, 934f, 358f)) changeTireCompound(-1);
-            else if (in(x, y, 962f, 298f, 1092f, 358f)) changeTireCompound(1);
-            else if (in(x, y, 804f, 384f, 934f, 444f)) changePressure(0, -1);
-            else if (in(x, y, 962f, 384f, 1092f, 444f)) changePressure(0, 1);
-            else if (in(x, y, 804f, 470f, 934f, 530f)) changePressure(1, -1);
-            else if (in(x, y, 962f, 470f, 1092f, 530f)) changePressure(1, 1);
-            else if (in(x, y, 804f, 556f, 934f, 616f)) changeBrakeBias(-1);
-            else if (in(x, y, 962f, 556f, 1092f, 616f)) changeBrakeBias(1);
-            else if (in(x, y, 804f, 642f, 934f, 702f)) changeLsdLock(-1);
-            else if (in(x, y, 962f, 642f, 1092f, 702f)) changeLsdLock(1);
-            else if (in(x, y, 804f, 728f, 934f, 788f)) changeArbBalance(-1);
-            else if (in(x, y, 962f, 728f, 1092f, 788f)) changeArbBalance(1);
-            else if (in(x, y, 804f, 814f, 934f, 874f)) changeMaxSteerAngle(-1);
-            else if (in(x, y, 962f, 814f, 1092f, 874f)) changeMaxSteerAngle(1);
-            else if (in(x, y, btnL, 358f, midX - 10f, 408f)) {
-                menuClick();
-                if (manualGearbox) {
-                    manualGearbox = false;
-                    actions.onTransmissionModeChanged(false);
-                }
-                invalidate();
-            } else if (in(x, y, midX + 10f, 358f, btnR, 408f)) {
-                menuClick();
-                if (!manualGearbox) {
-                    manualGearbox = true;
-                    actions.onTransmissionModeChanged(true);
-                }
-                invalidate();
+            else if (in(x, y, 804f, 281f, 934f, 331f)) changeTireCompound(-1);
+            else if (in(x, y, 962f, 281f, 1092f, 331f)) changeTireCompound(1);
+            else if (in(x, y, 804f, 351f, 934f, 401f)) changePressure(0, -1);
+            else if (in(x, y, 962f, 351f, 1092f, 401f)) changePressure(0, 1);
+            else if (in(x, y, 804f, 421f, 934f, 471f)) changePressure(1, -1);
+            else if (in(x, y, 962f, 421f, 1092f, 471f)) changePressure(1, 1);
+            else if (in(x, y, 804f, 491f, 934f, 541f)) changeBrakeBias(-1);
+            else if (in(x, y, 962f, 491f, 1092f, 541f)) changeBrakeBias(1);
+            else if (in(x, y, 804f, 561f, 934f, 611f)) changeLsdLock(-1);
+            else if (in(x, y, 962f, 561f, 1092f, 611f)) changeLsdLock(1);
+            else if (in(x, y, 804f, 631f, 934f, 681f)) changeArbBalance(-1);
+            else if (in(x, y, 962f, 631f, 1092f, 681f)) changeArbBalance(1);
+            else if (in(x, y, 804f, 701f, 934f, 751f)) changeMaxSteerAngle(-1);
+            else if (in(x, y, 962f, 701f, 1092f, 751f)) changeMaxSteerAngle(1);
+            else if (in(x, y, 804f, 771f, 934f, 821f)) changeWheelOffset(0, -1);
+            else if (in(x, y, 962f, 771f, 1092f, 821f)) changeWheelOffset(0, 1);
+            else if (in(x, y, 804f, 841f, 934f, 891f)) changeWheelOffset(1, -1);
+            else if (in(x, y, 962f, 841f, 1092f, 891f)) changeWheelOffset(1, 1);
+            else if (in(x, y, btnL, 358f, btnL + (btnR - btnL - 20f) / 3f, 408f)) {
+                selectTransmissionMode(GearboxModel.MODE_AUTO_DRIVE);
+            } else if (in(x, y, btnL + (btnR - btnL - 20f) / 3f + 10f, 358f,
+                    btnL + (btnR - btnL - 20f) * 2f / 3f + 10f, 408f)) {
+                selectTransmissionMode(GearboxModel.MODE_AUTO_SPORT);
+            } else if (in(x, y, btnL + (btnR - btnL - 20f) * 2f / 3f + 20f, 358f, btnR, 408f)) {
+                selectTransmissionMode(GearboxModel.MODE_MANUAL);
             } else if (in(x, y, btnR - 210f, 508f, btnR, 568f)) {
                 menuClick();
                 absEnabled = !absEnabled;
@@ -6608,16 +6696,18 @@ public final class HudOverlay {
         } else if (screen == Screen.SETUP) {
             float btnL = 1232f;
             float btnR = w - 158f;
-            float midX = (btnL + btnR) * 0.5f;
-            int[] leftIds = { 0, 2, 4, 6, 8, 16, 18 };
-            int[] rightIds = { 1, 3, 5, 7, 9, 17, 19 };
-            for (int row = 0; row < 7; row++) {
-                float top = 288f + row * 86f;
-                addMenuTarget(leftIds[row], 804f, top + 10f, 934f, top + 70f, 16f, false, false);
-                addMenuTarget(rightIds[row], 962f, top + 10f, 1092f, top + 70f, 16f, false, false);
+            float modeGap = 10f;
+            float modeW = (btnR - btnL - modeGap * 2f) / 3f;
+            int[] leftIds = { 0, 2, 4, 6, 8, 16, 18, 20, 22 };
+            int[] rightIds = { 1, 3, 5, 7, 9, 17, 19, 21, 23 };
+            for (int row = 0; row < leftIds.length; row++) {
+                float top = 274f + row * 70f;
+                addMenuTarget(leftIds[row], 804f, top + 7f, 934f, top + 57f, 14f, false, false);
+                addMenuTarget(rightIds[row], 962f, top + 7f, 1092f, top + 57f, 14f, false, false);
             }
-            addMenuTarget(14, btnL, 358f, midX - 10f, 408f, 21f, false, false);
-            addMenuTarget(15, midX + 10f, 358f, btnR, 408f, 21f, false, false);
+            addMenuTarget(14, btnL, 358f, btnL + modeW, 408f, 21f, false, false);
+            addMenuTarget(20, btnL + modeW + modeGap, 358f, btnL + modeW * 2f + modeGap, 408f, 21f, false, false);
+            addMenuTarget(15, btnL + modeW * 2f + modeGap * 2f, 358f, btnR, 408f, 21f, false, false);
             addMenuTarget(10, btnR - 210f, 508f, btnR, 568f, 21f, false, false);
             addMenuTarget(11, btnR - 210f, 600f, btnR, 660f, 21f, false, false);
             addMenuTarget(12, btnR - 210f, 692f, btnR, 752f, 21f, false, false);
@@ -7085,13 +7175,15 @@ public final class HudOverlay {
             else if (id == 17) changeArbBalance(1);
             else if (id == 18) changeMaxSteerAngle(-1);
             else if (id == 19) changeMaxSteerAngle(1);
-            else if (id == 14 || id == 15) {
-                boolean next = id == 15;
-                menuClick();
-                if (next != manualGearbox) {
-                    manualGearbox = next;
-                    actions.onTransmissionModeChanged(next);
-                }
+            else if (id == 20) changeWheelOffset(0, -1);
+            else if (id == 21) changeWheelOffset(0, 1);
+            else if (id == 22) changeWheelOffset(1, -1);
+            else if (id == 23) changeWheelOffset(1, 1);
+            else if (id == 14 || id == 20 || id == 15) {
+                int nextMode = id == 14 ? GearboxModel.MODE_AUTO_DRIVE
+                        : id == 20 ? GearboxModel.MODE_AUTO_SPORT
+                        : GearboxModel.MODE_MANUAL;
+                selectTransmissionMode(nextMode);
             } else if (id == 10) {
                 menuClick();
                 absEnabled = !absEnabled;

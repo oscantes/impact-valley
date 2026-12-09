@@ -241,6 +241,7 @@ public final class GameRenderer {
             new boolean[ReplayBuffer.DETACHED_PART_COUNT];
     private float roofDamage, leftDoorDamage, rightDoorDamage, trunkDamage;
     private int aeroLevel, turboLevel, wheelVisualLevel, structureLevel;
+    private int frontWheelOffsetMm, rearWheelOffsetMm;
     private float weatherRain, weatherCloud, weatherLight = 1f;
     private float headlightVisualLevel;
     private float wiperPhase, wiperAmplitude;
@@ -266,6 +267,7 @@ public final class GameRenderer {
         float prevX, prevY, prevZ, prevYaw, prevPitch, prevRoll, prevSteer, prevWheelSpin;
         boolean prevValid;
         int vehicleType, paintIndex, detachedMask, packedRegionDamage;
+        int frontWheelOffsetMm, rearWheelOffsetMm;
         float speedKmh, tireSlip, engineTemp;
         final float[] regionDamage = new float[6];
         float pendingSparkBurst;
@@ -1460,6 +1462,8 @@ public final class GameRenderer {
             wheelVisualLevel = Math.max(clampUpgrade(car.upgradeBrakes),
                     clampUpgrade(car.upgradeTires));
             structureLevel = clampUpgrade(car.upgradeStructure);
+            frontWheelOffsetMm = car.frontWheelOffsetMm;
+            rearWheelOffsetMm = car.rearWheelOffsetMm;
             for (int i = 0; i < 4; i++) {
                 suspension[i] = (float) car.suspension[i];
                 wheelSpin[i] = (float) car.wheelSpin[i];
@@ -1561,6 +1565,8 @@ public final class GameRenderer {
                 dst.prevWheelSpin = src.renderPrevWheelSpin; dst.prevValid = src.renderPrevValid;
                 dst.vehicleType = src.vehicleType; dst.paintIndex = src.paintIndex;
                 dst.detachedMask = src.detachedMask; dst.damage = src.damage;
+                dst.frontWheelOffsetMm = src.frontWheelOffsetMm;
+                dst.rearWheelOffsetMm = src.rearWheelOffsetMm;
                 dst.brakeLight = src.brakeLight; dst.headlights = src.headlights;
                 dst.speedKmh = src.speedKmh; dst.tireSlip = src.tireSlip;
                 dst.engineTemp = src.engineTemp;
@@ -1702,6 +1708,8 @@ public final class GameRenderer {
         wheelVisualLevel = Math.max(clampUpgrade(frame.upgradeBrakes),
                 clampUpgrade(frame.upgradeTires));
         structureLevel = clampUpgrade(frame.upgradeStructure);
+        frontWheelOffsetMm = frame.frontWheelOffsetMm;
+        rearWheelOffsetMm = frame.rearWheelOffsetMm;
         System.arraycopy(frame.suspension, 0, suspension, 0, 4);
         System.arraycopy(frame.wheelSpin, 0, wheelSpin, 0, 4);
         System.arraycopy(frame.wheelDamage, 0, wheelDamage, 0, 4);
@@ -2193,7 +2201,9 @@ public final class GameRenderer {
                 System.arraycopy(trafficModel, 0, wheelModel, 0, 16);
                 float side = (i & 1) == 0 ? -1f : 1f;
                 boolean flex = hasFlexbody[peerType];
-                float wx = flex ? flexbodyWheelTrackX[peerType] : .88f;
+                float baseTrack = flex ? flexbodyWheelTrackX[peerType] : .88f;
+                float offsetM = (i < 2 ? peer.frontWheelOffsetMm : peer.rearWheelOffsetMm) * 0.001f;
+                float wx = Math.max(0.45f, baseTrack + offsetM);
                 float wy = flex ? .36f : .39f;
                 float wz = flex ? (i < 2 ? flexbodyFrontWheelZ[peerType] : flexbodyRearWheelZ[peerType])
                         : (i < 2 ? -1.47f : 1.43f);
@@ -2371,12 +2381,19 @@ public final class GameRenderer {
         }
     }
 
+    private float playerWheelTrackX(int wheel) {
+        boolean flex = hasFlexbody[vehicleType];
+        float base = flex ? flexbodyWheelTrackX[vehicleType] : .88f;
+        float offsetM = (wheel < 2 ? frontWheelOffsetMm : rearWheelOffsetMm) * 0.001f;
+        return Math.max(0.45f, base + offsetM);
+    }
+
     private void drawWheel(int i) {
         if (detachedPartActive[i + 2]) return;
         System.arraycopy(carModel, 0, wheelModel, 0, 16);
         float side = (i & 1) == 0 ? -1f : 1f;
         boolean flex = hasFlexbody[vehicleType];
-        float wx = flex ? flexbodyWheelTrackX[vehicleType] : .88f;
+        float wx = playerWheelTrackX(i);
         float wz = flex ? (i < 2 ? flexbodyFrontWheelZ[vehicleType] : flexbodyRearWheelZ[vehicleType])
                 : (i < 2 ? -1.47f : 1.43f);
         float baseY = flex ? .36f : .43f;
@@ -2688,11 +2705,14 @@ public final class GameRenderer {
         float absoluteSpeed=Math.abs(speed);
         for(int i=0;i<4;i++) {
             float side=(i&1)==0?-1f:1f;
-            float localZ=i<2?-1.47f:1.43f;
+            float localX=side*playerWheelTrackX(i);
+            float localZ=hasFlexbody[vehicleType]
+                    ?(i<2?flexbodyFrontWheelZ[vehicleType]:flexbodyRearWheelZ[vehicleType])
+                    :(i<2?-1.47f:1.43f);
             float localY=.43f-.19f*clamp(suspension[i],0f,1f);
-            float wx=carModel[0]*(side*.88f)+carModel[4]*localY
+            float wx=carModel[0]*localX+carModel[4]*localY
                     +carModel[8]*localZ+carModel[12];
-            float wz=carModel[2]*(side*.88f)+carModel[6]*localY
+            float wz=carModel[2]*localX+carModel[6]*localY
                     +carModel[10]*localZ+carModel[14];
             float severity=clamp(tireSlip[i],0f,1f);
             boolean onPavement=RoadNetwork.asphaltBlend(wx,wz,carY)>.52f;
@@ -2921,7 +2941,7 @@ public final class GameRenderer {
         }
         if (asphaltWetness > .035f || gravelWetness > .035f
                 || grassWetness > .035f) {
-            appendWheelSpray(carX, carY, carZ, carYaw, speed);
+            appendWheelSpray(carX, carY, carZ, carYaw, speed, playerWheelTrackX(2));
             int nearbyTraffic = 0;
             int trafficLimit = graphics.skyAndWeather <= 0 ? 2 : 4;
             for (TrafficSnapshot npc : traffic) {
@@ -3064,6 +3084,11 @@ public final class GameRenderer {
 
     private void appendWheelSpray(float x, float y, float z, float yaw,
                                   float speedKmh) {
+        appendWheelSpray(x, y, z, yaw, speedKmh, .88f);
+    }
+
+    private void appendWheelSpray(float x, float y, float z, float yaw,
+                                  float speedKmh, float trackX) {
         float speedMps = Math.abs(speedKmh) * (1f / 3.6f);
         float moving = clamp((speedMps - 4f) / 20f, 0f, 1f);
         if (moving <= .03f) return;
@@ -3081,8 +3106,8 @@ public final class GameRenderer {
         float baseY = y - 1.02f;
         float opacity = .06f + .19f * intensity;
         for (int side = -1; side <= 1; side += 2) {
-            float wheelX = x + rightX * side * .88f - forwardX * 1.43f;
-            float wheelZ = z + rightZ * side * .88f - forwardZ * 1.43f;
+            float wheelX = x + rightX * side * trackX - forwardX * 1.43f;
+            float wheelZ = z + rightZ * side * trackX - forwardZ * 1.43f;
             float shiver = (float) Math.sin(weatherVisualTime * 13f
                     + side * 3.2f + x * .13f + z * .09f) * .10f;
             float tailX = wheelX - forwardX * trail + rightX * shiver;
@@ -4160,10 +4185,11 @@ public final class GameRenderer {
             "vec3 albedo=vColor.rgb;" +
             "float puddle=0.0;" +
             "if(isRoad>0.5){" +
-            "float fine=fract(sin(dot(floor(vPosition.xz*7.5),vec2(12.9898,78.233)))*43758.5453);" +
+            "float fine=fract(sin(dot(floor(vPosition.xz*15.5),vec2(12.9898,78.233)))*43758.5453);" +
+            "float med=fract(sin(dot(floor(vPosition.xz*3.4),vec2(39.346,11.135)))*24634.6345);" +
             "float patchN=sin(vPosition.x*0.21+sin(vPosition.z*0.13))*cos(vPosition.z*0.17-vPosition.x*0.09);" +
             "puddle=smoothstep(0.18,0.78,patchN*0.5+0.5)*uWetness;" +
-            "albedo*=(0.94+0.13*fine*grainFade+0.045*patchN);" +
+            "albedo*=(0.91+0.11*fine*grainFade+0.065*med*grainFade+0.045*patchN);" +
             "albedo*=(1.0-road*(0.24+0.13*puddle));}" +
             "float rawGloss=emissive>0.5?0.05:abs(vGloss);" +
             "float gloss=clamp(rawGloss+road*(0.21+0.40*puddle),0.0,1.0);" +
@@ -6342,19 +6368,32 @@ public final class GameRenderer {
         return b;
     }
 
-    /** Builds the pure-procedural Nürburgring GP circuit: banked tarmac, 3D kerbs, barriers, landmarks & pines. */
+    /** Builds the high-detail procedural Full FIA Nürburgring GP circuit: multi-band rubbered tarmac, 3D kerbs, catch fencing, marshal posts & landmarks. */
     private Builder buildNurburgringGpDetails() {
         Builder b = new Builder();
         int segCount = NurburgringGpTrack.segmentCount();
-        final int TARMAC = 0xFF323940;
-        final int RACING_LINE = 0xFF272D34;
-        final int RUNOFF_TARMAC = 0xFF3F474F;
-        final int WHITE_LINE = 0xFFEBEFE8;
-        final int KERB_RED = 0xFFC9302C;
+        final int TARMAC_CLEAN = 0xFF333B43;
+        final int TARMAC_DIRTY = 0xFF3D454D;
+        final int TARMAC_GROOVE = 0xFF232930;
+        final int TARMAC_BRAKE = 0xFF1A1F25;
+        final int RUNOFF_TARMAC = 0xFF414951;
+        final int ASTROTURF = 0xFF2C6B3B;
+        final int WHITE_LINE = 0xFFEDF0EA;
+        final int KERB_RED = 0xFFC82D29;
         final int KERB_WHITE = 0xFFECEFE9;
-        final int GRAVEL = 0xFFBBA47C;
-        final int ARMCO_RAIL = 0xFFB2BAC0;
-        final int ARMCO_POST = 0xFF6B747B;
+        final int KERB_DARK = 0xFF7D201D;
+        final int GRAVEL_A = 0xFFC2AB82;
+        final int GRAVEL_B = 0xFFB29B73;
+        final int ARMCO_RAIL = 0xFFB7BFC6;
+        final int ARMCO_GROOVE = 0xFF6B737B;
+        final int ARMCO_POST = 0xFF565E66;
+        final int FENCE_POST = 0xFF4C555E;
+        final int FENCE_WIRE = 0xFF8C97A0;
+        final int[] SPONSOR_A = { 0xFF195CA8, 0xFFE6BC22, 0xFFC82D29, 0xFF1E242B, 0xFF2A7B4F };
+        final int[] SPONSOR_B = { 0xFFE6BC22, 0xFF1A2026, 0xFFECEFE9, 0xFFE6BC22, 0xFFECEFE9 };
+
+        // Cross-section fractions across [-1, +1] of track halfWidth (5 smooth bands)
+        final float[] bandFrac = { -1.0f, -0.64f, -0.22f, 0.22f, 0.64f, 1.0f };
 
         for (int i = 0; i < segCount; i++) {
             int j = (i + 1) % segCount;
@@ -6366,36 +6405,34 @@ public final class GameRenderer {
             float sb0 = (float) Math.sin(NurburgringGpTrack.segmentBanking(i));
             float sb1 = (float) Math.sin(NurburgringGpTrack.segmentBanking(j));
             float s0 = NurburgringGpTrack.segmentDistance(i);
-
-            // 1. Main banked racing asphalt ribbon (gloss < 0 enables GLSL asphalt grain + rain puddles)
-            float ly0 = y0 + hw0 * sb0 + 0.048f, ry0 = y0 - hw0 * sb0 + 0.048f;
-            float ly1 = y1 + hw1 * sb1 + 0.048f, ry1 = y1 - hw1 * sb1 + 0.048f;
-            b.quad(
-                    p(x0 - nx0 * hw0, ly0, z0 - nz0 * hw0),
-                    p(x1 - nx1 * hw1, ly1, z1 - nz1 * hw1),
-                    p(x1 + nx1 * hw1, ry1, z1 + nz1 * hw1),
-                    p(x0 + nx0 * hw0, ry0, z0 + nz0 * hw0),
-                    TARMAC, 1f, -0.048f);
-
-            // 2. Subtle rubbered-in racing line strip
             float rl0 = NurburgringGpTrack.segmentRacingOffset(i);
-            float rl1 = NurburgringGpTrack.segmentRacingOffset(j);
-            float rlHalf = 1.65f;
-            float r0L = clamp(rl0 - rlHalf, -(hw0 - 0.6f), hw0 - 0.6f);
-            float r0R = clamp(rl0 + rlHalf, -(hw0 - 0.6f), hw0 - 0.6f);
-            float r1L = clamp(rl1 - rlHalf, -(hw1 - 0.6f), hw1 - 0.6f);
-            float r1R = clamp(rl1 + rlHalf, -(hw1 - 0.6f), hw1 - 0.6f);
-            b.quad(
-                    p(x0 + nx0 * r0L, y0 - r0L * sb0 + 0.058f, z0 + nz0 * r0L),
-                    p(x1 + nx1 * r1L, y1 - r1L * sb1 + 0.058f, z1 + nz1 * r1L),
-                    p(x1 + nx1 * r1R, y1 - r1R * sb1 + 0.058f, z1 + nz1 * r1R),
-                    p(x0 + nx0 * r0R, y0 - r0R * sb0 + 0.058f, z0 + nz0 * r0R),
-                    RACING_LINE, 1f, -0.055f);
+            float brakeRubber = NurburgringGpTrack.segmentBrakingRubber(i);
 
-            // 3. Crisp white FIA track-limit edge lines
+            // 1. Multi-band banked racing tarmac with integrated rubbered-in groove & braking-zone darkening
+            for (int band = 0; band < 5; band++) {
+                float uL = bandFrac[band], uR = bandFrac[band + 1];
+                float uMid = (uL + uR) * 0.5f;
+                float off0L = uL * hw0, off0R = uR * hw0;
+                float off1L = uL * hw1, off1R = uR * hw1;
+                float midDistToGroove = Math.abs(uMid * hw0 - rl0);
+                float grooveMix = clamp(1f - midDistToGroove / 3.4f, 0f, 1f);
+                int baseCol = (band == 0 || band == 4) ? TARMAC_DIRTY : TARMAC_CLEAN;
+                int bandCol = blendTerrainColor(baseCol, TARMAC_GROOVE, grooveMix * 0.85f);
+                if (brakeRubber > 0.05f && grooveMix > 0.15f) {
+                    bandCol = blendTerrainColor(bandCol, TARMAC_BRAKE, brakeRubber * grooveMix * 0.80f);
+                }
+                b.quad(
+                        p(x0 + nx0 * off0L, y0 - off0L * sb0 + 0.050f, z0 + nz0 * off0L),
+                        p(x1 + nx1 * off1L, y1 - off1L * sb1 + 0.050f, z1 + nz1 * off1L),
+                        p(x1 + nx1 * off1R, y1 - off1R * sb1 + 0.050f, z1 + nz1 * off1R),
+                        p(x0 + nx0 * off0R, y0 - off0R * sb0 + 0.050f, z0 + nz0 * off0R),
+                        bandCol, 1f, -0.052f);
+            }
+
+            // 2. Crisp white FIA track-limit edge lines
             for (float side : new float[]{-1f, 1f}) {
-                float eIn0 = side * (hw0 - 0.34f), eOut0 = side * (hw0 - 0.12f);
-                float eIn1 = side * (hw1 - 0.34f), eOut1 = side * (hw1 - 0.12f);
+                float eIn0 = side * (hw0 - 0.36f), eOut0 = side * (hw0 - 0.10f);
+                float eIn1 = side * (hw1 - 0.36f), eOut1 = side * (hw1 - 0.10f);
                 b.quad(
                         p(x0 + nx0 * eIn0, y0 - eIn0 * sb0 + 0.066f, z0 + nz0 * eIn0),
                         p(x1 + nx1 * eIn1, y1 - eIn1 * sb1 + 0.066f, z1 + nz1 * eIn1),
@@ -6404,13 +6441,28 @@ public final class GameRenderer {
                         WHITE_LINE, 1f, 0.03f);
             }
 
-            // 4. 3D Sculpted alternating Red & White Rumble Kerbs (subdivided for crisp stripes)
+            // 3. True 3D Sculpted FIA Rumble Kerbs + Green Astroturf + Apex Sausage Kerbs
             for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
                 float side = sideIdx == 0 ? -1f : 1f;
                 float k0 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftKerb(i) : NurburgringGpTrack.segmentRightKerb(i);
                 float k1 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftKerb(j) : NurburgringGpTrack.segmentRightKerb(j);
                 if (k0 < 0.35f && k1 < 0.35f) continue;
-                int stripes = 3;
+
+                // Green FIA astroturf strip immediately behind the kerb
+                float atIn0 = side * (hw0 + NurburgringGpTrack.KERB_WIDTH - 0.04f);
+                float atOut0 = side * (hw0 + NurburgringGpTrack.KERB_WIDTH + 1.45f);
+                float atIn1 = side * (hw1 + NurburgringGpTrack.KERB_WIDTH - 0.04f);
+                float atOut1 = side * (hw1 + NurburgringGpTrack.KERB_WIDTH + 1.45f);
+                float atY0 = y0 - clamp(atIn0, -(hw0 + 3.5f), hw0 + 3.5f) * sb0 + 0.046f;
+                float atY1 = y1 - clamp(atIn1, -(hw1 + 3.5f), hw1 + 3.5f) * sb1 + 0.046f;
+                b.quad(
+                        p(x0 + nx0 * atIn0, atY0, z0 + nz0 * atIn0),
+                        p(x1 + nx1 * atIn1, atY1, z1 + nz1 * atIn1),
+                        p(x1 + nx1 * atOut1, atY1, z1 + nz1 * atOut1),
+                        p(x0 + nx0 * atOut0, atY0, z0 + nz0 * atOut0),
+                        ASTROTURF, 1f, 0.02f);
+
+                int stripes = 2;
                 for (int st = 0; st < stripes; st++) {
                     float t0 = st / (float) stripes, t1 = (st + 1) / (float) stripes;
                     float sx0 = x0 + (x1 - x0) * t0, sy0 = y0 + (y1 - y0) * t0, sz0 = z0 + (z1 - z0) * t0;
@@ -6419,33 +6471,54 @@ public final class GameRenderer {
                     float snx1 = nx0 + (nx1 - nx0) * t1, snz1 = nz0 + (nz1 - nz0) * t1;
                     float shw0 = hw0 + (hw1 - hw0) * t0, shw1 = hw0 + (hw1 - hw0) * t1;
                     float ssb0 = sb0 + (sb1 - sb0) * t0, ssb1 = sb0 + (sb1 - sb0) * t1;
-                    float offIn0 = side * (shw0 - 0.05f), offOut0 = side * (shw0 + NurburgringGpTrack.KERB_WIDTH);
-                    float offIn1 = side * (shw1 - 0.05f), offOut1 = side * (shw1 + NurburgringGpTrack.KERB_WIDTH);
-                    boolean red = (((int) Math.floor((s0 + st * 2.0f) / 1.95f)) & 1) == 0;
+                    float offIn0 = side * (shw0 - 0.04f), offOut0 = side * (shw0 + NurburgringGpTrack.KERB_WIDTH);
+                    float offIn1 = side * (shw1 - 0.04f), offOut1 = side * (shw1 + NurburgringGpTrack.KERB_WIDTH);
+                    boolean red = (((int) Math.floor((s0 + st * 2.1f) / 1.85f)) & 1) == 0;
                     int kCol = red ? KERB_RED : KERB_WHITE;
-                    float yIn0 = sy0 - offIn0 * ssb0 + 0.062f;
-                    float yOut0 = sy0 - offOut0 * ssb0 + 0.115f;
-                    float yIn1 = sy1 - offIn1 * ssb1 + 0.062f;
-                    float yOut1 = sy1 - offOut1 * ssb1 + 0.115f;
+                    int lipCol = red ? KERB_DARK : 0xFFC5CAC6;
+                    float yBase0 = sy0 - offIn0 * ssb0 + 0.048f;
+                    float yIn0 = yBase0 + 0.036f;
+                    float yOut0 = sy0 - offOut0 * ssb0 + 0.135f;
+                    float yBase1 = sy1 - offIn1 * ssb1 + 0.048f;
+                    float yIn1 = yBase1 + 0.036f;
+                    float yOut1 = sy1 - offOut1 * ssb1 + 0.135f;
+
+                    float[] pIn0 = p(sx0 + snx0 * offIn0, yIn0, sz0 + snz0 * offIn0);
+                    float[] pIn1 = p(sx1 + snx1 * offIn1, yIn1, sz1 + snz1 * offIn1);
+                    float[] pOut1 = p(sx1 + snx1 * offOut1, yOut1, sz1 + snz1 * offOut1);
+                    float[] pOut0 = p(sx0 + snx0 * offOut0, yOut0, sz0 + snz0 * offOut0);
+                    float[] pBaseIn0 = p(sx0 + snx0 * offIn0, yBase0, sz0 + snz0 * offIn0);
+                    float[] pBaseIn1 = p(sx1 + snx1 * offIn1, yBase1, sz1 + snz1 * offIn1);
+                    float[] pBaseOut0 = p(sx0 + snx0 * offOut0, yOut0 - 0.088f, sz0 + snz0 * offOut0);
+                    float[] pBaseOut1 = p(sx1 + snx1 * offOut1, yOut1 - 0.088f, sz1 + snz1 * offOut1);
+
+                    // 3D beveled kerb top + inner lip + outer vertical drop
                     if (side > 0f) {
-                        b.quad(
-                                p(sx0 + snx0 * offIn0, yIn0, sz0 + snz0 * offIn0),
-                                p(sx1 + snx1 * offIn1, yIn1, sz1 + snz1 * offIn1),
-                                p(sx1 + snx1 * offOut1, yOut1, sz1 + snz1 * offOut1),
-                                p(sx0 + snx0 * offOut0, yOut0, sz0 + snz0 * offOut0),
-                                kCol, 1f, 0.04f);
+                        b.quad(pIn0, pIn1, pOut1, pOut0, kCol, 1f, 0.06f);
+                        b.quad(pBaseIn0, pBaseIn1, pIn1, pIn0, lipCol, 1f, 0.04f);
+                        b.quad(pOut0, pOut1, pBaseOut1, pBaseOut0, lipCol, 1f, 0.04f);
                     } else {
-                        b.quad(
-                                p(sx0 + snx0 * offOut0, yOut0, sz0 + snz0 * offOut0),
-                                p(sx1 + snx1 * offOut1, yOut1, sz1 + snz1 * offOut1),
-                                p(sx1 + snx1 * offIn1, yIn1, sz1 + snz1 * offIn1),
-                                p(sx0 + snx0 * offIn0, yIn0, sz0 + snz0 * offIn0),
-                                kCol, 1f, 0.04f);
+                        b.quad(pOut0, pOut1, pIn1, pIn0, kCol, 1f, 0.06f);
+                        b.quad(pIn0, pIn1, pBaseIn1, pBaseIn0, lipCol, 1f, 0.04f);
+                        b.quad(pBaseOut0, pBaseOut1, pOut1, pOut0, lipCol, 1f, 0.04f);
                     }
+                }
+
+                // Yellow/black FIA sausage kerbs on chicane & hairpin apexes
+                boolean sausage = sideIdx == 0
+                        ? NurburgringGpTrack.segmentLeftSausage(i)
+                        : NurburgringGpTrack.segmentRightSausage(i);
+                if (sausage && (i % 2 == 0)) {
+                    float sOff = side * (hw0 + NurburgringGpTrack.KERB_WIDTH + 0.55f);
+                    float sy = y0 - sOff * sb0 + 0.14f;
+                    float segYaw = NurburgringGpTrack.yawFromTangent(
+                            NurburgringGpTrack.segmentTangentX(i), NurburgringGpTrack.segmentTangentZ(i));
+                    int sCol = ((i / 2) & 1) == 0 ? 0xFFE8B91C : 0xFF1F2328;
+                    b.orientedBox(x0 + nx0 * sOff, sy, z0 + nz0 * sOff, segYaw, 0.42f, 0.16f, 2.2f, sCol, 0.14f);
                 }
             }
 
-            // 5. Runoff aprons, gravel traps & Armco guardrails / tire barriers
+            // 4. Runoff aprons, raked gravel traps, triple-beam Armco, catch fencing, tire walls & sponsor boards
             boolean inPitOpen = NurburgringGpTrack.isPitOpenZone(x0, z0);
             for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
                 float side = sideIdx == 0 ? -1f : 1f;
@@ -6454,9 +6527,9 @@ public final class GameRenderer {
                 float r1 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftRunoff(j) : NurburgringGpTrack.segmentRightRunoff(j);
                 boolean gravel = sideIdx == 0 ? NurburgringGpTrack.segmentLeftGravel(i) : NurburgringGpTrack.segmentRightGravel(i);
 
-                // Paved safety apron immediately outside track/kerb
-                float apIn0 = side * (hw0 + 0.9f), apOut0 = side * (hw0 + Math.min(4.2f, r0));
-                float apIn1 = side * (hw1 + 0.9f), apOut1 = side * (hw1 + Math.min(4.2f, r1));
+                // Paved safety apron outside track/kerb
+                float apIn0 = side * (hw0 + 0.8f), apOut0 = side * (hw0 + Math.min(4.6f, r0));
+                float apIn1 = side * (hw1 + 0.8f), apOut1 = side * (hw1 + Math.min(4.6f, r1));
                 float ay0 = y0 - clamp(apIn0, -(hw0 + 3.5f), hw0 + 3.5f) * sb0 + 0.036f;
                 float ay1 = y1 - clamp(apIn1, -(hw1 + 3.5f), hw1 + 3.5f) * sb1 + 0.036f;
                 b.quad(
@@ -6464,21 +6537,22 @@ public final class GameRenderer {
                         p(x1 + nx1 * apIn1, ay1, z1 + nz1 * apIn1),
                         p(x1 + nx1 * apOut1, ay1, z1 + nz1 * apOut1),
                         p(x0 + nx0 * apOut0, ay0, z0 + nz0 * apOut0),
-                        RUNOFF_TARMAC, 1f, -0.02f);
+                        RUNOFF_TARMAC, 1f, -0.025f);
 
-                // Gravel trap strip on heavy braking outsides
+                // Raked gravel trap bed on heavy braking outsides
                 if (gravel && r0 > 6f) {
-                    float gIn0 = side * (hw0 + 3.6f), gOut0 = side * (hw0 + r0 - 1.2f);
-                    float gIn1 = side * (hw1 + 3.6f), gOut1 = side * (hw1 + r1 - 1.2f);
+                    float gIn0 = side * (hw0 + 3.8f), gOut0 = side * (hw0 + r0 - 1.1f);
+                    float gIn1 = side * (hw1 + 3.8f), gOut1 = side * (hw1 + r1 - 1.1f);
+                    int gCol = (i & 1) == 0 ? GRAVEL_A : GRAVEL_B;
                     b.quad(
-                            p(x0 + nx0 * gIn0, ay0 - 0.02f, z0 + nz0 * gIn0),
-                            p(x1 + nx1 * gIn1, ay1 - 0.02f, z1 + nz1 * gIn1),
-                            p(x1 + nx1 * gOut1, ay1 - 0.02f, z1 + nz1 * gOut1),
-                            p(x0 + nx0 * gOut0, ay0 - 0.02f, z0 + nz0 * gOut0),
-                            GRAVEL, 1f, 0.02f);
+                            p(x0 + nx0 * gIn0, ay0 - 0.015f, z0 + nz0 * gIn0),
+                            p(x1 + nx1 * gIn1, ay1 - 0.015f, z1 + nz1 * gIn1),
+                            p(x1 + nx1 * gOut1, ay1 - 0.015f, z1 + nz1 * gOut1),
+                            p(x0 + nx0 * gOut0, ay0 - 0.015f, z0 + nz0 * gOut0),
+                            gCol, 1f, 0.02f);
                 }
 
-                // Continuous Armco guardrail at barrier edge
+                // Triple-beam Armco guardrail at barrier edge
                 float bOff0 = side * (hw0 + r0);
                 float bOff1 = side * (hw1 + r1);
                 float bx0 = x0 + nx0 * bOff0, bz0 = z0 + nz0 * bOff0;
@@ -6486,27 +6560,60 @@ public final class GameRenderer {
                 float by0 = y0 - clamp(bOff0, -(hw0 + 3.5f), hw0 + 3.5f) * sb0;
                 float by1 = y1 - clamp(bOff1, -(hw1 + 3.5f), hw1 + 3.5f) * sb1;
 
-                // Steel W-beam ribbon (double-sided vertical rail)
-                b.quad(p(bx0, by0 + 0.36f, bz0), p(bx1, by1 + 0.36f, bz1),
-                        p(bx1, by1 + 0.88f, bz1), p(bx0, by0 + 0.88f, bz0), ARMCO_RAIL, 1f, 0.55f);
-                b.quad(p(bx1, by1 + 0.36f, bz1), p(bx0, by0 + 0.36f, bz0),
-                        p(bx0, by0 + 0.88f, bz0), p(bx1, by1 + 0.88f, bz1), ARMCO_RAIL, 1f, 0.55f);
-                // Guardrail post every segment
-                b.box(bx0, by0 + 0.48f, bz0, 0.16f, 0.96f, 0.16f, ARMCO_POST, 0.35f);
+                // Lower rail + dark center shadow band + upper rail (double-sided)
+                b.quad(p(bx0, by0 + 0.24f, bz0), p(bx1, by1 + 0.24f, bz1),
+                        p(bx1, by1 + 0.54f, bz1), p(bx0, by0 + 0.54f, bz0), ARMCO_RAIL, 1f, 0.58f);
+                b.quad(p(bx1, by1 + 0.24f, bz1), p(bx0, by0 + 0.24f, bz0),
+                        p(bx0, by0 + 0.54f, bz0), p(bx1, by1 + 0.54f, bz1), ARMCO_RAIL, 1f, 0.58f);
+                b.quad(p(bx0, by0 + 0.54f, bz0), p(bx1, by1 + 0.54f, bz1),
+                        p(bx1, by1 + 0.68f, bz1), p(bx0, by0 + 0.68f, bz0), ARMCO_GROOVE, 1f, 0.35f);
+                b.quad(p(bx0, by0 + 0.68f, bz0), p(bx1, by1 + 0.68f, bz1),
+                        p(bx1, by1 + 1.02f, bz1), p(bx0, by0 + 1.02f, bz0), ARMCO_RAIL, 1f, 0.60f);
+                b.quad(p(bx1, by1 + 0.68f, bz1), p(bx0, by0 + 0.68f, bz0),
+                        p(bx0, by0 + 1.02f, bz0), p(bx1, by1 + 1.02f, bz1), ARMCO_RAIL, 1f, 0.60f);
 
-                // Red & white tire barrier blocks in front of gravel-trap walls
+                // Guardrail I-beam post
+                b.box(bx0, by0 + 0.54f, bz0, 0.18f, 1.08f, 0.18f, ARMCO_POST, 0.38f);
+
+                // Tall FIA catch fencing behind barriers (every 2 segments for clean density)
+                float fOff0 = side * (hw0 + r0 + 0.42f);
+                float fOff1 = side * (hw1 + r1 + 0.42f);
+                float fx0 = x0 + nx0 * fOff0, fz0 = z0 + nz0 * fOff0;
+                float fx1 = x1 + nx1 * fOff1, fz1 = z1 + nz1 * fOff1;
+                if ((i % 2) == 0) {
+                    b.box(fx0, by0 + 1.85f, fz0, 0.10f, 3.7f, 0.10f, FENCE_POST, 0.42f);
+                }
+                // Horizontal catch-fence tension cables (top + mid rails)
+                b.quad(p(fx0, by0 + 3.55f, fz0), p(fx1, by1 + 3.55f, fz1),
+                        p(fx1, by1 + 3.66f, fz1), p(fx0, by0 + 3.66f, fz0), FENCE_WIRE, 1f, 0.45f);
+                b.quad(p(fx0, by0 + 2.35f, fz0), p(fx1, by1 + 2.35f, fz1),
+                        p(fx1, by1 + 2.43f, fz1), p(fx0, by0 + 2.43f, fz0), FENCE_WIRE, 1f, 0.45f);
+
+                // Multi-tier Tire Walls + Tecpro blocks in front of gravel-trap walls
                 if (gravel && (i % 2 == 0)) {
-                    float tOff = side * (hw0 + r0 - 0.95f);
+                    float tOff = side * (hw0 + r0 - 0.92f);
                     float tx = x0 + nx0 * tOff, tz = z0 + nz0 * tOff;
-                    int tireCol = ((i / 2) & 1) == 0 ? 0xFFC5322C : 0xFFE8ECE7;
                     float segYaw = NurburgringGpTrack.yawFromTangent(
                             NurburgringGpTrack.segmentTangentX(i), NurburgringGpTrack.segmentTangentZ(i));
-                    b.orientedBox(tx, by0 + 0.44f, tz, segYaw, 0.95f, 0.88f, 3.8f, tireCol, 0.08f);
+                    int tecproCol = ((i / 2) & 1) == 0 ? 0xFFC5322C : 0xFFEAECE7;
+                    // Dark rubber tire base + bright red/white Tecpro upper barrier
+                    b.orientedBox(tx, by0 + 0.30f, tz, segYaw, 1.05f, 0.60f, 4.1f, 0xFF212529, 0.08f);
+                    b.orientedBox(tx, by0 + 0.78f, tz, segYaw, 0.92f, 0.46f, 3.9f, tecproCol, 0.12f);
+                } else if (!gravel && (i % 9 == 0)) {
+                    // Trackside motorsport color-blocked sponsor boards along barriers
+                    int spIdx = (i / 9 + sideIdx) % SPONSOR_A.length;
+                    float sbOff = side * (hw0 + r0 + 0.18f);
+                    float segYaw = NurburgringGpTrack.yawFromTangent(
+                            NurburgringGpTrack.segmentTangentX(i), NurburgringGpTrack.segmentTangentZ(i));
+                    b.orientedBox(x0 + nx0 * sbOff, by0 + 1.48f, z0 + nz0 * sbOff,
+                            segYaw, 0.14f, 0.95f, 8.4f, SPONSOR_A[spIdx], 0.16f);
+                    b.orientedBox(x0 + nx0 * sbOff, by0 + 1.48f, z0 + nz0 * sbOff,
+                            segYaw, 0.18f, 0.32f, 6.2f, SPONSOR_B[spIdx], 0.14f);
                 }
             }
         }
 
-        // 6. Start/Finish Checkered Line & 10 Staggered Starting Grid Boxes
+        // 5. Start/Finish Checkered Line & 10 Staggered FIA Starting Grid Boxes
         float sfY = NurburgringGpTrack.segmentY(NurburgringGpTrack.START_FINISH_SEG) + 0.078f;
         for (int col = 0; col < 10; col++) {
             for (int row = 0; row < 2; row++) {
@@ -6521,12 +6628,12 @@ public final class GameRenderer {
             NurburgringGpTrack.gridSlotPose(slot, gridPose);
             float gx = gridPose[0], gz = gridPose[1];
             float gy = NurburgringGpTrack.terrainHeight(gx, gz) + 0.072f;
-            b.box(gx, gy, gz - 2.6f, 2.4f, 0.02f, 0.18f, WHITE_LINE, 0.03f);
-            b.box(gx - 1.15f, gy, gz - 1.6f, 0.16f, 0.02f, 2.0f, WHITE_LINE, 0.03f);
-            b.box(gx + 1.15f, gy, gz - 1.6f, 0.16f, 0.02f, 2.0f, WHITE_LINE, 0.03f);
+            b.box(gx, gy, gz - 2.6f, 2.4f, 0.02f, 0.20f, WHITE_LINE, 0.03f);
+            b.box(gx - 1.15f, gy, gz - 1.55f, 0.16f, 0.02f, 2.1f, WHITE_LINE, 0.03f);
+            b.box(gx + 1.15f, gy, gz - 1.55f, 0.16f, 0.02f, 2.1f, WHITE_LINE, 0.03f);
         }
 
-        // 7. Pit Lane Asphalt Ribbon, Pit Wall & Pit Boxes
+        // 6. Pit Lane Asphalt Ribbon, Concrete Pit Wall + Debris Fence & Pit Boxes
         int pitCount = NurburgringGpTrack.pitPointCount();
         float pitHw = NurburgringGpTrack.PIT_HALF_WIDTH;
         for (int i = 0; i < pitCount - 1; i++) {
@@ -6535,109 +6642,145 @@ public final class GameRenderer {
             float nx0 = -NurburgringGpTrack.pitTangentZ(i), nz0 = NurburgringGpTrack.pitTangentX(i);
             float nx1 = -NurburgringGpTrack.pitTangentZ(i + 1), nz1 = NurburgringGpTrack.pitTangentX(i + 1);
             b.quad(
-                    p(x0 - nx0 * pitHw, y0 + 0.042f, z0 - nz0 * pitHw),
-                    p(x1 - nx1 * pitHw, y1 + 0.042f, z1 - nz1 * pitHw),
-                    p(x1 + nx1 * pitHw, y1 + 0.042f, z1 + nz1 * pitHw),
-                    p(x0 + nx0 * pitHw, y0 + 0.042f, z0 + nz0 * pitHw),
-                    0xFF3A424A, 1f, -0.04f);
+                    p(x0 - nx0 * pitHw, y0 + 0.044f, z0 - nz0 * pitHw),
+                    p(x1 - nx1 * pitHw, y1 + 0.044f, z1 - nz1 * pitHw),
+                    p(x1 + nx1 * pitHw, y1 + 0.044f, z1 + nz1 * pitHw),
+                    p(x0 + nx0 * pitHw, y0 + 0.044f, z0 + nz0 * pitHw),
+                    0xFF394149, 1f, -0.045f);
         }
-        // Concrete Pit Wall separating main straight & pit lane + pit box stripes
         float pitWallX = NurburgringGpTrack.PIT_WALL_X;
         int pitMinZ = Math.round(-250f * NurburgringGpTrack.SCALE_XZ);
         int pitMaxZ = Math.round(235f * NurburgringGpTrack.SCALE_XZ);
         for (int z = pitMinZ; z <= pitMaxZ; z += 14) {
             float wy = NurburgringGpTrack.terrainHeight(pitWallX, z);
-            b.box(pitWallX, wy + 0.62f, z, 0.72f, 1.24f, 13.9f, 0xFFC8CED1, 0.08f);
-            b.box(pitWallX - 0.38f, wy + 0.85f, z, 0.06f, 0.24f, 13.9f, 0xFFC9302C, 0.12f);
-            if ((z % 28) == 0) {
-                b.box(pitWallX, wy + 2.0f, z, 0.12f, 1.6f, 0.12f, 0xFF6B747B, 0.4f);
-            }
+            b.box(pitWallX, wy + 0.62f, z, 0.78f, 1.24f, 13.9f, 0xFFCCD2D6, 0.09f);
+            b.box(pitWallX - 0.41f, wy + 0.88f, z, 0.06f, 0.26f, 13.9f, KERB_RED, 0.14f);
+            b.box(pitWallX - 0.41f, wy + 0.56f, z, 0.06f, 0.16f, 13.9f, WHITE_LINE, 0.12f);
+            // Tall FIA pit-wall debris catch fence posts & cables
+            b.box(pitWallX, wy + 2.35f, z, 0.12f, 2.5f, 0.12f, FENCE_POST, 0.42f);
+            b.box(pitWallX, wy + 3.55f, z, 0.08f, 0.09f, 14.0f, FENCE_WIRE, 0.45f);
+            b.box(pitWallX, wy + 2.40f, z, 0.06f, 0.07f, 14.0f, FENCE_WIRE, 0.45f);
         }
+        // Pit box markings + speed limit line
         float pitBoxX = 21f * NurburgringGpTrack.SCALE_XZ + 2.5f;
         for (int z = -170; z <= 170; z += 22) {
             float py = NurburgringGpTrack.terrainHeight(pitBoxX, z) + 0.065f;
-            b.box(pitBoxX, py, z, 3.6f, 0.02f, 0.22f, WHITE_LINE, 0.03f);
-            b.box(pitBoxX, py, z + 10f, 3.6f, 0.02f, 0.22f, WHITE_LINE, 0.03f);
-            b.box(pitBoxX - 1.8f, py, z + 5f, 0.18f, 0.02f, 10f, 0xFFE6B64A, 0.04f);
+            b.box(pitBoxX, py, z, 3.8f, 0.02f, 0.22f, WHITE_LINE, 0.03f);
+            b.box(pitBoxX, py, z + 10f, 3.8f, 0.02f, 0.22f, WHITE_LINE, 0.03f);
+            b.box(pitBoxX - 1.9f, py, z + 5f, 0.18f, 0.02f, 10f, 0xFFE6B64A, 0.04f);
         }
 
-        // 8. Braking Distance Boards (150m / 100m / 50m)
+        // 7. Braking Distance Boards (150m / 100m / 50m) on twin frames
         for (NurburgringGpTrack.BrakeBoard board : NurburgringGpTrack.BRAKE_BOARDS) {
             float by = board.y;
-            b.orientedBox(board.x, by + 0.95f, board.z, board.yaw, 1.65f, 0.95f, 0.12f, 0xFFF2F4F0, 0.08f);
-            b.orientedBox(board.x, by + 0.42f, board.z, board.yaw, 0.12f, 0.84f, 0.12f, 0xFF565E64, 0.35f);
+            float c = (float) Math.cos(board.yaw), s = (float) Math.sin(board.yaw);
+            b.orientedBox(board.x, by + 1.05f, board.z, board.yaw, 1.80f, 1.02f, 0.14f, 0xFFF4F6F2, 0.10f);
+            b.orientedBox(board.x - c * 0.65f, by + 0.50f, board.z - s * 0.65f, board.yaw, 0.10f, 1.0f, 0.10f, 0xFF4C555C, 0.35f);
+            b.orientedBox(board.x + c * 0.65f, by + 0.50f, board.z + s * 0.65f, board.yaw, 0.10f, 1.0f, 0.10f, 0xFF4C555C, 0.35f);
             int stripes = board.meters >= 150 ? 3 : (board.meters >= 100 ? 2 : 1);
-            int stripeCol = board.meters == 50 ? 0xFFC9302C : 0xFF1A2026;
+            int stripeCol = board.meters == 50 ? KERB_RED : 0xFF1A2026;
             for (int st = 0; st < stripes; st++) {
-                float off = (st - (stripes - 1) * 0.5f) * 0.42f;
-                float c = (float) Math.cos(board.yaw), s = (float) Math.sin(board.yaw);
-                b.orientedBox(board.x + c * off, by + 0.95f, board.z + s * off,
-                        board.yaw, 0.20f, 0.72f, 0.16f, stripeCol, 0.06f);
+                float off = (st - (stripes - 1) * 0.5f) * 0.44f;
+                b.orientedBox(board.x + c * off, by + 1.05f, board.z + s * off,
+                        board.yaw, 0.22f, 0.76f, 0.18f, stripeCol, 0.06f);
             }
         }
 
-        // 9. Iconic GP Landmarks (Gantry, Pit Building, Race Control, Grandstands, Dunlop Arch)
+        // 8. Iconic GP Landmarks (FIA Gantry, Dunlop Arch, Bilstein Bridge, Pit Complex, Grandstands, Marshal Posts)
         for (NurburgringGpTrack.Landmark lm : NurburgringGpTrack.LANDMARKS) {
             if (lm.kind == NurburgringGpTrack.Landmark.GANTRY) {
                 float span = lm.length * 0.5f;
-                b.orientedBox(lm.x - span, lm.y + lm.height * 0.5f, lm.z, lm.yaw, 0.85f, lm.height, 1.1f, 0xFF5A646C, 0.45f);
-                b.orientedBox(lm.x + span, lm.y + lm.height * 0.5f, lm.z, lm.yaw, 0.85f, lm.height, 1.1f, 0xFF5A646C, 0.45f);
-                b.orientedBox(lm.x, lm.y + lm.height, lm.z, lm.yaw, lm.length + 1.4f, 1.8f, lm.width, 0xFF232C34, 0.25f);
-                b.orientedBox(lm.x, lm.y + lm.height + 0.95f, lm.z, lm.yaw, lm.length + 1.6f, 0.32f, lm.width + 0.15f, 0xFFC9302C, 0.18f);
+                b.orientedBox(lm.x - span, lm.y + lm.height * 0.5f, lm.z, lm.yaw, 0.95f, lm.height, 1.3f, 0xFF4E5860, 0.48f);
+                b.orientedBox(lm.x + span, lm.y + lm.height * 0.5f, lm.z, lm.yaw, 0.95f, lm.height, 1.3f, 0xFF4E5860, 0.48f);
+                b.orientedBox(lm.x, lm.y + lm.height, lm.z, lm.yaw, lm.length + 1.8f, 2.0f, lm.width, 0xFF1E262E, 0.28f);
+                b.orientedBox(lm.x, lm.y + lm.height + 1.08f, lm.z, lm.yaw, lm.length + 2.0f, 0.36f, lm.width + 0.18f, KERB_RED, 0.22f);
+                b.orientedBox(lm.x, lm.y + lm.height, lm.z + lm.width * 0.5f + 0.08f, lm.yaw, lm.length * 0.72f, 0.65f, 0.08f, WHITE_LINE, 0.15f);
                 // Five F1/GT starting light pods across the bridge
                 for (int pod = -2; pod <= 2; pod++) {
-                    b.orientedBox(lm.x + pod * 2.3f, lm.y + lm.height - 1.15f, lm.z + 1.55f,
-                            lm.yaw, 0.85f, 0.65f, 0.35f, 0xFF14181C, 0.2f);
-                    b.orientedBox(lm.x + pod * 2.3f, lm.y + lm.height - 1.15f, lm.z + 1.74f,
-                            lm.yaw, 0.55f, 0.28f, 0.06f, 0xFFFF3A30, 1.8f);
+                    b.orientedBox(lm.x + pod * 2.3f, lm.y + lm.height - 1.25f, lm.z + 1.65f,
+                            lm.yaw, 0.88f, 0.70f, 0.36f, 0xFF12161A, 0.22f);
+                    b.orientedBox(lm.x + pod * 2.3f, lm.y + lm.height - 1.25f, lm.z + 1.85f,
+                            lm.yaw, 0.58f, 0.30f, 0.06f, 0xFFFF3A30, 1.9f);
                 }
             } else if (lm.kind == NurburgringGpTrack.Landmark.DUNLOP_ARCH) {
                 float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
                 float span = lm.length * 0.5f;
-                b.orientedBox(lm.x - c * span, lm.y + lm.height * 0.5f, lm.z - s * span, lm.yaw, 1.4f, lm.height, lm.width, 0xFF2A3138, 0.3f);
-                b.orientedBox(lm.x + c * span, lm.y + lm.height * 0.5f, lm.z + s * span, lm.yaw, 1.4f, lm.height, lm.width, 0xFF2A3138, 0.3f);
-                b.orientedBox(lm.x, lm.y + lm.height + 0.8f, lm.z, lm.yaw, lm.length + 2.2f, 2.6f, lm.width, 0xFFE8BE2A, 0.22f);
-                b.orientedBox(lm.x, lm.y + lm.height + 0.8f, lm.z, lm.yaw, lm.length * 0.65f, 1.2f, lm.width + 0.12f, 0xFF1E242A, 0.16f);
+                b.orientedBox(lm.x - c * span, lm.y + lm.height * 0.5f, lm.z - s * span, lm.yaw, 1.6f, lm.height, lm.width, 0xFF232A30, 0.32f);
+                b.orientedBox(lm.x + c * span, lm.y + lm.height * 0.5f, lm.z + s * span, lm.yaw, 1.6f, lm.height, lm.width, 0xFF232A30, 0.32f);
+                b.orientedBox(lm.x, lm.y + lm.height + 0.9f, lm.z, lm.yaw, lm.length + 2.6f, 2.8f, lm.width, 0xFFE8BE2A, 0.24f);
+                b.orientedBox(lm.x, lm.y + lm.height + 0.9f, lm.z, lm.yaw, lm.length * 0.68f, 1.25f, lm.width + 0.14f, 0xFF1A2026, 0.18f);
+                b.orientedBox(lm.x, lm.y + lm.height + 2.45f, lm.z, lm.yaw, lm.length + 2.8f, 0.30f, lm.width + 0.2f, 0xFF1A2026, 0.25f);
+            } else if (lm.kind == NurburgringGpTrack.Landmark.BILSTEIN_BRIDGE) {
+                float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
+                float span = lm.length * 0.5f;
+                b.orientedBox(lm.x - c * span, lm.y + lm.height * 0.5f, lm.z - s * span, lm.yaw, 1.4f, lm.height, lm.width, 0xFF3A444D, 0.38f);
+                b.orientedBox(lm.x + c * span, lm.y + lm.height * 0.5f, lm.z + s * span, lm.yaw, 1.4f, lm.height, lm.width, 0xFF3A444D, 0.38f);
+                b.orientedBox(lm.x, lm.y + lm.height + 0.8f, lm.z, lm.yaw, lm.length + 2.4f, 2.5f, lm.width, 0xFF1856A0, 0.24f);
+                b.orientedBox(lm.x, lm.y + lm.height + 0.8f, lm.z, lm.yaw, lm.length * 0.76f, 0.85f, lm.width + 0.14f, 0xFFEAC226, 0.20f);
+            } else if (lm.kind == NurburgringGpTrack.Landmark.MARSHAL_POST) {
+                float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
+                b.orientedBox(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.yaw, lm.length, lm.height, lm.width, 0xFFEAECE8, 0.14f);
+                b.orientedBox(lm.x, lm.y + lm.height * 0.72f, lm.z, lm.yaw, lm.length + 0.14f, 0.55f, lm.width + 0.14f, 0xFFE86F24, 0.18f);
+                b.orientedBox(lm.x, lm.y + lm.height + 0.14f, lm.z, lm.yaw, lm.length + 0.45f, 0.24f, lm.width + 0.45f, 0xFF38424A, 0.30f);
+                // Glowing FIA LED flag panel on pole beside marshal post
+                float px = lm.x - c * 1.9f, pz = lm.z - s * 1.9f;
+                b.box(px, lm.y + 1.5f, pz, 0.14f, 3.0f, 0.14f, 0xFF283038, 0.4f);
+                b.orientedBox(px, lm.y + 2.85f, pz, lm.yaw, 0.95f, 0.72f, 0.16f, 0xFF181E24, 0.25f);
+                b.orientedBox(px, lm.y + 2.85f, pz, lm.yaw, 0.72f, 0.48f, 0.20f, 0xFF3BF07C, 1.9f);
             } else if (lm.kind == NurburgringGpTrack.Landmark.PIT_BUILDING) {
-                b.box(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.length, lm.height, lm.width, 0xFFD2D7DA, 0.14f);
-                b.box(lm.x, lm.y + lm.height + 0.4f, lm.z, lm.length + 2.2f, 0.8f, lm.width + 2f, 0xFF3D474F, 0.35f);
-                b.box(lm.x - lm.length * 0.5f - 0.1f, lm.y + 6.4f, lm.z, 0.25f, 2.2f, lm.width - 4f, 0xFF284C5E, 0.55f);
-                b.box(lm.x - lm.length * 0.5f - 0.15f, lm.y + 9.2f, lm.z, 0.22f, 0.85f, lm.width - 2f, 0xFFC9302C, 0.18f);
-                for (float gz = -lm.width * 0.44f; gz <= lm.width * 0.44f; gz += 14f) {
-                    b.box(lm.x - lm.length * 0.5f - 0.08f, lm.y + 2.1f, lm.z + gz, 0.18f, 4.1f, 9.2f, 0xFF1F262C, 0.2f);
+                b.box(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.length, lm.height, lm.width, 0xFFD4D9DC, 0.16f);
+                b.box(lm.x, lm.y + lm.height + 0.45f, lm.z, lm.length + 2.6f, 0.9f, lm.width + 2.4f, 0xFF374149, 0.38f);
+                // Pit-lane overhang canopy above garages
+                b.box(lm.x - lm.length * 0.5f - 2.2f, lm.y + 4.7f, lm.z, 4.6f, 0.42f, lm.width - 2f, 0xFF47525B, 0.35f);
+                // VIP Paddock glass suites on second story
+                b.box(lm.x - lm.length * 0.5f - 0.12f, lm.y + 7.4f, lm.z, 0.26f, 2.8f, lm.width - 4f, 0xFF23475A, 0.65f);
+                b.box(lm.x - lm.length * 0.5f - 0.18f, lm.y + 10.6f, lm.z, 0.24f, 0.95f, lm.width - 2f, KERB_RED, 0.20f);
+                for (float gz = -lm.width * 0.45f; gz <= lm.width * 0.45f; gz += 12.5f) {
+                    b.box(lm.x - lm.length * 0.5f - 0.08f, lm.y + 2.1f, lm.z + gz, 0.18f, 4.1f, 8.6f, 0xFF1C2329, 0.22f);
+                    b.box(lm.x - lm.length * 0.5f - 0.14f, lm.y + 4.25f, lm.z + gz, 0.16f, 0.30f, 8.6f, 0xFFEAECE8, 1.7f);
                 }
             } else if (lm.kind == NurburgringGpTrack.Landmark.RACE_CONTROL) {
-                b.box(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.length, lm.height, lm.width, 0xFFC2C9CD, 0.16f);
-                b.box(lm.x, lm.y + lm.height * 0.78f, lm.z, lm.length + 0.6f, 4.2f, lm.width + 0.6f, 0xFF203A4A, 0.65f);
-                b.box(lm.x, lm.y + lm.height + 0.45f, lm.z, lm.length + 1.6f, 0.9f, lm.width + 1.6f, 0xFF2E373E, 0.35f);
+                b.box(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.length, lm.height, lm.width, 0xFFC5CCD0, 0.18f);
+                b.box(lm.x, lm.y + lm.height * 0.78f, lm.z, lm.length + 0.8f, 4.6f, lm.width + 0.8f, 0xFF1E394B, 0.70f);
+                b.box(lm.x, lm.y + lm.height * 0.42f, lm.z, lm.length + 0.4f, 2.4f, lm.width + 0.4f, 0xFF264456, 0.62f);
+                b.box(lm.x, lm.y + lm.height + 0.5f, lm.z, lm.length + 1.8f, 1.0f, lm.width + 1.8f, 0xFF2B343B, 0.38f);
             } else if (lm.kind == NurburgringGpTrack.Landmark.GRANDSTAND) {
                 float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
-                // Tiered concrete seating steps + colorful spectator rows + cantilevered roof
-                int tiers = 5;
+                // Concrete base concourse + 6 stepped tiers + spectator color blocks + roof columns + canopy
+                b.orientedBox(lm.x, lm.y + 1.1f, lm.z, lm.yaw, lm.length + 1.2f, 2.2f, lm.width + 1.0f, 0xFF6E767C, 0.12f);
+                int tiers = 6;
                 for (int t = 0; t < tiers; t++) {
                     float stepOff = (t - tiers * 0.5f) * (lm.length / tiers);
-                    float tierH = 1.6f + t * 1.9f;
-                    int seatCol = (t % 2 == 0) ? 0xFFC73A32 : 0xFF335B74;
+                    float tierH = 2.2f + t * 1.85f;
+                    int seatCol = (t % 3 == 0) ? 0xFFC8342E : ((t % 3 == 1) ? 0xFF2B5B7E : 0xFFE2B438);
                     b.orientedBox(lm.x - c * stepOff, lm.y + tierH * 0.5f, lm.z - s * stepOff,
-                            lm.yaw, lm.length / tiers + 0.4f, tierH, lm.width, 0xFF8C949A, 0.10f);
-                    b.orientedBox(lm.x - c * stepOff, lm.y + tierH + 0.25f, lm.z - s * stepOff,
-                            lm.yaw, lm.length / tiers * 0.75f, 0.5f, lm.width - 2f, seatCol, 0.08f);
+                            lm.yaw, lm.length / tiers + 0.4f, tierH, lm.width, 0xFF8B939A, 0.12f);
+                    b.orientedBox(lm.x - c * stepOff, lm.y + tierH + 0.24f, lm.z - s * stepOff,
+                            lm.yaw, lm.length / tiers * 0.78f, 0.48f, lm.width - 2.4f, seatCol, 0.10f);
                 }
-                // Cantilevered steel roof canopy over the grandstand
-                b.orientedBox(lm.x, lm.y + lm.height, lm.z, lm.yaw, lm.length + 2.5f, 0.55f, lm.width + 2f, 0xFFD9DFE3, 0.32f);
+                // Rear steel roof support columns
+                float backOff = (tiers * 0.5f - 0.3f) * (lm.length / tiers);
+                for (float wz = -lm.width * 0.44f; wz <= lm.width * 0.44f; wz += 24f) {
+                    b.orientedBox(lm.x - c * backOff - s * wz, lm.y + lm.height * 0.5f, lm.z - s * backOff + c * wz,
+                            lm.yaw, 0.55f, lm.height, 0.55f, 0xFF424B53, 0.42f);
+                }
+                // Cantilevered steel roof canopy + red motorsport fascia
+                b.orientedBox(lm.x, lm.y + lm.height, lm.z, lm.yaw, lm.length + 3.2f, 0.62f, lm.width + 2.4f, 0xFFDEE4E8, 0.36f);
+                b.orientedBox(lm.x + c * (lm.length * 0.5f + 1.5f), lm.y + lm.height - 0.2f,
+                        lm.z + s * (lm.length * 0.5f + 1.5f), lm.yaw, 0.28f, 0.85f, lm.width + 2.4f, KERB_RED, 0.22f);
             }
         }
 
-        // 10. Surrounding Eifel Mountain Pine Forest
+        // 9. Surrounding Eifel Mountain Pine Forest
         for (int i = 0; i < NurburgringGpTrack.TREE_X.length; i++) {
             float x = NurburgringGpTrack.TREE_X[i];
             float y = NurburgringGpTrack.TREE_Y[i];
             float z = NurburgringGpTrack.TREE_Z[i];
             float h = NurburgringGpTrack.TREE_H[i];
             b.cylinder(x, y + h * 0.16f, z, 0.22f, h * 0.34f, 5, 0xFF56422F, false, 0.05f);
-            cone(b, x, y + h * 0.36f, z, h * 0.28f, h * 0.42f, 0xFF2A4D38, 6);
-            cone(b, x, y + h * 0.58f, z, h * 0.22f, h * 0.40f, 0xFF345E42, 6);
-            cone(b, x, y + h * 0.78f, z, h * 0.15f, h * 0.34f, 0xFF426F4C, 6);
+            cone(b, x, y + h * 0.36f, z, h * 0.28f, h * 0.42f, 0xFF284B36, 6);
+            cone(b, x, y + h * 0.58f, z, h * 0.22f, h * 0.40f, 0xFF325B40, 6);
+            cone(b, x, y + h * 0.78f, z, h * 0.15f, h * 0.34f, 0xFF3F6C4A, 6);
         }
 
         return b;
