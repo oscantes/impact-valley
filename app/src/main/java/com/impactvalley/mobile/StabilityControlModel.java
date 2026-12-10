@@ -127,7 +127,12 @@ final class StabilityControlModel {
         int selected = -1;
         if (state.intervening) {
             float correction = -state.filteredError;
-            boolean understeer = Math.abs(desired) >= .07f
+            // Counter-steering against an active spin (yaw opposite to desired turn rate)
+            // or an outward-swinging tail (yaw * slip < 0) is always oversteer, never understeer.
+            boolean activeOversteerSpin = yaw * desired < -0.01f
+                    || yaw * slip < -0.015f;
+            boolean understeer = !activeOversteerSpin
+                    && Math.abs(desired) >= .07f
                     && desired * correction > 0f;
             // An inside-rear brake can rotate a moderately understeering car.
             // When the steering request already exceeds tire grip, that yaw

@@ -151,6 +151,14 @@ final class SuspensionModel {
             } else {
                 damperForce = -1.13f * damper * strutSpeed
                         / (1f + strutSpeed / 4.5f);
+                // In a real sprung+unsprung wheel assembly, tire carcass pressure keeps
+                // the contact patch loaded while spring compression remains positive on
+                // smooth pavement; rebound damping resists chassis lift without yanking
+                // the wheel instantaneously to zero normal force during brake pitch.
+                float activeSupport = Math.max(0f, springForce + stopForce);
+                if (activeSupport > 0f && roadSpeed >= -0.25f) {
+                    damperForce = Math.max(damperForce, -0.74f * activeSupport);
+                }
             }
             state.normalForceN[i] = clamp(springForce + stopForce + damperForce,
                     0f, MAX_CONTACT_FORCE_N);

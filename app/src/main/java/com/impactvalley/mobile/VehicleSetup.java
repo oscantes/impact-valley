@@ -12,6 +12,11 @@ final class VehicleSetup {
     static final int BRAKE_BIAS_STEP_PCT = 5;
     static final int STOCK_BRAKE_BIAS_PCT = 75;
 
+    static final int MIN_BRAKE_FORCE_PCT = 50;
+    static final int MAX_BRAKE_FORCE_PCT = 130;
+    static final int BRAKE_FORCE_STEP_PCT = 5;
+    static final int STOCK_BRAKE_FORCE_PCT = 100;
+
     static final int MIN_LSD_LOCK_PCT = 0;
     static final int MAX_LSD_LOCK_PCT = 100;
     static final int LSD_LOCK_STEP_PCT = 10;
@@ -40,6 +45,7 @@ final class VehicleSetup {
     int frontColdPressureKpa;
     int rearColdPressureKpa;
     int brakeBiasFrontPct;
+    int brakeForcePct;
     int lsdLockPct;
     int arbBalancePct;
     int maxSteerAngleDeg;
@@ -102,9 +108,23 @@ final class VehicleSetup {
                  int frontRideHeightMm, int rearRideHeightMm,
                  boolean absEnabled, boolean tractionControlEnabled,
                  boolean stabilityControlEnabled) {
+        this(frontPressureKpa, rearPressureKpa,
+                brakeBiasFrontPct, STOCK_BRAKE_FORCE_PCT, lsdLockPct, arbBalancePct,
+                maxSteerAngleDeg, frontWheelOffsetMm, rearWheelOffsetMm,
+                frontRideHeightMm, rearRideHeightMm,
+                absEnabled, tractionControlEnabled, stabilityControlEnabled);
+    }
+
+    VehicleSetup(int frontPressureKpa, int rearPressureKpa,
+                 int brakeBiasFrontPct, int brakeForcePct, int lsdLockPct, int arbBalancePct,
+                 int maxSteerAngleDeg, int frontWheelOffsetMm, int rearWheelOffsetMm,
+                 int frontRideHeightMm, int rearRideHeightMm,
+                 boolean absEnabled, boolean tractionControlEnabled,
+                 boolean stabilityControlEnabled) {
         frontColdPressureKpa = normalizePressure(frontPressureKpa);
         rearColdPressureKpa = normalizePressure(rearPressureKpa);
         this.brakeBiasFrontPct = normalizeBrakeBias(brakeBiasFrontPct);
+        this.brakeForcePct = normalizeBrakeForce(brakeForcePct);
         this.lsdLockPct = normalizeLsdLock(lsdLockPct);
         this.arbBalancePct = normalizeArbBalance(arbBalancePct);
         this.maxSteerAngleDeg = normalizeSteerAngle(maxSteerAngleDeg);
@@ -128,6 +148,11 @@ final class VehicleSetup {
     int setBrakeBiasFrontPct(int requestedPct) {
         brakeBiasFrontPct = normalizeBrakeBias(requestedPct);
         return brakeBiasFrontPct;
+    }
+
+    int setBrakeForcePct(int requestedPct) {
+        brakeForcePct = normalizeBrakeForce(requestedPct);
+        return brakeForcePct;
     }
 
     int setLsdLockPct(int requestedPct) {
@@ -165,6 +190,7 @@ final class VehicleSetup {
         frontColdPressureKpa = STOCK_PRESSURE_KPA;
         rearColdPressureKpa = STOCK_PRESSURE_KPA;
         brakeBiasFrontPct = STOCK_BRAKE_BIAS_PCT;
+        brakeForcePct = STOCK_BRAKE_FORCE_PCT;
         lsdLockPct = STOCK_LSD_LOCK_PCT;
         arbBalancePct = STOCK_ARB_BALANCE_PCT;
         maxSteerAngleDeg = STOCK_STEER_ANGLE_DEG;
@@ -183,6 +209,7 @@ final class VehicleSetup {
 
     void applyHandling(Simulation.Car car) {
         car.brakeBiasFront = brakeBiasFrontPct / 100f;
+        car.brakeForce = brakeForcePct / 100f;
         car.lsdLock = lsdLockPct / 100f;
         car.arbBalance = arbBalancePct / 100f;
         car.maxSteerAngleDeg = maxSteerAngleDeg;
@@ -236,6 +263,14 @@ final class VehicleSetup {
         return MIN_BRAKE_BIAS_PCT + Math.round(
                 (bounded - MIN_BRAKE_BIAS_PCT) / (float) BRAKE_BIAS_STEP_PCT)
                 * BRAKE_BIAS_STEP_PCT;
+    }
+
+    static int normalizeBrakeForce(int requestedPct) {
+        int bounded = Math.max(MIN_BRAKE_FORCE_PCT,
+                Math.min(MAX_BRAKE_FORCE_PCT, requestedPct));
+        return MIN_BRAKE_FORCE_PCT + Math.round(
+                (bounded - MIN_BRAKE_FORCE_PCT) / (float) BRAKE_FORCE_STEP_PCT)
+                * BRAKE_FORCE_STEP_PCT;
     }
 
     static int normalizeLsdLock(int requestedPct) {

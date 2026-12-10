@@ -7,7 +7,7 @@ public final class GaragePresetCatalog {
     public static final class Preset {
         public final int[] upgrades;
         public final int frontPressureKpa, rearPressureKpa, paint;
-        public final int brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg;
+        public final int brakeBiasFrontPct, brakeForcePct, lsdLockPct, arbBalancePct, maxSteerAngleDeg;
         public final int frontWheelOffsetMm, rearWheelOffsetMm;
         public final int frontRideHeightMm, rearRideHeightMm;
         public final boolean abs, tractionControl, stabilityControl;
@@ -64,6 +64,19 @@ public final class GaragePresetCatalog {
                int frontRideHeightMm, int rearRideHeightMm,
                boolean abs, boolean tractionControl, boolean stabilityControl,
                int paint) {
+            this(upgrades, frontPressureKpa, rearPressureKpa,
+                    brakeBiasFrontPct, VehicleSetup.STOCK_BRAKE_FORCE_PCT, lsdLockPct, arbBalancePct,
+                    maxSteerAngleDeg, frontWheelOffsetMm, rearWheelOffsetMm,
+                    frontRideHeightMm, rearRideHeightMm,
+                    abs, tractionControl, stabilityControl, paint);
+        }
+
+        Preset(int[] upgrades, int frontPressureKpa, int rearPressureKpa,
+               int brakeBiasFrontPct, int brakeForcePct, int lsdLockPct, int arbBalancePct,
+               int maxSteerAngleDeg, int frontWheelOffsetMm, int rearWheelOffsetMm,
+               int frontRideHeightMm, int rearRideHeightMm,
+               boolean abs, boolean tractionControl, boolean stabilityControl,
+               int paint) {
             if (upgrades == null || upgrades.length != VehicleUpgradeCatalog.PART_COUNT)
                 throw new IllegalArgumentException("one stage per upgrade is required");
             this.upgrades = upgrades.clone();
@@ -72,6 +85,7 @@ public final class GaragePresetCatalog {
             this.frontPressureKpa = VehicleSetup.normalizePressure(frontPressureKpa);
             this.rearPressureKpa = VehicleSetup.normalizePressure(rearPressureKpa);
             this.brakeBiasFrontPct = VehicleSetup.normalizeBrakeBias(brakeBiasFrontPct);
+            this.brakeForcePct = VehicleSetup.normalizeBrakeForce(brakeForcePct);
             this.lsdLockPct = VehicleSetup.normalizeLsdLock(lsdLockPct);
             this.arbBalancePct = VehicleSetup.normalizeArbBalance(arbBalancePct);
             this.maxSteerAngleDeg = VehicleSetup.normalizeSteerAngle(maxSteerAngleDeg);
@@ -87,7 +101,7 @@ public final class GaragePresetCatalog {
 
         public Preset copy() {
             Preset copy = new Preset(upgrades, frontPressureKpa, rearPressureKpa,
-                    brakeBiasFrontPct, lsdLockPct, arbBalancePct, maxSteerAngleDeg,
+                    brakeBiasFrontPct, brakeForcePct, lsdLockPct, arbBalancePct, maxSteerAngleDeg,
                     frontWheelOffsetMm, rearWheelOffsetMm,
                     frontRideHeightMm, rearRideHeightMm,
                     abs, tractionControl, stabilityControl, paint);
@@ -105,6 +119,7 @@ public final class GaragePresetCatalog {
             if (frontPressureKpa != setup.frontColdPressureKpa
                     || rearPressureKpa != setup.rearColdPressureKpa
                     || brakeBiasFrontPct != setup.brakeBiasFrontPct
+                    || brakeForcePct != setup.brakeForcePct
                     || lsdLockPct != setup.lsdLockPct
                     || arbBalancePct != setup.arbBalancePct
                     || maxSteerAngleDeg != setup.maxSteerAngleDeg
@@ -143,8 +158,8 @@ public final class GaragePresetCatalog {
         Preset old = presets[vehicle][slot];
         Preset next = new Preset(upgrades, setup.frontColdPressureKpa,
                 setup.rearColdPressureKpa, setup.brakeBiasFrontPct,
-                setup.lsdLockPct, setup.arbBalancePct, setup.maxSteerAngleDeg,
-                setup.frontWheelOffsetMm, setup.rearWheelOffsetMm,
+                setup.brakeForcePct, setup.lsdLockPct, setup.arbBalancePct,
+                setup.maxSteerAngleDeg, setup.frontWheelOffsetMm, setup.rearWheelOffsetMm,
                 setup.frontRideHeightMm, setup.rearRideHeightMm,
                 setup.absEnabled, setup.tractionControlEnabled,
                 setup.stabilityControlEnabled, paint);

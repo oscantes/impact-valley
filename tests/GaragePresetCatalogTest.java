@@ -5,6 +5,7 @@ public final class GaragePresetCatalogTest {
     public static void main(String[] args) {
         GaragePresetCatalog catalog = new GaragePresetCatalog();
         VehicleSetup setup = new VehicleSetup(230, 250, true, false, true);
+        setup.setBrakeForcePct(85);
         setup.setWheelOffsetMm(0, -70);
         setup.setWheelOffsetMm(1, -60);
         setup.setRideHeightMm(0, -50);
@@ -16,6 +17,7 @@ public final class GaragePresetCatalogTest {
         stages[5] = 0;
         GaragePresetCatalog.Preset saved = catalog.get(2, 1);
         check(saved.upgrades[5] == 4, "saving must copy the upgrade array");
+        check(saved.brakeForcePct == 85, "saving must preserve brake force percentage");
         check(saved.frontWheelOffsetMm == -70 && saved.rearWheelOffsetMm == -60,
                 "saving must preserve front and rear wheel offsets");
         check(saved.frontRideHeightMm == -50 && saved.rearRideHeightMm == -40,
@@ -44,6 +46,10 @@ public final class GaragePresetCatalogTest {
         catalog.save(2, 1, sameTune, setup, 3);
         check(catalog.get(2, 1).zeroTo100Seconds == 5.8f,
                 "saving an unchanged setup must retain its benchmark");
+        setup.setBrakeForcePct(110);
+        check(!catalog.get(2, 1).matches(sameTune, setup, 3),
+                "changing brake force must invalidate the loaded preset");
+        setup.setBrakeForcePct(85);
         sameTune[5] = 5;
         catalog.save(2, 1, sameTune, setup, 3);
         check(catalog.get(2, 1).zeroTo100Seconds < 0f,

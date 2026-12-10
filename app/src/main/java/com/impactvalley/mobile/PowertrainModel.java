@@ -112,8 +112,16 @@ final class PowertrainModel {
         // the installed engine and leave headroom for launch multiplication.
         float converterCapacity = Math.max(650f,
                 Math.min(1600f, Math.max(0f, availableTorque) * 1.4f + 70f));
+        // Closed-throttle overrun cannot exceed realistic engine compression/pumping drag
+        // (slipper clutch / torque-converter overrun), preventing violent rear-axle lockup
+        // spikes on high-speed braking downshifts while keeping natural engine braking.
+        float throttleBlend = clamp(throttle / 0.18f, 0f, 1f);
+        float maxEngineBrakeTorque = clamp(95f + 0.18f * Math.max(0f, availableTorque)
+                + 0.04f * state.engineRadians, 115f, 235f);
+        float negativeCapacity = maxEngineBrakeTorque
+                + (converterCapacity - maxEngineBrakeTorque) * throttleBlend;
         float converterTorque = clamp((state.engineRadians - turbineRadians) * coupling,
-                -converterCapacity, converterCapacity);
+                -negativeCapacity, converterCapacity);
 
         float rpm = engineRpm(state);
         float limiter = redlineRpm + 130f;
@@ -177,16 +185,24 @@ final class PowertrainModel {
         float radians = state.wheelRadians[wheel];
         float groundAbs = Math.abs(groundSpeed);
         updateAbsPressure(state, wheel, dt, radians, groundSpeed, groundAbs,
-                brakeTorque, absEnabled);
+                tireCapacity, brakeTorque, absEnabled);
         float appliedBrake = brakeTorque * state.absPressure[wheel];
 
         float rotationSign = Math.abs(radians) > .1f ? Math.signum(radians)
                 : Math.abs(groundSpeed) > .05f ? Math.signum(groundSpeed)
                 : Math.signum(axleTorque);
+        // MSR (Engine Drag Torque Control): when ABS is actively modulating a driven wheel
+        // under braking, trim retarding engine-overrun torque alongside hydraulic pressure
+        // so closed-throttle engine drag cannot pull the unloaded rear axle into lockup.
+        float effectiveAxleTorque = axleTorque;
+        if (absEnabled && brakeTorque > 10f && rotationSign != 0f
+                && axleTorque * rotationSign < 0f) {
+            effectiveAxleTorque *= state.absPressure[wheel];
+        }
         float dragTorque = .24f * radians;
-        float freeRadians = radians + (axleTorque - rotationSign * appliedBrake - dragTorque)
+        float freeRadians = radians + (effectiveAxleTorque - rotationSign * appliedBrake - dragTorque)
                 * dt / WHEEL_INERTIA;
-        if (appliedBrake > Math.abs(axleTorque)
+        if (appliedBrake > Math.abs(effectiveAxleTorque)
                 && rotationSign != 0f && freeRadians * rotationSign < 0f) {
             freeRadians = 0f;
         }
@@ -206,7 +222,7 @@ final class PowertrainModel {
         float contactForce = clamp(requiredForce, -remainingGrip, remainingGrip);
         float nextRadians = freeRadians
                 - contactForce * WHEEL_RADIUS * dt / WHEEL_INERTIA;
-        if (appliedBrake > Math.abs(axleTorque) + Math.abs(contactForce) * WHEEL_RADIUS
+        if (appliedBrake > Math.abs(effectiveAxleTorque) + Math.abs(contactForce) * WHEEL_RADIUS
                 && rotationSign != 0f && nextRadians * rotationSign <= 0f) {
             nextRadians = 0f;
         }
@@ -233,16 +249,21 @@ final class PowertrainModel {
         float radians = state.wheelRadians[wheel];
         float groundAbs = Math.abs(groundSpeed);
         updateAbsPressure(state, wheel, dt, radians, groundSpeed, groundAbs,
-                brakeTorque, absEnabled);
+                tireCapacity, brakeTorque, absEnabled);
         float appliedBrake = brakeTorque * state.absPressure[wheel];
 
         float rotationSign = Math.abs(radians) > .1f ? Math.signum(radians)
                 : Math.abs(groundSpeed) > .05f ? Math.signum(groundSpeed)
                 : Math.signum(axleTorque);
+        float effectiveAxleTorque = axleTorque;
+        if (absEnabled && brakeTorque > 10f && rotationSign != 0f
+                && axleTorque * rotationSign < 0f) {
+            effectiveAxleTorque *= state.absPressure[wheel];
+        }
         float dragTorque = .24f * radians;
-        float freeRadians = radians + (axleTorque - rotationSign * appliedBrake - dragTorque)
+        float freeRadians = radians + (effectiveAxleTorque - rotationSign * appliedBrake - dragTorque)
                 * dt / WHEEL_INERTIA;
-        if (appliedBrake > Math.abs(axleTorque)
+        if (appliedBrake > Math.abs(effectiveAxleTorque)
                 && rotationSign != 0f && freeRadians * rotationSign < 0f) {
             freeRadians = 0f;
         }
@@ -264,39 +285,66 @@ final class PowertrainModel {
         float requiredLong = (freeRadians * WHEEL_RADIUS - groundSpeed)
                 * WHEEL_INERTIA / (WHEEL_RADIUS * WHEEL_RADIUS * dt);
 
-        // Share the friction ellipse using the applied (post-ABS) brake/drive
-        // demand so ABS release actually returns lateral steering grip.
+        // Share the friction ellipse using both applied longitudinal force demand and
+        // actual contact-patch longitudinal slip ratio (brush/Pacejka combined-slip model).
+        // Peak longitudinal grip occurs around ~11% slip, so a wheel at threshold braking
+        // is already utilizing ~100% of its contact patch longitudinally and must soften
+        // lateral cornering stiffness symmetrically instead of hooking the front end.
         float demandLong = Math.abs(requiredLong);
         if (appliedBrake > 1f && groundAbs > 0.35f) {
             float requestedBrakeForce = appliedBrake / WHEEL_RADIUS;
             demandLong = Math.max(demandLong, requestedBrakeForce);
         }
-        if (Math.abs(axleTorque) > 1f) {
-            float requestedDriveForce = Math.abs(axleTorque) / WHEEL_RADIUS;
+        if (Math.abs(effectiveAxleTorque) > 1f) {
+            float requestedDriveForce = Math.abs(effectiveAxleTorque) / WHEEL_RADIUS;
             demandLong = Math.max(demandLong, requestedDriveForce);
         }
-        float nx = clamp(demandLong / maxLongCap, 0f, 1.55f);
-        // Active longitudinal wheelspin/lockup also eats into lateral capacity.
-        float excessSlip = Math.max(0f, Math.abs(prevSlip) - 0.14f);
-        nx = Math.max(nx, clamp(excessSlip * 1.65f, 0f, 1.55f));
+        float forceNx = demandLong / maxLongCap;
+        float brakeBlend = smoothstep(25f, 180f, appliedBrake);
+        float instantSlip = groundAbs > 0.5f
+                ? Math.abs(radians * WHEEL_RADIUS - groundSpeed) / Math.max(2f, groundAbs)
+                : 0f;
+        float activeSlip = Math.max(Math.abs(prevSlip), instantSlip * 0.85f);
+        float driveSlipNx = Math.max(0f, Math.abs(prevSlip) - 0.14f) * 1.65f;
+        float brakeSlipNx = activeSlip / 0.115f;
+        float slipNx = driveSlipNx + (brakeSlipNx - driveSlipNx) * brakeBlend;
+        float nx = clamp(Math.max(forceNx, slipNx), 0f, 1.55f + 0.65f * brakeBlend);
 
         float clampedLat = clamp(desiredLateralForce, -maxLatCap, maxLatCap);
-        float ny = Math.abs(clampedLat) / maxLatCap;
-        float combined = (float) Math.hypot(nx, ny);
+        // Brush-model combined-slip softening: under heavy braking utilization,
+        // lateral force transitions from pure-cornering Pacejka stiffness toward the
+        // physical slip-vector share sy / hypot(nx, sy) so front threshold braking
+        // naturally washes into stable understeer rather than over-rotating the nose.
+        float tanAlpha = Math.abs(lateralSpeed) / Math.max(1.1f, groundAbs);
+        float sy = clamp(tanAlpha / 0.108f, 0f, 2.2f);
+        float slipCombined = (float) Math.hypot(nx, Math.max(0.001f, sy));
+        float slipShareLat = slipCombined > 1f
+                ? maxLatCap * (sy / slipCombined)
+                : maxLatCap * sy;
+        float longSaturation = brakeBlend
+                * smoothstep(0.38f, 1.02f, nx)
+                * smoothstep(2.0f, 7.5f, groundAbs);
+        float softenedLatMag = Math.abs(clampedLat) * (1f - longSaturation)
+                + Math.min(Math.abs(clampedLat), slipShareLat) * longSaturation;
+        float effectiveDesiredLat = Math.signum(clampedLat) * softenedLatMag;
+
+        float ny = Math.abs(effectiveDesiredLat) / maxLatCap;
+        float nxCap = 1.55f - 0.20f * brakeBlend;
+        float combined = (float) Math.hypot(Math.min(nx, nxCap), ny);
 
         float longBudget;
         float lateralForce;
         if (combined > 1f) {
             float inv = 1f / combined;
-            lateralForce = clampedLat * inv;
-            longBudget = maxLongCap * (nx * inv);
+            lateralForce = effectiveDesiredLat * inv;
+            longBudget = maxLongCap * (Math.min(nx, nxCap) * inv);
             // Keep a modest free-rolling margin for unloaded unbraked wheels so
             // they keep spinning cleanly through sharp corners.
-            if (appliedBrake < 1f && Math.abs(axleTorque) < 1f) {
+            if (appliedBrake < 1f && Math.abs(effectiveAxleTorque) < 1f) {
                 longBudget = Math.max(longBudget, tireCapacity * 0.16f);
             }
         } else {
-            lateralForce = clampedLat;
+            lateralForce = effectiveDesiredLat;
             float latFrac = clamp(Math.abs(lateralForce) / tireCapacity, 0f, 0.995f);
             longBudget = maxLongCap * (float) Math.sqrt(Math.max(0f, 1f - latFrac * latFrac));
         }
@@ -309,7 +357,7 @@ final class PowertrainModel {
 
         float nextRadians = freeRadians
                 - contactLong * WHEEL_RADIUS * dt / WHEEL_INERTIA;
-        if (appliedBrake > Math.abs(axleTorque) + Math.abs(contactLong) * WHEEL_RADIUS
+        if (appliedBrake > Math.abs(effectiveAxleTorque) + Math.abs(contactLong) * WHEEL_RADIUS
                 && rotationSign != 0f && nextRadians * rotationSign <= 0f) {
             nextRadians = 0f;
         }
@@ -342,17 +390,28 @@ final class PowertrainModel {
 
     private static void updateAbsPressure(State state, int wheel, float dt,
                                           float radians, float groundSpeed,
-                                          float groundAbs, float brakeTorque,
-                                          boolean absEnabled) {
-        if (absEnabled && brakeTorque > 0f && groundAbs > 3f) {
+                                          float groundAbs, float tireCapacity,
+                                          float brakeTorque, boolean absEnabled) {
+        if (absEnabled && brakeTorque > 0f && groundAbs > 2.2f) {
             float rollingRadians = radians * Math.signum(groundSpeed);
             float brakingSlip = (groundAbs - rollingRadians * WHEEL_RADIUS)
-                    / Math.max(3f, groundAbs);
-            // Proportional slip-target ABS: holds optimal ~10-14% threshold slip
-            // with crisp recovery so braking stays stronger than locked skids.
-            float excess = clamp((brakingSlip - 0.10f) / 0.24f, 0f, 1f);
-            float target = 1f - 0.72f * excess;
-            float rate = target < state.absPressure[wheel] ? 30f : 24f;
+                    / Math.max(2.5f, groundAbs);
+            // 4-channel ABS with EBD (Electronic Brakeforce Distribution):
+            // front holds ~10.5% peak threshold slip while rear targets a more
+            // conservative ~7.0% slip so the rear axle always retains lateral stability.
+            float targetSlip = wheel < 2 ? 0.105f : 0.070f;
+            float gripTorqueCap = Math.max(0f, tireCapacity) * WHEEL_RADIUS;
+            float eqPressure = clamp(gripTorqueCap / Math.max(1f, brakeTorque), 0.015f, 1f);
+            float target;
+            if (brakingSlip <= targetSlip) {
+                float approach = smoothstep(targetSlip * 0.45f, targetSlip, brakingSlip);
+                float preLimit = Math.min(1f, eqPressure * (wheel < 2 ? 1.06f : 0.96f));
+                target = 1f + (preLimit - 1f) * approach;
+            } else {
+                float excess = clamp((brakingSlip - targetSlip) / 0.14f, 0f, 1f);
+                target = clamp(eqPressure * (1f - 0.88f * excess), 0.01f, 1f);
+            }
+            float rate = target < state.absPressure[wheel] ? 48f : 26f;
             state.absPressure[wheel] += (target - state.absPressure[wheel])
                     * Math.min(1f, dt * rate);
         } else {
@@ -496,9 +555,11 @@ final class PowertrainModel {
             }
         }
 
-        // 4) Active braking downshifts (sequential 1-gear-at-a-time rev-matched engine braking).
+        // 4) Active braking downshifts (sequential 1-gear-at-a-time rev-matched engine braking,
+        // inhibited when rear driven tires are already slipping under heavy braking).
         float brakeThresh = sportMode ? 0.16f : 0.32f;
-        if (gear > 1 && b >= brakeThresh && t < 0.15f && forwardSpeed > 6f) {
+        if (gear > 1 && b >= brakeThresh && t < 0.15f && forwardSpeed > 6f
+                && maxDrivenSlip < 0.11f) {
             float brakeLandingCeiling = Math.min(maxSafeDownshiftRpm,
                     downshiftRpm + rpmSpan * (sportMode ? (0.36f + 0.30f * b) : (0.18f + 0.24f * b)));
             float brakeTriggerRpm = downshiftRpm

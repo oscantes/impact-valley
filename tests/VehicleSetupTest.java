@@ -21,6 +21,7 @@ public final class VehicleSetupTest {
         wheelOffsetClampsAppliesToPhysicsAndReducesRollWhenWidened();
         rideHeightClampsSettlesPreviewsAndReducesRollWhenLowered();
         combinedSlipBrakingAndAbsOutperformLockupAndRespondToBias();
+        highSpeedRaceSlickBrakingStaysStableAndBrakeForceScalesTorque();
         carsAccelerateCleanlyOnDryAndWetGrass();
         System.out.println("Vehicle setup tests passed");
     }
@@ -90,6 +91,115 @@ public final class VehicleSetupTest {
         check(highBias[1] < lowBias[1] * 0.75f,
                 "85% front brake bias should reduce cornering curvature (understeer) vs 60% bias: "
                         + highBias[1] + " vs " + lowBias[1]);
+    }
+
+    private static void highSpeedRaceSlickBrakingStaysStableAndBrakeForceScalesTorque() {
+        // 1) High-speed (>210-280 km/h) full braking on Race Slicks with 85% Front Brake Bias
+        //    under held steering & trail-braking must never kick the rear out into a spin,
+        //    both with assists ON and with ABS/ESC completely OFF.
+        int[] testVehicles = { 2, 5 }; // RWD Coupe & RWD Supercar
+        for (int vehicleType : testVehicles) {
+            for (int assistCase = 0; assistCase < 2; assistCase++) {
+                boolean assistsOn = assistCase == 0;
+                Simulation sim = new Simulation();
+                sim.selectVehicle(vehicleType);
+                sim.car.upgradeEngine = 5;
+                sim.car.upgradeTurbo = 5;
+                sim.car.upgradeEcu = 5;
+                sim.car.upgradeTires = TireModel.COMPOUND_RACE_SLICK;
+                sim.car.upgradeBrakes = 4;
+                sim.car.upgradeSuspension = 4;
+                sim.car.brakeBiasFront = 0.85f;
+                sim.car.brakeForce = 1.00f;
+                sim.car.absEnabled = assistsOn;
+                sim.car.tractionControlEnabled = assistsOn;
+                sim.car.stabilityControlEnabled = assistsOn;
+                for (Simulation.TrafficCar traffic : sim.trafficCars) traffic.active = false;
+                RoadNetwork.setActiveMap(RoadNetwork.MAP_IMPACT_VALLEY);
+                sim.car.x = 0f;
+                sim.car.z = 1350f;
+                sim.car.y = Simulation.terrainHeight(0f, 1350f) + 1.075f;
+                sim.settleStaticSuspension();
+
+                Simulation.Controls c = new Simulation.Controls();
+                c.throttle = 1f;
+                float targetSpeedKmh = vehicleType == 5 ? 275f : 230f;
+                for (int i = 0; i < 900 && sim.car.speedKmh < targetSpeedKmh; i++) {
+                    sim.step(1f / 60f, c);
+                }
+                check(sim.car.speedKmh >= targetSpeedKmh - 5f,
+                        "vehicle " + vehicleType + " should reach high speed before braking probe: "
+                                + sim.car.speedKmh);
+
+                // Establish turn-in then slam 100% brakes while trail-steering.
+                c.throttle = 0.2f;
+                c.steer = 0.22f;
+                for (int i = 0; i < 12; i++) sim.step(1f / 60f, c);
+
+                float vStart = (float) Math.hypot(sim.carVx(), sim.carVz());
+                c.throttle = 0f;
+                c.brake = 1f;
+                c.steer = 0.16f;
+                float peakSideslipRad = 0f;
+                int brakeFrames = 120;
+                for (int i = 0; i < brakeFrames; i++) {
+                    if (i > 60) c.steer = 0.08f;
+                    sim.step(1f / 60f, c);
+                    float cos = (float) Math.cos(sim.car.yaw);
+                    float sin = (float) Math.sin(sim.car.yaw);
+                    float fwd = sim.carVx() * sin - sim.carVz() * cos;
+                    float right = sim.carVx() * cos + sim.carVz() * sin;
+                    if (Math.abs(fwd) > 8f) {
+                        float beta = (float) Math.abs(Math.atan2(right, Math.abs(fwd)));
+                        peakSideslipRad = Math.max(peakSideslipRad, beta);
+                    }
+                }
+                float vEnd = (float) Math.hypot(sim.carVx(), sim.carVz());
+                float avgDecelG = (vStart - vEnd) / (brakeFrames * (1f / 60f) * 9.81f);
+                check(Math.toDegrees(peakSideslipRad) < 4.0,
+                        "high-speed Race Slick + 85% front bias full braking must stay planted (vehicle="
+                                + vehicleType + ", assists=" + assistsOn + "): peakBeta="
+                                + Math.toDegrees(peakSideslipRad) + " deg");
+                check(avgDecelG > (assistsOn ? 1.05f : 0.85f),
+                        "high-speed Race Slick braking must deliver strong deceleration (vehicle="
+                                + vehicleType + ", assists=" + assistsOn + "): " + avgDecelG + " G");
+            }
+        }
+
+        // 2) Tunable Brake Force multiplier physically scales braking torque:
+        //    on high-grip Race Slicks + stock calipers (torque-limited at 50% force),
+        //    100% brake force stops substantially shorter than 50% brake force.
+        float halfForceDist = measureStraightBrakeDistanceWithForce(2, 0.75f, 0.50f, true,
+                TireModel.COMPOUND_RACE_SLICK, 0);
+        float stockForceDist = measureStraightBrakeDistanceWithForce(2, 0.75f, 1.00f, true,
+                TireModel.COMPOUND_RACE_SLICK, 0);
+        check(stockForceDist < halfForceDist * 0.72f,
+                "100% brake force should stop substantially shorter than 50% brake force on slicks: 100%="
+                        + stockForceDist + "m vs 50%=" + halfForceDist + "m");
+    }
+
+    private static float measureStraightBrakeDistanceWithForce(
+            int type, float bias, float brakeForce, boolean abs, int compound, int brakeStage) {
+        Simulation sim = new Simulation();
+        sim.selectVehicle(type);
+        sim.car.upgradeTires = compound;
+        sim.car.upgradeBrakes = brakeStage;
+        sim.car.brakeBiasFront = bias;
+        sim.car.brakeForce = brakeForce;
+        sim.car.absEnabled = abs;
+        sim.car.stabilityControlEnabled = false;
+        for (Simulation.TrafficCar traffic : sim.trafficCars) traffic.active = false;
+        sim.car.x = 0f;
+        sim.car.z = 1100f;
+        sim.car.y = Simulation.terrainHeight(0f, 1100f) + 1.075f;
+        Simulation.Controls c = new Simulation.Controls();
+        c.throttle = 1f;
+        for (int i = 0; i < 2400 && sim.car.speedKmh < 130f; i++) sim.step(1f / 60f, c);
+        float z0 = sim.car.z;
+        c.throttle = 0f;
+        c.brake = 1f;
+        for (int i = 0; i < 800 && sim.car.speedKmh > 1f; i++) sim.step(1f / 60f, c);
+        return Math.abs(sim.car.z - z0);
     }
 
     private static float measureStraightBrakeDistance(int type, float bias, boolean abs, int compound) {
@@ -189,9 +299,15 @@ public final class VehicleSetupTest {
                         + Math.toDegrees(peakSTurnSlip) + " deg");
 
         // 2) Tunable VehicleSetup handling parameters clamp, apply, and reset cleanly.
-        VehicleSetup setup = new VehicleSetup(230, 230, 50, 120, -45, 12, true, true, true);
+        VehicleSetup setup = new VehicleSetup(230, 230, 50, 35, 120, -45, 12,
+                0, 0, 0, 0, true, true, true);
         check(setup.brakeBiasFrontPct == VehicleSetup.MIN_BRAKE_BIAS_PCT,
                 "brake bias should clamp to min 55%");
+        check(setup.brakeForcePct == VehicleSetup.MIN_BRAKE_FORCE_PCT,
+                "brake force should clamp to min 50%");
+        check(VehicleSetup.normalizeBrakeForce(148) == VehicleSetup.MAX_BRAKE_FORCE_PCT
+                        && VehicleSetup.normalizeBrakeForce(83) == 85,
+                "brake force should clamp to max 130% and snap to 5% steps");
         check(setup.lsdLockPct == VehicleSetup.MAX_LSD_LOCK_PCT,
                 "LSD lock should clamp to max 100%");
         check(setup.arbBalancePct == VehicleSetup.MIN_ARB_BALANCE_PCT,
@@ -201,6 +317,7 @@ public final class VehicleSetupTest {
         Simulation sim = new Simulation();
         setup.apply(sim.car);
         check(close(sim.car.brakeBiasFront, 0.55f)
+                        && close(sim.car.brakeForce, 0.50f)
                         && close(sim.car.lsdLock, 1.0f)
                         && close(sim.car.arbBalance, -0.30f)
                         && close(sim.car.maxSteerAngleDeg, 16f),
@@ -212,6 +329,10 @@ public final class VehicleSetupTest {
         presets.save(0, 0, stages, setup, 0);
         check(presets.get(0, 0).matches(stages, setup, 0),
                 "saved preset should match identical handling setup");
+        setup.setBrakeForcePct(95);
+        check(!presets.get(0, 0).matches(stages, setup, 0),
+                "changing brake force must invalidate prior preset match");
+        setup.setBrakeForcePct(VehicleSetup.MIN_BRAKE_FORCE_PCT);
         setup.setMaxSteerAngleDeg(36);
         check(!presets.get(0, 0).matches(stages, setup, 0),
                 "changing steering angle must invalidate prior preset match");
@@ -231,6 +352,7 @@ public final class VehicleSetupTest {
         setup.resetHandlingToStock();
         setup.apply(sim.car);
         check(setup.brakeBiasFrontPct == VehicleSetup.STOCK_BRAKE_BIAS_PCT
+                        && setup.brakeForcePct == VehicleSetup.STOCK_BRAKE_FORCE_PCT
                         && setup.lsdLockPct == VehicleSetup.STOCK_LSD_LOCK_PCT
                         && setup.arbBalancePct == VehicleSetup.STOCK_ARB_BALANCE_PCT
                         && setup.maxSteerAngleDeg == VehicleSetup.STOCK_STEER_ANGLE_DEG
@@ -239,6 +361,7 @@ public final class VehicleSetupTest {
                         && setup.frontRideHeightMm == VehicleSetup.STOCK_RIDE_HEIGHT_MM
                         && setup.rearRideHeightMm == VehicleSetup.STOCK_RIDE_HEIGHT_MM
                         && close(sim.car.brakeBiasFront, 0.75f)
+                        && close(sim.car.brakeForce, 1.00f)
                         && close(sim.car.lsdLock, 0.40f)
                         && close(sim.car.arbBalance, 0.10f)
                         && close(sim.car.maxSteerAngleDeg, 28f)
@@ -246,7 +369,7 @@ public final class VehicleSetupTest {
                         && sim.car.rearWheelOffsetMm == 0
                         && sim.car.frontRideHeightMm == 0
                         && sim.car.rearRideHeightMm == 0,
-                "resetHandlingToStock should restore stock brake bias, LSD lock, ARB balance, steering angle, wheel offsets, and ride heights");
+                "resetHandlingToStock should restore stock brake bias, brake force, LSD lock, ARB balance, steering angle, wheel offsets, and ride heights");
     }
 
     private static void wheelOffsetClampsAppliesToPhysicsAndReducesRollWhenWidened() {
