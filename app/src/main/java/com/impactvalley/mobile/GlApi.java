@@ -13,6 +13,7 @@ public interface GlApi {
     int GL_CULL_FACE = 0x0B44;
     int GL_BLEND = 0x0BE2;
     int GL_LEQUAL = 0x0203;
+    int GL_ONE = 1;
     int GL_SRC_ALPHA = 0x0302;
     int GL_ONE_MINUS_SRC_ALPHA = 0x0303;
     int GL_COLOR_BUFFER_BIT = 0x00004000;
