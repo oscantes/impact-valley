@@ -131,6 +131,7 @@ public final class GameRenderer {
     private final float[] carModel = new float[16];
     private final float[] trafficModel = new float[16];
     private final float[] wheelModel = new float[16];
+    private final NurburgringGpTrack.Query surfaceLiftQuery = new NurburgringGpTrack.Query();
     private final float[] instrumentModel = new float[16];
     private final float[] camera = new float[3];
     private final float[] target = new float[3];
@@ -1686,8 +1687,9 @@ public final class GameRenderer {
         boolean ghostCar = carRewindOpacity < 0.995f;
         if (!cockpitView) {
             Mat4.setIdentityM(model, 0);
+            float surfaceLift = visualSurfaceLift(carX, carY, carZ);
             Mat4.translateM(model, 0, carX,
-                    RoadNetwork.drivingSurfaceHeight(carX, carZ, carY) + .025f,
+                    RoadNetwork.drivingSurfaceHeight(carX, carZ, carY) + Math.max(.022f, surfaceLift + .004f),
                     carZ);
             Mat4.rotateM(model, 0, -carYaw * DEG, 0, 1, 0);
             gl.glDepthMask(false);
@@ -2407,9 +2409,37 @@ public final class GameRenderer {
         Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
     }
 
+    /** Matches visual vehicle contact height to rendered road/circuit quad overlays above physics ground. */
+    private float visualSurfaceLift(float x, float y, float z) {
+        if (RoadNetwork.isCircuitMap()) {
+            NurburgringGpTrack.query(x, z, surfaceLiftQuery);
+            if (!surfaceLiftQuery.nearTrack) return 0f;
+            switch (surfaceLiftQuery.zone) {
+                case NurburgringGpTrack.ZONE_TRACK:
+                    return 0.050f;
+                case NurburgringGpTrack.ZONE_KERB:
+                    return 0.055f;
+                case NurburgringGpTrack.ZONE_PIT_LANE:
+                    return 0.044f;
+                case NurburgringGpTrack.ZONE_RUNOFF_ASPHALT:
+                    return 0.034f;
+                case NurburgringGpTrack.ZONE_GRAVEL:
+                    return 0.020f;
+                default:
+                    return 0f;
+            }
+        }
+        if (!Float.isNaN(RoadNetwork.bridgeDeckHeight(x, z))) return 0f;
+        if (Math.abs(x - RoadNetwork.REST_X) <= RoadNetwork.REST_HALF_X
+                && Math.abs(z - RoadNetwork.REST_Z) <= RoadNetwork.REST_HALF_Z) {
+            return 0.044f;
+        }
+        return 0.027f * clamp(RoadNetwork.asphaltBlend(x, z, y), 0f, 1f);
+    }
+
     private void buildCarModel() {
         Mat4.setIdentityM(carModel, 0);
-        Mat4.translateM(carModel, 0, carX, carY, carZ);
+        Mat4.translateM(carModel, 0, carX, carY + visualSurfaceLift(carX, carY, carZ), carZ);
         Mat4.rotateM(carModel, 0, -carYaw * DEG, 0, 1, 0);
         Mat4.rotateM(carModel, 0, carPitch * DEG, 1, 0, 0);
         Mat4.rotateM(carModel, 0, carRoll * DEG, 0, 0, 1);
@@ -2435,8 +2465,9 @@ public final class GameRenderer {
                     ? (front ? -2.56f : 2.64f) : (front ? -2.50f : 2.50f));
             float localY = VehicleCatalog.styleOf(vehicleType) == VehicleCatalog.STYLE_COUPE ? .34f : .43f;
             Mat4.setIdentityM(model, 0);
+            float partLift = visualSurfaceLift(detachedPartPose[j], detachedPartPose[j + 1], detachedPartPose[j + 2]);
             Mat4.translateM(model, 0, detachedPartPose[j],
-                    detachedPartPose[j + 1], detachedPartPose[j + 2]);
+                    detachedPartPose[j + 1] + partLift, detachedPartPose[j + 2]);
             Mat4.rotateM(model, 0, -detachedPartPose[j + 3] * DEG, 0, 1, 0);
             Mat4.rotateM(model, 0, detachedPartPose[j + 4] * DEG, 1, 0, 0);
             Mat4.rotateM(model, 0, detachedPartPose[j + 5] * DEG, 0, 0, 1);
@@ -2457,8 +2488,9 @@ public final class GameRenderer {
             float dz = detachedPartPose[j + 2] - carZ;
             if (dx * dx + dz * dz > 225f * 225f) continue;
             Mat4.setIdentityM(model, 0);
+            float partLift = visualSurfaceLift(detachedPartPose[j], detachedPartPose[j + 1], detachedPartPose[j + 2]);
             Mat4.translateM(model, 0, detachedPartPose[j],
-                    detachedPartPose[j + 1], detachedPartPose[j + 2]);
+                    detachedPartPose[j + 1] + partLift, detachedPartPose[j + 2]);
             Mat4.rotateM(model, 0, -detachedPartPose[j + 3] * DEG, 0, 1, 0);
             Mat4.rotateM(model, 0, detachedPartPose[j + 4] * DEG, 1, 0, 0);
             Mat4.rotateM(model, 0, detachedPartPose[j + 5] * DEG, 0, 0, 1);
@@ -2477,8 +2509,9 @@ public final class GameRenderer {
             float dz = detachedPartPose[j + 2] - carZ;
             if (dx * dx + dz * dz > 225f * 225f) continue;
             Mat4.setIdentityM(model, 0);
+            float partLift = visualSurfaceLift(detachedPartPose[j], detachedPartPose[j + 1], detachedPartPose[j + 2]);
             Mat4.translateM(model, 0, detachedPartPose[j],
-                    detachedPartPose[j + 1], detachedPartPose[j + 2]);
+                    detachedPartPose[j + 1] + partLift, detachedPartPose[j + 2]);
             Mat4.rotateM(model, 0, -detachedPartPose[j + 3] * DEG, 0, 1, 0);
             Mat4.rotateM(model, 0, detachedPartPose[j + 4] * DEG, 1, 0, 0);
             Mat4.rotateM(model, 0, detachedPartPose[j + 5] * DEG, 0, 0, 1);
@@ -2510,8 +2543,9 @@ public final class GameRenderer {
             if (dx * dx + dz * dz > visibleRadiusSquared) continue;
             if (!trafficInsideView(npc)) continue;
             Mat4.setIdentityM(model, 0);
+            float npcLift = visualSurfaceLift(npc.x, npc.y, npc.z);
             Mat4.translateM(model, 0, npc.x,
-                    RoadNetwork.drivingSurfaceHeight(npc.x, npc.z, npc.y) + .024f,
+                    RoadNetwork.drivingSurfaceHeight(npc.x, npc.z, npc.y) + Math.max(.022f, npcLift + .004f),
                     npc.z);
             Mat4.rotateM(model, 0, -npc.yaw * DEG, 0, 1, 0);
             gl.glDepthMask(false);
@@ -2519,7 +2553,7 @@ public final class GameRenderer {
             gl.glDepthMask(true);
 
             Mat4.setIdentityM(trafficModel, 0);
-            Mat4.translateM(trafficModel, 0, npc.x, npc.y, npc.z);
+            Mat4.translateM(trafficModel, 0, npc.x, npc.y + npcLift, npc.z);
             Mat4.rotateM(trafficModel, 0, -npc.yaw * DEG, 0, 1, 0);
             if (Math.abs(npc.pitch) > 0.001f) Mat4.rotateM(trafficModel, 0, npc.pitch * DEG, 1, 0, 0);
             if (Math.abs(npc.roll) > 0.001f) Mat4.rotateM(trafficModel, 0, -npc.roll * DEG, 0, 0, 1);
@@ -2635,8 +2669,9 @@ public final class GameRenderer {
             if (dx * dx + dz * dz > visibleRadiusSquared) continue;
 
             Mat4.setIdentityM(model, 0);
+            float peerLift = visualSurfaceLift(peer.x, peer.y, peer.z);
             Mat4.translateM(model, 0, peer.x,
-                    RoadNetwork.drivingSurfaceHeight(peer.x, peer.z, peer.y) + .026f,
+                    RoadNetwork.drivingSurfaceHeight(peer.x, peer.z, peer.y) + Math.max(.022f, peerLift + .004f),
                     peer.z);
             Mat4.rotateM(model, 0, -peer.yaw * DEG, 0, 1, 0);
             gl.glDepthMask(false);
@@ -2644,7 +2679,7 @@ public final class GameRenderer {
             gl.glDepthMask(true);
 
             Mat4.setIdentityM(trafficModel, 0);
-            Mat4.translateM(trafficModel, 0, peer.x, peer.y, peer.z);
+            Mat4.translateM(trafficModel, 0, peer.x, peer.y + peerLift, peer.z);
             Mat4.rotateM(trafficModel, 0, -peer.yaw * DEG, 0, 1, 0);
             Mat4.rotateM(trafficModel, 0, peer.pitch * DEG, 1, 0, 0);
             Mat4.rotateM(trafficModel, 0, peer.roll * DEG, 0, 0, 1);
@@ -2952,8 +2987,8 @@ public final class GameRenderer {
                 : (i < 2 ? -1.47f : 1.43f);
         float compression = clamp(suspension[i], 0f, 1f);
         float wheelLocalY = flex
-                ? Math.min(0.50f, 0.125f + 0.58f * compression)
-                : Math.min(0.57f, 0.195f + 0.58f * compression);
+                ? Math.min(0.705f, 0.125f + 0.58f * compression)
+                : Math.min(0.775f, 0.195f + 0.58f * compression);
         Mat4.translateM(wheelModel, 0, side * wx, wheelLocalY, wz);
         if (i < 2) Mat4.rotateM(wheelModel, 0, -visualSteer * DEG, 0, 1, 0);
         // A bent hub visibly leans and wobbles after suspension or wheel damage.

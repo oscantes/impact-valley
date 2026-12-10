@@ -219,11 +219,13 @@ public final class CarAssetTool {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 2) {
-            System.err.println("Usage: inspect <file> | convert <configId> <input> <outIvmesh> <outThumbPng> [yawOverrideDeg]");
+            System.err.println("Usage: inspect <file> | convert <configId> <input> <outIvmesh> <outThumbPng> [yawOverrideDeg] | upgrade-wheels <modelsDir>");
             System.exit(1);
         }
         if ("inspect".equals(args[0])) {
             inspectModel(Paths.get(args[1]));
+        } else if ("upgrade-wheels".equals(args[0])) {
+            upgradeIvMeshWheels(Paths.get(args[1]));
         } else if ("convert".equals(args[0])) {
             CarConfig cfg = CONFIGS.get(args[1]);
             if (cfg == null) throw new IllegalArgumentException("Unknown config: " + args[1]);
@@ -871,23 +873,27 @@ public final class CarAssetTool {
 
         // Extract single clean wheel + anchors
         float[] wheelAnchors = detectWheelAnchors(wheelCandidates, bodyW, bodyL, cfg);
-        if ("audi100".equals(cfg.id)) { wheelAnchors[0] = 0.79f; wheelAnchors[1] = -1.36f; wheelAnchors[2] = 1.32f; wheelAnchors[3] = 0.36f; }
-        if ("w123".equals(cfg.id)) { wheelAnchors[0] = 0.79f; wheelAnchors[1] = -1.40f; wheelAnchors[2] = 1.34f; wheelAnchors[3] = 0.36f; }
-        if ("niva".equals(cfg.id)) { wheelAnchors[0] = 0.88f; wheelAnchors[1] = -1.32f; wheelAnchors[2] = 1.18f; wheelAnchors[3] = 0.38f; }
-        if ("carconcept".equals(cfg.id)) { wheelAnchors[0] = 0.98f; wheelAnchors[1] = -1.34f; wheelAnchors[2] = 1.36f; wheelAnchors[3] = 0.37f; }
-        if ("yugo".equals(cfg.id)) { wheelAnchors[0] = 0.78f; wheelAnchors[1] = -1.16f; wheelAnchors[2] = 1.14f; wheelAnchors[3] = 0.34f; }
+        if ("audi100".equals(cfg.id)) { wheelAnchors[0] = 0.710f; wheelAnchors[1] = -1.36f; wheelAnchors[2] = 1.32f; wheelAnchors[3] = 0.36f; }
+        if ("w123".equals(cfg.id)) { wheelAnchors[0] = 0.738f; wheelAnchors[1] = -1.40f; wheelAnchors[2] = 1.34f; wheelAnchors[3] = 0.36f; }
+        if ("niva".equals(cfg.id)) { wheelAnchors[0] = 0.885f; wheelAnchors[1] = -1.32f; wheelAnchors[2] = 1.18f; wheelAnchors[3] = 0.38f; }
+        if ("bmw_m4".equals(cfg.id)) { wheelAnchors[0] = 0.785f; }
+        if ("carconcept".equals(cfg.id)) { wheelAnchors[0] = 1.018f; wheelAnchors[1] = -1.34f; wheelAnchors[2] = 1.36f; wheelAnchors[3] = 0.37f; }
+        if ("yugo".equals(cfg.id)) { wheelAnchors[0] = 0.772f; wheelAnchors[1] = -1.16f; wheelAnchors[2] = 1.14f; wheelAnchors[3] = 0.34f; }
 
         List<Tri> singleWheel;
-        if ("bmw_m4".equals(cfg.id) || "yugo".equals(cfg.id)) {
-            singleWheel = extractSingleWheel(wheelCandidates, wheelAnchors, cfg);
+        if ("bmw_m4".equals(cfg.id)) {
+            List<Tri> extracted = extractSingleWheel(wheelCandidates, wheelAnchors, cfg);
+            singleWheel = upgradeExtractedWheelWithSmoothTire(extracted, 0.36f, 0.280f, 0.252f);
         } else if ("niva".equals(cfg.id)) {
-            singleWheel = buildDetailedWheel(0.36f, 0.26f, 5, true); // rugged off-road tire & 5-spoke steelie
+            singleWheel = buildDetailedWheel(0.36f, 0.255f, 5, true); // rugged off-road tire & 5-spoke steelie
         } else if ("carconcept".equals(cfg.id)) {
-            singleWheel = buildDetailedWheel(0.36f, 0.29f, 10, false); // wide low-profile 10-spoke forged supercar wheel
+            singleWheel = buildDetailedWheel(0.36f, 0.290f, 10, false); // wide low-profile 10-spoke forged supercar wheel
         } else if ("w123".equals(cfg.id)) {
-            singleWheel = buildDetailedWheel(0.36f, 0.23f, 8, false); // classic euro bundt alloy
+            singleWheel = buildDetailedWheel(0.36f, 0.220f, 8, false); // classic euro bundt alloy
+        } else if ("yugo".equals(cfg.id)) {
+            singleWheel = buildDetailedWheel(0.36f, 0.205f, 4, false); // compact euro 4-spoke alloy
         } else {
-            singleWheel = buildDetailedWheel(0.36f, 0.24f, 6, false); // clean 6-spoke sport sedan alloy
+            singleWheel = buildDetailedWheel(0.36f, 0.235f, 6, false); // clean 6-spoke sport sedan alloy
         }
 
         // Fix inverted/corrupted source vertex normals on Niva's hood vent and Audi 100's doors
@@ -900,8 +906,8 @@ public final class CarAssetTool {
         if (bodyTris.size() > cfg.maxTris) {
             bodyTris = decimateQem(bodyTris, cfg.maxTris);
         }
-        if (singleWheel.size() > 2600) {
-            singleWheel = decimateQem(singleWheel, 2600);
+        if (singleWheel.size() > 5200) {
+            singleWheel = decimateQem(singleWheel, 5200);
         }
 
         // Subdivide only huge flat paint triangles (> 0.38m) while interpolating original smooth normals
@@ -1044,75 +1050,328 @@ public final class CarAssetTool {
 
     private static List<Tri> buildDetailedWheel(float radius, float width, int spokes, boolean offroad) {
         List<Tri> out = new ArrayList<>();
-        int segs = 28;
+        int segs = 64;
         float hw = width * 0.5f;
-        float shoulderW = hw * 0.84f;
-        float shoulderR = radius * 0.94f;
-        float rimR = radius * (offroad ? 0.56f : 0.70f);
-        float lipR = rimR * 0.91f;
+        float rimR = radius * (offroad ? 0.56f : 0.69f);
+        buildSmoothTireMesh(out, radius, width, rimR, offroad, segs);
+
+        float lipR = rimR * 0.905f;
+        float stepR = rimR * 0.955f;
         float hubR = rimR * 0.28f;
-        float dishX = -hw * 0.68f;
-        float brakeX = -hw * 0.30f;
+        float dishX = -hw * 0.70f;
+        float lipX = -hw * 0.90f;
+        float brakeX = -hw * 0.22f;
 
         for (int i = 0; i < segs; i++) {
-            float a0 = (float) (i * 2.0 * Math.PI / segs), a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+            float a0 = (float) (i * 2.0 * Math.PI / segs);
+            float a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
             float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
             float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
-            // Outer tread crown
-            addQuad(out, -shoulderW, c0 * radius, s0 * radius, -shoulderW, c1 * radius, s1 * radius,
-                    shoulderW, c1 * radius, s1 * radius, shoulderW, c0 * radius, s0 * radius,
-                    0.10f, 0.105f, 0.115f, 0.14f, SEC_WHEEL);
-            // Outer shoulder bevel
-            addQuad(out, -hw, c0 * shoulderR, s0 * shoulderR, -hw, c1 * shoulderR, s1 * shoulderR,
-                    -shoulderW, c1 * radius, s1 * radius, -shoulderW, c0 * radius, s0 * radius,
-                    0.115f, 0.12f, 0.13f, 0.18f, SEC_WHEEL);
-            // Inner shoulder bevel
-            addQuad(out, shoulderW, c0 * radius, s0 * radius, shoulderW, c1 * radius, s1 * radius,
-                    hw, c1 * shoulderR, s1 * shoulderR, hw, c0 * shoulderR, s0 * shoulderR,
-                    0.10f, 0.105f, 0.115f, 0.15f, SEC_WHEEL);
-            // Outer tire sidewall
-            addQuad(out, -hw, c0 * rimR, s0 * rimR, -hw, c1 * rimR, s1 * rimR,
-                    -hw, c1 * shoulderR, s1 * shoulderR, -hw, c0 * shoulderR, s0 * shoulderR,
-                    0.13f, 0.135f, 0.145f, 0.22f, SEC_WHEEL);
-            // Inner sidewall + backing disc
-            addQuad(out, hw, c0 * shoulderR, s0 * shoulderR, hw, c1 * shoulderR, s1 * shoulderR,
-                    hw, c1 * rimR, s1 * rimR, hw, c0 * rimR, s0 * rimR,
-                    0.11f, 0.11f, 0.12f, 0.16f, SEC_WHEEL);
-            addTriSimple(out, hw, 0, 0, hw, c0 * rimR, s0 * rimR, hw, c1 * rimR, s1 * rimR,
-                    0.16f, 0.17f, 0.19f, 0.25f, SEC_WHEEL);
-            // Metallic rim lip bevel
-            addQuad(out, dishX, c0 * lipR, s0 * lipR, dishX, c1 * lipR, s1 * lipR,
-                    -hw, c1 * rimR, s1 * rimR, -hw, c0 * rimR, s0 * rimR,
-                    0.72f, 0.75f, 0.80f, 0.90f, SEC_WHEEL);
-            // Deep barrel wall
-            addQuad(out, brakeX, c0 * lipR, s0 * lipR, brakeX, c1 * lipR, s1 * lipR,
-                    dishX, c1 * lipR, s1 * lipR, dishX, c0 * lipR, s0 * lipR,
-                    0.26f, 0.28f, 0.31f, 0.55f, SEC_WHEEL);
-            // Brake disc rotor inside wheel
-            addTriSimple(out, brakeX, 0, 0, brakeX, c1 * (lipR * 0.82f), s1 * (lipR * 0.82f),
-                    brakeX, c0 * (lipR * 0.82f), s0 * (lipR * 0.82f),
-                    0.38f, 0.40f, 0.44f, 0.70f, SEC_WHEEL);
-            // Dark gunmetal centercap
-            addTriSimple(out, dishX - 0.015f, 0, 0, dishX - 0.015f, c1 * hubR, s1 * hubR,
-                    dishX - 0.015f, c0 * hubR, s0 * hubR,
-                    0.18f, 0.19f, 0.22f, 0.65f, SEC_WHEEL);
+
+            // Inner wheel well backing disc
+            addSmoothTri(out, hw * 0.72f, 0f, 0f, 1f, 0f, 0f,
+                    hw * 0.72f, c0 * rimR, s0 * rimR, 1f, 0f, 0f,
+                    hw * 0.72f, c1 * rimR, s1 * rimR, 1f, 0f, 0f,
+                    0.12f, 0.13f, 0.15f, 0.20f, SEC_WHEEL);
+
+            // Outer polished rim flange + stepped lip (smooth radial normals)
+            addSmoothQuad(out,
+                    lipX, c0 * stepR, s0 * stepR, -0.78f, 0.62f * c0, 0.62f * s0,
+                    lipX, c1 * stepR, s1 * stepR, -0.78f, 0.62f * c1, 0.62f * s1,
+                    lipX - 0.008f, c1 * rimR, s1 * rimR, -0.88f, 0.47f * c1, 0.47f * s1,
+                    lipX - 0.008f, c0 * rimR, s0 * rimR, -0.88f, 0.47f * c0, 0.47f * s0,
+                    0.74f, 0.77f, 0.82f, 0.92f, SEC_WHEEL);
+            addSmoothQuad(out,
+                    dishX, c0 * lipR, s0 * lipR, -0.45f, -0.89f * c0, -0.89f * s0,
+                    dishX, c1 * lipR, s1 * lipR, -0.45f, -0.89f * c1, -0.89f * s1,
+                    lipX, c1 * stepR, s1 * stepR, -0.60f, -0.80f * c1, -0.80f * s1,
+                    lipX, c0 * stepR, s0 * stepR, -0.60f, -0.80f * c0, -0.80f * s0,
+                    0.66f, 0.69f, 0.75f, 0.88f, SEC_WHEEL);
+
+            // Deep inner rim barrel
+            addSmoothQuad(out,
+                    hw * 0.72f, c0 * lipR, s0 * lipR, 0f, -c0, -s0,
+                    hw * 0.72f, c1 * lipR, s1 * lipR, 0f, -c1, -s1,
+                    dishX, c1 * lipR, s1 * lipR, 0f, -c1, -s1,
+                    dishX, c0 * lipR, s0 * lipR, 0f, -c0, -s0,
+                    0.24f, 0.26f, 0.30f, 0.56f, SEC_WHEEL);
+
+            // Ventilated steel brake disc rotor + friction sweep band + center rotor hat
+            float rotorOuter = lipR * 0.82f;
+            float rotorInner = lipR * 0.44f;
+            addSmoothQuad(out,
+                    brakeX, c0 * rotorInner, s0 * rotorInner, -1f, 0f, 0f,
+                    brakeX, c1 * rotorInner, s1 * rotorInner, -1f, 0f, 0f,
+                    brakeX, c1 * rotorOuter, s1 * rotorOuter, -1f, 0f, 0f,
+                    brakeX, c0 * rotorOuter, s0 * rotorOuter, -1f, 0f, 0f,
+                    0.44f, 0.46f, 0.50f, 0.76f, SEC_WHEEL);
+            addSmoothTri(out,
+                    brakeX - 0.012f, 0f, 0f, -1f, 0f, 0f,
+                    brakeX - 0.008f, c1 * rotorInner, s1 * rotorInner, -1f, 0f, 0f,
+                    brakeX - 0.008f, c0 * rotorInner, s0 * rotorInner, -1f, 0f, 0f,
+                    0.18f, 0.19f, 0.22f, 0.45f, SEC_WHEEL);
+
+            // Beveled center hub cap
+            float capX = dishX - 0.016f;
+            addSmoothTri(out,
+                    capX - 0.005f, 0f, 0f, -1f, 0f, 0f,
+                    capX, c1 * hubR, s1 * hubR, -0.92f, 0.39f * c1, 0.39f * s1,
+                    capX, c0 * hubR, s0 * hubR, -0.92f, 0.39f * c0, 0.39f * s0,
+                    0.20f, 0.22f, 0.25f, 0.72f, SEC_WHEEL);
         }
-        // 3D Alloy spokes
-        float spokeHalfAng = (float) (Math.PI / Math.max(10, spokes * 3.1));
+
+        // 3D beveled alloy spokes with solid side walls
+        float spokeHalfAng = (float) (Math.PI / Math.max(12, spokes * 3.4));
+        float sxFront = dishX - 0.006f;
+        float sxOuter = lipX - 0.002f;
+        float spokeDepth = 0.016f;
+        float alloyR = offroad ? 0.58f : 0.72f;
+        float alloyG = offroad ? 0.60f : 0.75f;
+        float alloyB = offroad ? 0.64f : 0.80f;
         for (int k = 0; k < spokes; k++) {
             float a = (float) (k * 2.0 * Math.PI / spokes);
             float a0 = a - spokeHalfAng, a1 = a + spokeHalfAng;
-            float a0o = a - spokeHalfAng * 0.72f, a1o = a + spokeHalfAng * 0.72f;
+            float a0o = a - spokeHalfAng * 0.68f, a1o = a + spokeHalfAng * 0.68f;
             float y0i = (float) Math.cos(a0) * hubR, z0i = (float) Math.sin(a0) * hubR;
             float y1i = (float) Math.cos(a1) * hubR, z1i = (float) Math.sin(a1) * hubR;
             float y0o = (float) Math.cos(a0o) * lipR, z0o = (float) Math.sin(a0o) * lipR;
             float y1o = (float) Math.cos(a1o) * lipR, z1o = (float) Math.sin(a1o) * lipR;
-            float sxFront = dishX - 0.012f;
-            float sxOuter = -hw + 0.015f;
+            // Front face
             addQuad(out, sxFront, y0i, z0i, sxFront, y1i, z1i, sxOuter, y1o, z1o, sxOuter, y0o, z0o,
-                    0.74f, 0.77f, 0.82f, 0.92f, SEC_WHEEL);
+                    alloyR, alloyG, alloyB, 0.90f, SEC_WHEEL);
+            // Left & right bevel return walls for solid 3D thickness
+            addQuad(out, sxFront + spokeDepth, y0i, z0i, sxFront, y0i, z0i,
+                    sxOuter, y0o, z0o, sxOuter + spokeDepth, y0o, z0o,
+                    alloyR * 0.62f, alloyG * 0.62f, alloyB * 0.64f, 0.75f, SEC_WHEEL);
+            addQuad(out, sxFront, y1i, z1i, sxFront + spokeDepth, y1i, z1i,
+                    sxOuter + spokeDepth, y1o, z1o, sxOuter, y1o, z1o,
+                    alloyR * 0.62f, alloyG * 0.62f, alloyB * 0.64f, 0.75f, SEC_WHEEL);
+        }
+
+        // 5 metallic hex lug nuts around center cap
+        float lugCircleR = hubR * 1.38f;
+        float lugR = hubR * 0.22f;
+        float lugBaseX = dishX - 0.008f;
+        float lugTipX = lugBaseX - 0.012f;
+        for (int l = 0; l < 5; l++) {
+            float la = (float) (l * 2.0 * Math.PI / 5.0);
+            float ly = (float) Math.cos(la) * lugCircleR;
+            float lz = (float) Math.sin(la) * lugCircleR;
+            for (int h = 0; h < 6; h++) {
+                float h0 = (float) (h * 2.0 * Math.PI / 6.0);
+                float h1 = (float) ((h + 1) * 2.0 * Math.PI / 6.0);
+                float dy0 = (float) Math.cos(h0) * lugR, dz0 = (float) Math.sin(h0) * lugR;
+                float dy1 = (float) Math.cos(h1) * lugR, dz1 = (float) Math.sin(h1) * lugR;
+                addSmoothTri(out, lugTipX, ly, lz, -1f, 0f, 0f,
+                        lugTipX, ly + dy1, lz + dz1, -1f, 0f, 0f,
+                        lugTipX, ly + dy0, lz + dz0, -1f, 0f, 0f,
+                        0.76f, 0.78f, 0.82f, 0.92f, SEC_WHEEL);
+                addQuad(out, lugBaseX, ly + dy0, lz + dz0, lugBaseX, ly + dy1, lz + dz1,
+                        lugTipX, ly + dy1, lz + dz1, lugTipX, ly + dy0, lz + dz0,
+                        0.55f, 0.57f, 0.62f, 0.85f, SEC_WHEEL);
+            }
         }
         return out;
+    }
+
+    /**
+     * Builds a smooth 64-segment tire mesh with rounded shoulders, sidewall bulge,
+     * rim protector lip, and three circumferential tread grooves using analytical vertex normals.
+     */
+    private static void buildSmoothTireMesh(List<Tri> out, float radius, float width, float rimR,
+                                            boolean offroad, int segs) {
+        float hw = width * 0.5f;
+        float shoulderR = rimR + (radius - rimR) * 0.76f;
+        float midR = rimR + (radius - rimR) * 0.44f;
+        float grooveR = radius - (offroad ? 0.007f : 0.005f);
+        float shCrownR = radius * 0.980f;
+        float shUpperR = radius * 0.945f;
+
+        // Profile points: { x, r, nx, nr, colorShade, gloss, sharpBreak }
+        // Going from outer bead -> outer sidewall -> tread crown (with grooves) -> inner sidewall -> inner bead
+        float[][] prof = new float[][]{
+                {-hw * 0.88f, rimR * 0.985f, -0.60f, -0.80f, 0.13f, 0.20f, 0f},
+                {-hw * 0.98f, rimR * 1.035f, -0.96f, -0.28f, 0.14f, 0.24f, 0f}, // rim protector lip
+                {-hw * 1.03f, midR,          -0.99f,  0.10f, 0.14f, 0.24f, 0f}, // outer sidewall bulge
+                {-hw * 0.99f, shUpperR,      -0.84f,  0.54f, 0.13f, 0.22f, 0f},
+                {-hw * 0.90f, shCrownR,      -0.46f,  0.89f, 0.12f, 0.18f, 0f}, // rounded outer shoulder
+                {-hw * 0.76f, radius,        -0.08f,  0.99f, 0.11f, 0.15f, 0f}, // outer tread rib
+                {-hw * 0.44f, radius,         0.00f,  1.00f, 0.11f, 0.15f, 1f}, // groove 1 edge
+                {-hw * 0.42f, grooveR,        0.00f,  1.00f, 0.07f, 0.10f, 1f}, // groove 1 bottom
+                {-hw * 0.34f, grooveR,        0.00f,  1.00f, 0.07f, 0.10f, 1f},
+                {-hw * 0.32f, radius,         0.00f,  1.00f, 0.11f, 0.15f, 1f}, // center-left rib
+                {-hw * 0.04f, radius,         0.00f,  1.00f, 0.11f, 0.15f, 1f}, // center groove
+                {-hw * 0.03f, grooveR,        0.00f,  1.00f, 0.07f, 0.10f, 1f},
+                { hw * 0.03f, grooveR,        0.00f,  1.00f, 0.07f, 0.10f, 1f},
+                { hw * 0.04f, radius,         0.00f,  1.00f, 0.11f, 0.15f, 1f}, // center-right rib
+                { hw * 0.32f, radius,         0.00f,  1.00f, 0.11f, 0.15f, 1f}, // groove 3
+                { hw * 0.34f, grooveR,        0.00f,  1.00f, 0.07f, 0.10f, 1f},
+                { hw * 0.42f, grooveR,        0.00f,  1.00f, 0.07f, 0.10f, 1f},
+                { hw * 0.44f, radius,         0.00f,  1.00f, 0.11f, 0.15f, 1f}, // inner tread rib
+                { hw * 0.76f, radius,         0.08f,  0.99f, 0.11f, 0.15f, 0f},
+                { hw * 0.90f, shCrownR,       0.46f,  0.89f, 0.11f, 0.16f, 0f}, // rounded inner shoulder
+                { hw * 0.99f, shUpperR,       0.84f,  0.54f, 0.11f, 0.18f, 0f},
+                { hw * 1.02f, midR,           0.99f,  0.10f, 0.11f, 0.18f, 0f}, // inner sidewall bulge
+                { hw * 0.96f, shoulderR * 0.65f, 0.97f, -0.22f, 0.11f, 0.16f, 0f},
+                { hw * 0.86f, rimR * 0.985f,  0.60f, -0.80f, 0.10f, 0.14f, 0f}
+        };
+
+        for (int p = 0; p < prof.length - 1; p++) {
+            float[] p0 = prof[p], p1 = prof[p + 1];
+            float shade = (p0[4] + p1[4]) * 0.5f;
+            float gloss = (p0[5] + p1[5]) * 0.5f;
+            float rCol = shade, gCol = shade * 1.03f, bCol = shade * 1.10f;
+            for (int i = 0; i < segs; i++) {
+                float a0 = (float) (i * 2.0 * Math.PI / segs);
+                float a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+                float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+                addSmoothQuad(out,
+                        p0[0], c0 * p0[1], s0 * p0[1], p0[2], p0[3] * c0, p0[3] * s0,
+                        p0[0], c1 * p0[1], s1 * p0[1], p0[2], p0[3] * c1, p0[3] * s1,
+                        p1[0], c1 * p1[1], s1 * p1[1], p1[2], p1[3] * c1, p1[3] * s1,
+                        p1[0], c0 * p1[1], s0 * p1[1], p1[2], p1[3] * c0, p1[3] * s0,
+                        rCol, gCol, bCol, gloss, SEC_WHEEL);
+            }
+        }
+        if (offroad) {
+            int lugs = 24;
+            for (int i = 0; i < lugs; i++) {
+                float a0 = (float) (i * 2.0 * Math.PI / lugs);
+                float a1 = (float) ((i + 0.48) * 2.0 * Math.PI / lugs);
+                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+                float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+                float rLug = radius + 0.005f;
+                addSmoothQuad(out,
+                        -hw * 0.92f, c0 * (radius - 0.008f), s0 * (radius - 0.008f), -0.3f, 0.95f * c0, 0.95f * s0,
+                        -hw * 0.92f, c1 * (radius - 0.008f), s1 * (radius - 0.008f), -0.3f, 0.95f * c1, 0.95f * s1,
+                        -hw * 0.72f, c1 * rLug, s1 * rLug, 0f, c1, s1,
+                        -hw * 0.72f, c0 * rLug, s0 * rLug, 0f, c0, s0,
+                        0.10f, 0.105f, 0.115f, 0.14f, SEC_WHEEL);
+            }
+        }
+    }
+
+    private static List<Tri> upgradeExtractedWheelWithSmoothTire(List<Tri> extractedRimAndTire,
+                                                                  float radius, float width, float rimCutoffR) {
+        List<Tri> out = new ArrayList<>();
+        for (Tri t : extractedRimAndTire) {
+            float cy = (t.y0 + t.y1 + t.y2) / 3f;
+            float cz = (t.z0 + t.z1 + t.z2) / 3f;
+            float rad = (float) Math.hypot(cy, cz);
+            if (rad <= rimCutoffR) {
+                Tri copy = t.copy();
+                copy.section = SEC_WHEEL;
+                copy.region = REG_FIXED;
+                out.add(copy);
+            }
+        }
+        buildSmoothTireMesh(out, radius, width, rimCutoffR - 0.004f, false, 64);
+        // Inner wheel well backing disc so wheel looks solid from opposite side
+        int segs = 64;
+        float hw = width * 0.5f;
+        float innerR = rimCutoffR - 0.006f;
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * 2.0 * Math.PI / segs);
+            float a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+            addSmoothTri(out,
+                    hw * 0.72f, 0f, 0f, 1f, 0f, 0f,
+                    hw * 0.72f, (float) Math.cos(a0) * innerR, (float) Math.sin(a0) * innerR, 1f, 0f, 0f,
+                    hw * 0.72f, (float) Math.cos(a1) * innerR, (float) Math.sin(a1) * innerR, 1f, 0f, 0f,
+                    0.12f, 0.13f, 0.15f, 0.20f, SEC_WHEEL);
+        }
+        return out;
+    }
+
+    private static void upgradeIvMeshWheels(Path modelsDir) throws Exception {
+        float[] flushTrackX = { 0.710f, 0.885f, 0.785f, 0.738f, 0.772f, 1.018f };
+        for (int car = 0; car < 6; car++) {
+            Path p = modelsDir.resolve("car_" + car + ".ivmesh");
+            byte[] data = Files.readAllBytes(p);
+            int pos = 0;
+            int magic = readIntLE(data, pos); pos += 4;
+            if (magic != MAGIC) throw new IllegalStateException("Bad magic in " + p);
+            float[] bb = new float[6];
+            for (int i = 0; i < 6; i++) { bb[i] = readFloatLE(data, pos); pos += 4; }
+            float[] anchors = new float[4];
+            for (int i = 0; i < 4; i++) { anchors[i] = readFloatLE(data, pos); pos += 4; }
+            int secCount = readIntLE(data, pos); pos += 4;
+
+            @SuppressWarnings("unchecked")
+            List<Tri>[] sections = new List[SECTION_COUNT];
+            for (int s = 0; s < SECTION_COUNT; s++) sections[s] = new ArrayList<>();
+
+            for (int s = 0; s < secCount; s++) {
+                int triCount = readIntLE(data, pos); pos += 4;
+                byte[] regions = new byte[triCount];
+                System.arraycopy(data, pos, regions, 0, triCount);
+                pos += triCount;
+                for (int t = 0; t < triCount; t++) {
+                    Tri tri = new Tri();
+                    tri.section = s;
+                    tri.region = regions[t];
+                    float[][] v = new float[3][11];
+                    for (int k = 0; k < 3; k++) {
+                        v[k][0] = readShortLE(data, pos) / 2000f; pos += 2;
+                        v[k][1] = readShortLE(data, pos) / 2000f; pos += 2;
+                        v[k][2] = readShortLE(data, pos) / 2000f; pos += 2;
+                        v[k][3] = data[pos++] / 127f;
+                        v[k][4] = data[pos++] / 127f;
+                        v[k][5] = data[pos++] / 127f;
+                        v[k][6] = (data[pos++] & 0xFF) / 255f;
+                        v[k][7] = (data[pos++] & 0xFF) / 255f;
+                        v[k][8] = (data[pos++] & 0xFF) / 255f;
+                        v[k][9] = (data[pos++] & 0xFF) / 255f;
+                        int gb = data[pos++] & 0xFF;
+                        v[k][10] = gb >= 250 ? 2.0f : (gb / 200f);
+                    }
+                    tri.x0 = v[0][0]; tri.y0 = v[0][1]; tri.z0 = v[0][2];
+                    tri.nx0 = v[0][3]; tri.ny0 = v[0][4]; tri.nz0 = v[0][5];
+                    tri.x1 = v[1][0]; tri.y1 = v[1][1]; tri.z1 = v[1][2];
+                    tri.nx1 = v[1][3]; tri.ny1 = v[1][4]; tri.nz1 = v[1][5];
+                    tri.x2 = v[2][0]; tri.y2 = v[2][1]; tri.z2 = v[2][2];
+                    tri.nx2 = v[2][3]; tri.ny2 = v[2][4]; tri.nz2 = v[2][5];
+                    tri.r = (v[0][6] + v[1][6] + v[2][6]) / 3f;
+                    tri.g = (v[0][7] + v[1][7] + v[2][7]) / 3f;
+                    tri.b = (v[0][8] + v[1][8] + v[2][8]) / 3f;
+                    tri.a = (v[0][9] + v[1][9] + v[2][9]) / 3f;
+                    tri.gloss = (v[0][10] + v[1][10] + v[2][10]) / 3f;
+                    if (s < SECTION_COUNT) sections[s].add(tri);
+                }
+            }
+
+            anchors[0] = flushTrackX[car];
+            if (car == 2) {
+                sections[SEC_WHEEL] = upgradeExtractedWheelWithSmoothTire(sections[SEC_WHEEL], 0.36f, 0.280f, 0.252f);
+            } else if (car == 1) {
+                sections[SEC_WHEEL] = buildDetailedWheel(0.36f, 0.255f, 5, true);
+            } else if (car == 5) {
+                sections[SEC_WHEEL] = buildDetailedWheel(0.36f, 0.290f, 10, false);
+            } else if (car == 3) {
+                sections[SEC_WHEEL] = buildDetailedWheel(0.36f, 0.220f, 8, false);
+            } else if (car == 4) {
+                sections[SEC_WHEEL] = buildDetailedWheel(0.36f, 0.205f, 4, false);
+            } else {
+                sections[SEC_WHEEL] = buildDetailedWheel(0.36f, 0.235f, 6, false);
+            }
+
+            writeIvMesh(p, bb, anchors, sections);
+            System.out.printf("Upgraded %s: trackX=%.3f, wheelTris=%d%n",
+                    p.getFileName(), anchors[0], sections[SEC_WHEEL].size());
+        }
+    }
+
+    private static int readIntLE(byte[] d, int p) {
+        return (d[p] & 0xFF) | ((d[p + 1] & 0xFF) << 8)
+                | ((d[p + 2] & 0xFF) << 16) | ((d[p + 3] & 0xFF) << 24);
+    }
+
+    private static short readShortLE(byte[] d, int p) {
+        return (short) ((d[p] & 0xFF) | ((d[p + 1] & 0xFF) << 8));
+    }
+
+    private static float readFloatLE(byte[] d, int p) {
+        return Float.intBitsToFloat(readIntLE(d, p));
     }
 
     private static List<Tri> buildFallbackWheel(float radius, float width) {
@@ -1375,6 +1634,36 @@ public final class CarAssetTool {
         addQuad(out, x1, y0, z1, x1, y1, z1, x0, y1, z1, x0, y0, z1, r, g, b, gloss, sec);
         addQuad(out, x0, y0, z1, x0, y1, z1, x0, y1, z0, x0, y0, z0, r, g, b, gloss, sec);
         addQuad(out, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, r, g, b, gloss, sec);
+    }
+
+    private static void addSmoothQuad(List<Tri> out,
+                                      float x0, float y0, float z0, float nx0, float ny0, float nz0,
+                                      float x1, float y1, float z1, float nx1, float ny1, float nz1,
+                                      float x2, float y2, float z2, float nx2, float ny2, float nz2,
+                                      float x3, float y3, float z3, float nx3, float ny3, float nz3,
+                                      float r, float g, float b, float gloss, int sec) {
+        addSmoothTri(out, x0, y0, z0, nx0, ny0, nz0, x1, y1, z1, nx1, ny1, nz1, x2, y2, z2, nx2, ny2, nz2,
+                r, g, b, gloss, sec);
+        addSmoothTri(out, x0, y0, z0, nx0, ny0, nz0, x2, y2, z2, nx2, ny2, nz2, x3, y3, z3, nx3, ny3, nz3,
+                r, g, b, gloss, sec);
+    }
+
+    private static void addSmoothTri(List<Tri> out,
+                                     float x0, float y0, float z0, float nx0, float ny0, float nz0,
+                                     float x1, float y1, float z1, float nx1, float ny1, float nz1,
+                                     float x2, float y2, float z2, float nx2, float ny2, float nz2,
+                                     float r, float g, float b, float gloss, int sec) {
+        Tri t = new Tri();
+        t.x0 = x0; t.y0 = y0; t.z0 = z0; t.x1 = x1; t.y1 = y1; t.z1 = z1; t.x2 = x2; t.y2 = y2; t.z2 = z2;
+        float l0 = (float) Math.sqrt(nx0 * nx0 + ny0 * ny0 + nz0 * nz0) + 1e-7f;
+        float l1 = (float) Math.sqrt(nx1 * nx1 + ny1 * ny1 + nz1 * nz1) + 1e-7f;
+        float l2 = (float) Math.sqrt(nx2 * nx2 + ny2 * ny2 + nz2 * nz2) + 1e-7f;
+        t.nx0 = nx0 / l0; t.ny0 = ny0 / l0; t.nz0 = nz0 / l0;
+        t.nx1 = nx1 / l1; t.ny1 = ny1 / l1; t.nz1 = nz1 / l1;
+        t.nx2 = nx2 / l2; t.ny2 = ny2 / l2; t.nz2 = nz2 / l2;
+        t.r = r; t.g = g; t.b = b; t.a = 1f; t.gloss = gloss; t.section = sec; t.region = REG_FIXED;
+        t.meshName = ""; t.matName = "";
+        out.add(t);
     }
 
     private static void addQuad(List<Tri> out,
