@@ -132,26 +132,28 @@ public final class CameraPoseModelTest {
         float dt = 1f / 60f;
         float speedMetersPerSec = 55f; // ~198 km/h
         float carZ = 0f;
+        float expectedHoriz = CameraSettings.DEFAULT_ORBIT_DISTANCE
+                * (float) Math.cos(CameraSettings.DEFAULT_ORBIT_PITCH_DEG * Math.PI / 180.0);
         for (int i = 0; i < 120; i++) {
             carZ -= speedMetersPerSec * dt;
             CameraPoseModel.chaseOrbitOffset(0f, 0f, .24f, offset);
             rig.update(0f, 0f, carZ,
                     offset[0], offset[1], offset[2],
-                    0f, 1.02f, 0f,
+                    0f, 1.05f, 0f,
                     dt, cam, tgt);
             close(tgt[0], 0f, "follow target stays centered laterally at speed");
             close(tgt[2], carZ, "follow target must not lag behind car moving forward");
-            close(cam[2] - carZ, 6.2f,
-                    "follow camera must keep exact 6.2m trail distance at speed");
+            close(cam[2] - carZ, expectedHoriz,
+                    "follow camera must keep exact orbit trail distance at speed");
         }
         // Turning the car smoothly trails the orbit angle while preserving radius
         CameraPoseModel.chaseOrbitOffset(1.2f, 0f, .24f, offset);
         rig.update(0f, 0f, carZ,
                 offset[0], offset[1], offset[2],
-                0f, 1.02f, 0f,
+                0f, 1.05f, 0f,
                 dt, cam, tgt);
         float radius = (float) Math.hypot(cam[0], cam[2] - carZ);
-        close(radius, 6.2f, "turning must preserve chase orbit radius around car");
+        close(radius, expectedHoriz, "turning must preserve orbit radius around car");
         check(cam[0] < -0.1f && cam[0] > offset[0],
                 "turning should smoothly trail rather than snap instantly");
     }
@@ -228,19 +230,23 @@ public final class CameraPoseModelTest {
     private static void chaseOrbitKeepsTheCarAtItsCenter() {
         float[] offset = new float[3];
         float[] shifted = new float[3];
+        float expectedHoriz = CameraSettings.DEFAULT_ORBIT_DISTANCE
+                * (float) Math.cos(CameraSettings.DEFAULT_ORBIT_PITCH_DEG * Math.PI / 180.0);
         CameraPoseModel.chaseOrbitOffset(.4f, 0f, .24f, offset);
         CameraPoseModel.chaseOrbitOffset(.4f, .7f, .24f, shifted);
-        close((float) Math.hypot(offset[0], offset[2]), 6.2f,
-                "default chase eye is centered around the car");
-        close((float) Math.hypot(shifted[0], shifted[2]), 6.2f,
+        close((float) Math.hypot(offset[0], offset[2]), expectedHoriz,
+                "default orbit eye is centered around the car");
+        close((float) Math.hypot(shifted[0], shifted[2]), expectedHoriz,
                 "yaw orbit should preserve radius around the car");
         close(offset[1], shifted[1],
                 "turning around the car should not move the eye vertically");
+        check(offset[1] < 2.0f && offset[1] > 1.3f,
+                "default orbit height should stay low behind the car, not overhead");
         check(Math.abs(offset[0] - shifted[0]) > 1f,
                 "yaw drag should turn the eye around the vehicle");
         CameraPoseModel.chaseOrbitOffset(.4f, .7f, .7f, shifted);
         check(shifted[1] > offset[1] + .5f,
-                "higher pitch should lift the chase camera");
+                "higher pitch should lift the orbit camera");
     }
 
     private static float distance(float x, float y, float z, float[] target) {

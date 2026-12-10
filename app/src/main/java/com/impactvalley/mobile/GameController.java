@@ -322,7 +322,21 @@ public final class GameController implements HudOverlay.Actions {
         renderer.rearViewMirrorEnabled = overlay.isRearViewMirrorEnabled();
         renderer.sideMirrorsEnabled = overlay.areSideMirrorsEnabled();
         renderer.paintIndex = overlay.getPaintIndex();
-        renderer.setFovOffset(preferences.getFloat("camera_fov_offset", 0f));
+        CameraSettings savedCamera = new CameraSettings();
+        savedCamera.setOrbitDistance(preferences.getFloat("camera_orbit_distance",
+                CameraSettings.DEFAULT_ORBIT_DISTANCE));
+        savedCamera.setOrbitPitchDeg(preferences.getFloat("camera_orbit_pitch_deg",
+                CameraSettings.DEFAULT_ORBIT_PITCH_DEG));
+        savedCamera.setFovOffsetDeg(preferences.getFloat("camera_fov_offset",
+                CameraSettings.DEFAULT_FOV_OFFSET_DEG));
+        savedCamera.setFollowStiffness(preferences.getFloat("camera_follow_stiffness",
+                CameraSettings.DEFAULT_FOLLOW_STIFFNESS));
+        savedCamera.setSpeedFovDeg(preferences.getFloat("camera_speed_fov_deg",
+                CameraSettings.DEFAULT_SPEED_FOV_DEG));
+        savedCamera.autoCenter = preferences.getBoolean("camera_auto_center",
+                CameraSettings.DEFAULT_AUTO_CENTER);
+        renderer.setCameraSettings(savedCamera);
+        overlay.setCameraSettings(savedCamera);
         if (audio != null) {
             audio.setVolume(overlay.getSoundVolume());
             audio.setSfxVolume(overlay.getSfxVolume());
@@ -774,6 +788,7 @@ public final class GameController implements HudOverlay.Actions {
 
     private void applyFovDelta(float deltaDegrees, boolean persistNow) {
         float fov = renderer.adjustFov(deltaDegrees);
+        overlay.setCameraSettings(renderer.cameraSettings);
         gpFovDirty = true;
         if (persistNow) flushFovPreference();
         overlay.showFovFeedback(fov, Math.abs(renderer.fovOffset) < 0.25f);
@@ -783,6 +798,7 @@ public final class GameController implements HudOverlay.Actions {
 
     private void resetCameraFov() {
         float fov = renderer.setFovOffset(0f);
+        overlay.setCameraSettings(renderer.cameraSettings);
         gpFovDirty = true;
         flushFovPreference();
         overlay.showFovFeedback(fov, true);
@@ -1885,6 +1901,20 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("gfx_world_scenery", copy.worldScenery);
         preferences.putInt("gfx_sky_weather", copy.skyAndWeather);
         preferences.flush();
+    }
+
+    @Override
+    public void onCameraSettingsChanged(CameraSettings settings) {
+        CameraSettings copy = new CameraSettings(settings);
+        renderer.setCameraSettings(copy);
+        preferences.putFloat("camera_orbit_distance", copy.orbitDistance);
+        preferences.putFloat("camera_orbit_pitch_deg", copy.orbitPitchDeg);
+        preferences.putFloat("camera_fov_offset", copy.fovOffsetDeg);
+        preferences.putFloat("camera_follow_stiffness", copy.followStiffness);
+        preferences.putFloat("camera_speed_fov_deg", copy.speedFovDeg);
+        preferences.putBoolean("camera_auto_center", copy.autoCenter);
+        preferences.flush();
+        if (overlay.isPausedView()) host.requestRender();
     }
 
     @Override

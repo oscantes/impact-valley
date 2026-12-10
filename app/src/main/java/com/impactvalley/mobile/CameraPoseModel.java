@@ -143,13 +143,24 @@ final class CameraPoseModel {
         output[2] = eyeZ - horizontal * (float) Math.cos(orbitYaw);
     }
 
+    /** Eye displacement from the car's middle for the 360-degree orbit camera. */
+    static void orbitOffset(float carYaw, float orbitYaw, float orbitPitchRad,
+                            float distance, float targetHeight, float[] output) {
+        float angle = -carYaw + orbitYaw;
+        float pitch = clamp(orbitPitchRad, -.18f, 1.18f);
+        float horiz = distance * (float) Math.cos(pitch);
+        output[0] = (float) Math.sin(angle) * horiz;
+        output[1] = targetHeight + distance * (float) Math.sin(pitch);
+        output[2] = (float) Math.cos(angle) * horiz;
+    }
+
     /** Eye displacement from the car's middle for the regular chase camera. */
     static void chaseOrbitOffset(float carYaw, float orbitYaw,
                                  float orbitPitch, float[] output) {
-        float angle = -carYaw + clamp(orbitYaw, -.85f, .85f);
-        output[0] = (float) Math.sin(angle) * 6.2f;
-        output[1] = 2.65f + clamp(orbitPitch, -.4f, .9f) * 2.2f;
-        output[2] = (float) Math.cos(angle) * 6.2f;
+        orbitOffset(carYaw, orbitYaw,
+                CameraSettings.DEFAULT_ORBIT_PITCH_DEG * (float) (Math.PI / 180.0)
+                        + (orbitPitch - .24f),
+                CameraSettings.DEFAULT_ORBIT_DISTANCE, 1.05f, output);
     }
 
     /**
@@ -172,6 +183,15 @@ final class CameraPoseModel {
                     float offsetX, float offsetY, float offsetZ,
                     float targetOffsetX, float targetOffsetY, float targetOffsetZ,
                     float dt, float[] outCamera, float[] outTarget) {
+            update(carX, carBaseY, carZ, offsetX, offsetY, offsetZ,
+                    targetOffsetX, targetOffsetY, targetOffsetZ,
+                    9f, dt, outCamera, outTarget);
+        }
+
+        void update(float carX, float carBaseY, float carZ,
+                    float offsetX, float offsetY, float offsetZ,
+                    float targetOffsetX, float targetOffsetY, float targetOffsetZ,
+                    float dampingRate, float dt, float[] outCamera, float[] outTarget) {
             float desiredRadius = (float) Math.hypot(offsetX, offsetZ);
             float desiredAngle = desiredRadius > 1e-4f
                     ? (float) Math.atan2(offsetX, offsetZ) : angle;
@@ -181,7 +201,8 @@ final class CameraPoseModel {
                 height = offsetY;
                 ready = true;
             } else {
-                float t = 1f - (float) Math.exp(-Math.max(0f, dt) * 9f);
+                float rate = Math.max(1f, dampingRate);
+                float t = 1f - (float) Math.exp(-Math.max(0f, dt) * rate);
                 angle += shortestAngle(angle, desiredAngle) * t;
                 radius += (desiredRadius - radius) * t;
                 height += (offsetY - height) * t;

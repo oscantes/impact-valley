@@ -47,6 +47,7 @@ public final class GameRenderer {
     private volatile int poseResetGeneration;
     private int appliedPoseResetGeneration;
     public volatile GraphicsSettings graphics = new GraphicsSettings();
+    public volatile CameraSettings cameraSettings = new CameraSettings();
     public volatile int quality = GraphicsSettings.HIGH;
     public volatile int paintIndex = 0;
     /** The controls menu may park the blades even while rain is falling. */
@@ -408,7 +409,7 @@ public final class GameRenderer {
             exitFreeCamera();
             return;
         }
-        cameraMode = (cameraMode + 1) % 4;
+        cameraMode = (cameraMode + 1) % 3;
         cameraResetGeneration++;
     }
 
@@ -550,6 +551,7 @@ public final class GameRenderer {
 
     public float setFovOffset(float offsetDegrees) {
         fovOffset = clamp(offsetDegrees, MIN_FOV_OFFSET, MAX_FOV_OFFSET);
+        cameraSettings.setFovOffsetDeg(fovOffset);
         return currentBaseFov();
     }
 
@@ -558,7 +560,14 @@ public final class GameRenderer {
         float minOffset = Math.max(MIN_FOV_OFFSET, MIN_FOV - base);
         float maxOffset = Math.min(MAX_FOV_OFFSET, MAX_FOV - base);
         fovOffset = clamp(fovOffset + deltaDegrees, minOffset, maxOffset);
+        cameraSettings.setFovOffsetDeg(fovOffset);
         return clamp(base + fovOffset, MIN_FOV, MAX_FOV);
+    }
+
+    public void setCameraSettings(CameraSettings settings) {
+        CameraSettings copy = new CameraSettings(settings);
+        cameraSettings = copy;
+        fovOffset = clamp(copy.fovOffsetDeg, MIN_FOV_OFFSET, MAX_FOV_OFFSET);
     }
 
     /** Invalidates GL pose history after a user reset or a new drive starts. */
@@ -2304,27 +2313,27 @@ public final class GameRenderer {
             Mat4.multiplyMM(viewProjection, 0, projection, 0, view, 0);
             return;
         }
-        int mode = afkCinematicActive ? 4 : (cameraMode % 4);
+        CameraSettings camCfg = cameraSettings;
+        int mode = afkCinematicActive ? 3 : (cameraMode % 3);
         boolean lookBack = lookBackActive && !afkCinematicActive;
         float sy = (float) Math.sin(carYaw), cy = (float) Math.cos(carYaw);
         float ox = 0, oy = 0, oz = 0;
-        float tx = 0, ty = .95f, tz = 0;
+        float tx = 0, ty = 1.05f, tz = 0;
         if (mode == 0) {
-            if (lookBack) {
-                float angle = -carYaw + (float) Math.PI;
-                ox = (float) Math.sin(angle) * 6.2f;
-                oy = 2.65f + .24f * 2.2f;
-                oz = (float) Math.cos(angle) * 6.2f;
-            } else {
-                CameraPoseModel.chaseOrbitOffset(carYaw, orbitYaw, orbitPitch,
-                        chaseOrbitOffset);
-                ox = chaseOrbitOffset[0];
-                oy = chaseOrbitOffset[1];
-                oz = chaseOrbitOffset[2];
+            if (camCfg.autoCenter && !lookBack && Math.abs(speed) > 4f && dt > 0f) {
+                float relax = 1f - (float) Math.exp(-dt * 2.2f);
+                orbitYaw += CameraPoseModel.shortestAngle(orbitYaw, 0f) * relax;
+                orbitPitch += (0.24f - orbitPitch) * relax;
+                if (Math.abs(orbitYaw) < 0.002f) orbitYaw = 0f;
+                if (Math.abs(orbitPitch - 0.24f) < 0.002f) orbitPitch = 0.24f;
             }
-            // Both the camera and sightline orbit the middle of the vehicle.
-            // A forward-shifted target made the body sweep across the screen.
-            ty = 1.02f;
+            float effYaw = orbitYaw + (lookBack ? (float) Math.PI : 0f);
+            float effPitch = camCfg.orbitPitchRadians() + (lookBack ? 0f : (orbitPitch - .24f));
+            CameraPoseModel.orbitOffset(carYaw, effYaw, effPitch,
+                    camCfg.orbitDistance, ty, chaseOrbitOffset);
+            ox = chaseOrbitOffset[0];
+            oy = chaseOrbitOffset[1];
+            oz = chaseOrbitOffset[2];
         } else if (mode == 1) {
             if (lookBack) {
                 ox = -sy * 0.55f; oz = cy * 0.55f; oy = 1.68f;
@@ -2355,13 +2364,6 @@ public final class GameRenderer {
             transformCarPoint(cockpitLocalLook[0], cockpitLocalLook[1],
                     cockpitLocalLook[2], desiredTarget);
             desiredUp[0] = carModel[4]; desiredUp[1] = carModel[5]; desiredUp[2] = carModel[6];
-        } else if (mode == 3) {
-            float a = -carYaw + orbitYaw + (lookBack ? (float) Math.PI : 0f);
-            float p = clamp(orbitPitch, -.2f, 1.18f);
-            float d = 7.3f * (float) Math.cos(p);
-            ox = (float) Math.sin(a) * d;
-            oz = (float) Math.cos(a) * d;
-            oy = 1.1f + 7.3f * (float) Math.sin(p);
         } else {
             float a = -carYaw
                     + Math.max(0L, uptimeMillis() - afkOrbitEpochMillis) * .00015f;
@@ -2377,7 +2379,8 @@ public final class GameRenderer {
         } else if (mode != 2) {
             if (!cameraReady) followRig.reset();
             followRig.update(carX, carY - 1.075f, carZ,
-                    ox, oy, oz, tx, ty, tz, dt, camera, target);
+                    ox, oy, oz, tx, ty, tz,
+                    camCfg.followDampingRate(), dt, camera, target);
             cameraUp[0] = 0f; cameraUp[1] = 1f; cameraUp[2] = 0f;
         } else {
             followRig.reset();
@@ -2395,9 +2398,9 @@ public final class GameRenderer {
         Mat4.setLookAtM(view, 0, camera[0], camera[1], camera[2], target[0], target[1], target[2],
                 cameraUp[0], cameraUp[1], cameraUp[2]);
         float fov = clamp(baseFovForMode(mode) + fovOffset, MIN_FOV, MAX_FOV);
-        if (mode != 2) {
-            fov = clamp(fov + 6f * clamp((Math.abs(speed) - 85f) / 150f, 0f, 1f),
-                    MIN_FOV, MAX_FOV + 6f);
+        if (mode != 2 && camCfg.speedFovDeg > 0.05f) {
+            float speedKick = camCfg.speedFovDeg * clamp((Math.abs(speed) - 85f) / 150f, 0f, 1f);
+            fov = clamp(fov + speedKick, MIN_FOV, MAX_FOV + camCfg.speedFovDeg);
         }
         Mat4.perspectiveM(projection, 0, fov, (float) width / height, .07f,
                 graphics.farClipDistance());
@@ -4735,7 +4738,8 @@ public final class GameRenderer {
             "vec3 sun=normalize(vec3(-0.45,0.78,0.36));float diffuse=max(dot(n,sun),0.0);" +
             "vec3 viewDir=normalize(uCamera-vPosition);vec3 halfVec=normalize(viewDir+sun);" +
             "float viewDist=length(vPosition-uCamera);" +
-            "float isRoad=1.0-step(0.0,vGloss);" +
+            "float isTerrain=1.0-step(-0.45,vGloss);" +
+            "float isRoad=(1.0-step(0.0,vGloss))*(1.0-isTerrain);" +
             "float emissive=step(1.5,vGloss);" +
             "float road=isRoad*uWetness;" +
             "float grainFade=1.0-smoothstep(22.0,98.0,viewDist);" +
@@ -4748,7 +4752,13 @@ public final class GameRenderer {
             "puddle=smoothstep(0.18,0.78,patchN*0.5+0.5)*uWetness;" +
             "albedo*=(0.91+0.11*fine*grainFade+0.065*med*grainFade+0.045*patchN);" +
             "albedo*=(1.0-road*(0.24+0.13*puddle));}" +
-            "float rawGloss=emissive>0.5?0.05:abs(vGloss);" +
+            "else if(isTerrain>0.5){" +
+            "float fine=fract(sin(dot(floor(vPosition.xz*19.0),vec2(12.9898,78.233)))*43758.5453);" +
+            "float clump=fract(sin(dot(floor(vPosition.xz*4.2),vec2(39.346,11.135)))*24634.6345);" +
+            "float wave=sin(vPosition.x*0.16+sin(vPosition.z*0.11))*cos(vPosition.z*0.14-vPosition.x*0.08);" +
+            "albedo*=(0.89+0.13*fine*grainFade+0.085*clump*grainFade+0.045*wave);" +
+            "albedo*=(1.0-0.14*uWetness);}" +
+            "float rawGloss=emissive>0.5?0.05:(isTerrain>0.5?0.035:abs(vGloss));" +
             "float gloss=clamp(rawGloss+road*(0.21+0.40*puddle),0.0,1.0);" +
             "float spec=pow(max(dot(n,halfVec),0.0),mix(7.0,52.0,gloss))*gloss*0.50;" +
             "float ndv=max(dot(n,viewDir),0.0);" +
@@ -5506,6 +5516,9 @@ public final class GameRenderer {
     // Terrain samples the same analytic height surface used by the wheels.
     private Builder buildTerrainTile(int tileX, int tileZ, int qualityLevel) {
         Builder b = new Builder();
+        boolean circuit = RoadNetwork.isCircuitMap();
+        NurburgringGpTrack.Query circuitQuery = circuit ? new NurburgringGpTrack.Query() : null;
+        float tileGloss = circuit ? -0.75f : 0.04f;
         float step = qualityLevel <= 0 ? 6f : qualityLevel >= 2 ? 3f : 4f;
         int cells = (int) (TERRAIN_TILE_SIZE / step);
         float firstX = tileX * TERRAIN_TILE_SIZE - TERRAIN_TILE_SIZE * .5f;
@@ -5514,21 +5527,47 @@ public final class GameRenderer {
             float tileStartX = firstX + ix * step, tileStartZ = firstZ + iz * step;
             // The jump ramp has metre-scale edges. Match visible triangles more
             // closely to the analytic surface used by wheel contact there.
-            boolean ramp = !RoadNetwork.isCircuitMap()
+            boolean ramp = !circuit
                     && tileStartX < -15f && tileStartX + step > -29f
                     && tileStartZ < -30f && tileStartZ + step > -53f;
             int divisions = ramp ? (int) step : 1;
             float cell = step / divisions;
             for (int cz = 0; cz < divisions; cz++) for (int cx = 0; cx < divisions; cx++) {
                 float x = tileStartX + cx * cell, z = tileStartZ + cz * cell;
-                float[] a = ground(x,z), c = ground(x+cell,z+cell);
-                float[] q = ground(x+cell,z), d = ground(x,z+cell);
-                int color = terrainColor(x + cell*.5f, z + cell*.5f, qualityLevel);
-                b.tri(a,q,c,color,1,.04f);
-                b.tri(a,c,d,color,1,.04f);
+                float[] a = terrainTilePoint(x, z, circuitQuery);
+                float[] c = terrainTilePoint(x + cell, z + cell, circuitQuery);
+                float[] q = terrainTilePoint(x + cell, z, circuitQuery);
+                float[] d = terrainTilePoint(x, z + cell, circuitQuery);
+                int color = terrainColor(x + cell * .5f, z + cell * .5f, qualityLevel);
+                b.tri(a, q, c, color, 1, tileGloss);
+                b.tri(a, c, d, color, 1, tileGloss);
             }
         }
         return b;
+    }
+
+    private static float[] terrainTilePoint(float x, float z, NurburgringGpTrack.Query q) {
+        float y = Simulation.terrainHeight(x, z);
+        if (q != null) {
+            NurburgringGpTrack.query(x, z, q);
+            if (q.nearTrack) {
+                float limit = q.signedOffset < 0f ? q.barrierLeft : q.barrierRight;
+                if (NurburgringGpTrack.isPitOpenZone(x, z) && q.signedOffset > 0f) {
+                    limit = Math.max(limit, NurburgringGpTrack.OUTER_PIT_WALL_X + 2.2f);
+                }
+                // Depress background terrain inside the spline-rendered track corridor so coarse
+                // 3-6 m terrain triangles cannot poke through kerbs, aprons, gravel traps, or grass.
+                float depStart = limit + 2.8f;
+                float depEnd = limit + 7.5f;
+                if (q.absOffset < depEnd) {
+                    float depress = q.absOffset <= depStart
+                            ? 0.45f
+                            : 0.45f * (1f - (q.absOffset - depStart) / (depEnd - depStart));
+                    y -= depress;
+                }
+            }
+        }
+        return p(x, y, z);
     }
 
     private static float[] ground(float x, float z) { return p(x, Simulation.terrainHeight(x,z), z); }
@@ -5539,16 +5578,6 @@ public final class GameRenderer {
 
     private static int terrainColor(float x, float z, int qualityLevel) {
         if (RoadNetwork.isCircuitMap()) {
-            NurburgringGpTrack.Query q = new NurburgringGpTrack.Query();
-            NurburgringGpTrack.query(x, z, q);
-            if (q.nearTrack) {
-                if (q.zone == NurburgringGpTrack.ZONE_TRACK || q.zone == NurburgringGpTrack.ZONE_PIT_LANE)
-                    return 0xFF303840;
-                if (q.zone == NurburgringGpTrack.ZONE_RUNOFF_ASPHALT)
-                    return 0xFF3E464E;
-                if (q.zone == NurburgringGpTrack.ZONE_GRAVEL)
-                    return 0xFFB8A27A;
-            }
             float field = (float) (Math.sin(x * 0.028f + z * 0.019f) * Math.cos(z * 0.031f - x * 0.017f));
             return blendTerrainColor(0xFF476D43, 0xFF60824E, field * 0.5f + 0.5f);
         }

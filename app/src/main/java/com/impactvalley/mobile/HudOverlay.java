@@ -88,6 +88,7 @@ public final class HudOverlay {
                                       float minimapWidth, float minimapHeight,
                                       float[] offsetX, float[] offsetY) { }
         default void onHudLayoutCancelled() { }
+        default void onCameraSettingsChanged(CameraSettings settings) { }
     }
 
     public static final int CONTROLS_BUTTONS = 0;
@@ -281,6 +282,11 @@ public final class HudOverlay {
     private static final int ROLE_MENU_MUSIC_VOLUME = 20;
     private static final int ROLE_MINIMAP_RESIZE = 21;
     private static final int ROLE_HUD_DRAG = 22;
+    private static final int ROLE_CAM_DISTANCE = 23;
+    private static final int ROLE_CAM_PITCH = 24;
+    private static final int ROLE_CAM_FOV = 25;
+    private static final int ROLE_CAM_STIFFNESS = 26;
+    private static final int ROLE_CAM_SPEED_FOV = 27;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
     private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
@@ -318,10 +324,11 @@ public final class HudOverlay {
     private Screen mapReturnScreen = Screen.MAIN;
     private Screen challengesReturnScreen = Screen.MAIN;
     private static final int SETTINGS_TAB_GRAPHICS = 0;
-    private static final int SETTINGS_TAB_CONTROLS = 1;
-    private static final int SETTINGS_TAB_KEYBINDS = 2;
-    private static final int SETTINGS_TAB_AUDIO = 3;
-    private static final int SETTINGS_TAB_COUNT = 4;
+    private static final int SETTINGS_TAB_CAMERA = 1;
+    private static final int SETTINGS_TAB_CONTROLS = 2;
+    private static final int SETTINGS_TAB_KEYBINDS = 3;
+    private static final int SETTINGS_TAB_AUDIO = 4;
+    private static final int SETTINGS_TAB_COUNT = 5;
     private static final float SETTINGS_CTRL_X = 1140f;
     private static final float GFX_ROW_TOP = 392f;
     private static final float GFX_ROW_STEP = 64f;
@@ -338,6 +345,7 @@ public final class HudOverlay {
     private int upgradePage;
     private int quality = 2;
     private final GraphicsSettings graphicsSettings = new GraphicsSettings();
+    private final CameraSettings cameraSettings = new CameraSettings();
     private boolean rearViewMirrorEnabled = true;
     private boolean sideMirrorsEnabled = true;
     private boolean autoWipersEnabled = true;
@@ -782,6 +790,14 @@ public final class HudOverlay {
         gamepadRawRightY = clamp(rawRightY, -1f, 1f);
         gamepadOrbitPreviewX = clamp(filteredOrbitX, -1f, 1f);
         gamepadOrbitPreviewY = clamp(filteredOrbitY, -1f, 1f);
+    }
+
+    public CameraSettings getCameraSettings() {
+        return new CameraSettings(cameraSettings);
+    }
+
+    public void setCameraSettings(CameraSettings settings) {
+        cameraSettings.copyFrom(settings);
     }
 
     public void showFovFeedback(float fovDegrees, boolean isDefault) {
@@ -2513,9 +2529,10 @@ public final class HudOverlay {
                 UiCanvas.argb(85, 45, 216, 222), 1.5f);
         label(canvas, "CATEGORIES", 124f, 338f, 19f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
 
-        String[] tabTitles = { "GRAPHICS", "CONTROLS", "KEYBINDS", "AUDIO" };
+        String[] tabTitles = { "GRAPHICS", "CAMERA", "CONTROLS", "KEYBINDS", "AUDIO" };
         String[] tabSubs = {
                 "QUALITY, MIRROR & WIPERS",
+                "ORBIT, FOV & FOLLOW RIG",
                 "STEERING MODES, GAMEPAD & INPUT",
                 "KEYBOARD & GAMEPAD KEYS",
                 "VOLUME, MUSIC & EFFECTS"
@@ -2545,6 +2562,7 @@ public final class HudOverlay {
         label(canvas, tabTitles[settingsCategory], panelL + 46f, 352f, 34f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
         String badge = settingsCategory == SETTINGS_TAB_GRAPHICS ? "DISPLAY & VISUALS"
+                : settingsCategory == SETTINGS_TAB_CAMERA ? "ORBIT, FOV & FOLLOW"
                 : settingsCategory == SETTINGS_TAB_CONTROLS ? "DRIVING INPUT"
                 : settingsCategory == SETTINGS_TAB_KEYBINDS
                 ? (capturingAction >= 0
@@ -2608,6 +2626,8 @@ public final class HudOverlay {
             drawCompactSettingCard(canvas, cardL, y7, cardR, y7 + 58f,
                     "AUTO WIPERS", "Clears rain off the cockpit windshield");
             compactOptionTwo(canvas, SETTINGS_CTRL_X, y7 + 8f, "OFF", "ON", autoWipersEnabled);
+        } else if (settingsCategory == SETTINGS_TAB_CAMERA) {
+            drawCameraTab(canvas, cardL, cardR);
         } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
             drawControlsTab(canvas, cardL, cardR);
         } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
@@ -2647,7 +2667,70 @@ public final class HudOverlay {
                     faceBold, UiCanvas.ALIGN_CENTER);
             pill(canvas, canvasWidth - 455f, canvasHeight - 130f,
                     canvasWidth - 90f, canvasHeight - 49f, "RESET DEFAULTS", false);
+        } else if (settingsCategory == SETTINGS_TAB_CAMERA) {
+            label(canvas, "USE [ / ] OR GAMEPAD LB + D-PAD TO ADJUST FOV LIVE WHILE DRIVING",
+                    (355f + canvasWidth - 455f) * 0.5f,
+                    canvasHeight - 80f, 18.5f, MUTED, faceBold, UiCanvas.ALIGN_CENTER);
+            pill(canvas, canvasWidth - 455f, canvasHeight - 130f,
+                    canvasWidth - 90f, canvasHeight - 49f, "RESET DEFAULTS", false);
         }
+    }
+
+    private static final float CAM_ROW_TOP = 398f;
+    private static final float CAM_ROW_STEP = 86f;
+    private static final float CAM_ROW_H = 74f;
+
+    private void drawCameraTab(UiCanvas canvas, float cardL, float cardR) {
+        float y0 = CAM_ROW_TOP;
+        float distNorm = (cameraSettings.orbitDistance - CameraSettings.MIN_ORBIT_DISTANCE)
+                / (CameraSettings.MAX_ORBIT_DISTANCE - CameraSettings.MIN_ORBIT_DISTANCE);
+        drawSettingCard(canvas, cardL, y0, cardR, y0 + CAM_ROW_H,
+                "ORBIT DISTANCE", "Camera distance behind the vehicle");
+        drawSlider(canvas, SETTINGS_CTRL_X, y0 + 13f, SETTINGS_SLIDER_RIGHT, distNorm, CYAN);
+        int distTenths = Math.round(cameraSettings.orbitDistance * 10f);
+        label(canvas, (distTenths / 10) + "." + (distTenths % 10) + " m",
+                SETTINGS_SLIDER_RIGHT + 36f, y0 + 47f, 24f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+
+        float y1 = CAM_ROW_TOP + CAM_ROW_STEP;
+        float pitchNorm = (cameraSettings.orbitPitchDeg - CameraSettings.MIN_ORBIT_PITCH_DEG)
+                / (CameraSettings.MAX_ORBIT_PITCH_DEG - CameraSettings.MIN_ORBIT_PITCH_DEG);
+        drawSettingCard(canvas, cardL, y1, cardR, y1 + CAM_ROW_H,
+                "ORBIT ANGLE", "Default vertical elevation behind the car");
+        drawSlider(canvas, SETTINGS_CTRL_X, y1 + 13f, SETTINGS_SLIDER_RIGHT, pitchNorm, CYAN);
+        label(canvas, Math.round(cameraSettings.orbitPitchDeg) + "\u00B0",
+                SETTINGS_SLIDER_RIGHT + 36f, y1 + 47f, 24f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+
+        float y2 = CAM_ROW_TOP + CAM_ROW_STEP * 2f;
+        float fovNorm = (cameraSettings.fovOffsetDeg - CameraSettings.MIN_FOV_OFFSET_DEG)
+                / (CameraSettings.MAX_FOV_OFFSET_DEG - CameraSettings.MIN_FOV_OFFSET_DEG);
+        float effectiveFov = GameRenderer.baseFovForMode(0) + cameraSettings.fovOffsetDeg;
+        drawSettingCard(canvas, cardL, y2, cardR, y2 + CAM_ROW_H,
+                "FIELD OF VIEW", "Base camera FOV (applied across all views)");
+        drawSlider(canvas, SETTINGS_CTRL_X, y2 + 13f, SETTINGS_SLIDER_RIGHT, fovNorm, ORANGE);
+        label(canvas, Math.round(effectiveFov) + "\u00B0",
+                SETTINGS_SLIDER_RIGHT + 36f, y2 + 47f, 24f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+
+        float y3 = CAM_ROW_TOP + CAM_ROW_STEP * 3f;
+        drawSettingCard(canvas, cardL, y3, cardR, y3 + CAM_ROW_H,
+                "FOLLOW STIFFNESS", "How tightly the orbit camera tracks turns");
+        drawSlider(canvas, SETTINGS_CTRL_X, y3 + 13f, SETTINGS_SLIDER_RIGHT,
+                cameraSettings.followStiffness, CYAN);
+        label(canvas, Math.round(cameraSettings.followStiffness * 100f) + "%",
+                SETTINGS_SLIDER_RIGHT + 36f, y3 + 47f, 24f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+
+        float y4 = CAM_ROW_TOP + CAM_ROW_STEP * 4f;
+        float speedFovNorm = (cameraSettings.speedFovDeg - CameraSettings.MIN_SPEED_FOV_DEG)
+                / (CameraSettings.MAX_SPEED_FOV_DEG - CameraSettings.MIN_SPEED_FOV_DEG);
+        drawSettingCard(canvas, cardL, y4, cardR, y4 + CAM_ROW_H,
+                "SPEED FOV EFFECT", "Dynamic FOV widening at high speed");
+        drawSlider(canvas, SETTINGS_CTRL_X, y4 + 13f, SETTINGS_SLIDER_RIGHT, speedFovNorm, ORANGE);
+        label(canvas, "+" + Math.round(cameraSettings.speedFovDeg) + "\u00B0",
+                SETTINGS_SLIDER_RIGHT + 36f, y4 + 47f, 24f, ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
+
+        float y5 = CAM_ROW_TOP + CAM_ROW_STEP * 5f;
+        drawSettingCard(canvas, cardL, y5, cardR, y5 + CAM_ROW_H,
+                "ORBIT AUTO-CENTER", "Gently re-centers manual orbit while driving");
+        optionTwo(canvas, SETTINGS_CTRL_X, y5 + 11f, "OFF", "ON", cameraSettings.autoCenter);
     }
 
     private static final String[] CONTROL_MODE_NAMES = {
@@ -4540,6 +4623,7 @@ public final class HudOverlay {
     /** Live lap timer, sector splits, best-lap delta & track-limits card for Nürburgring GP. */
     private void drawCircuitLapHud(UiCanvas canvas, float w) {
         boolean timingStarted;
+        boolean outLap;
         boolean lapInvalid;
         int lapNum;
         int sector;
@@ -4555,6 +4639,7 @@ public final class HudOverlay {
         synchronized (simulation) {
             LapTimer lt = simulation.lapTimer;
             timingStarted = lt.isTimingStarted();
+            outLap = lt.isOutLap();
             lapInvalid = lt.isLapInvalid();
             lapNum = lt.lapCount() + 1;
             sector = lt.currentSector();
@@ -4575,7 +4660,9 @@ public final class HudOverlay {
         drawHudCard(canvas, l, t, r, b, 16f, lapInvalid ? 2 : 0);
         label(canvas, "LAP " + lapNum + "  \u2022  S" + (sector + 1),
                 l + 16f, t + 26f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        if (lapInvalid) {
+        if (outLap) {
+            label(canvas, "OUT-LAP", r - 16f, t + 26f, 15.5f, ORANGE, faceBold, UiCanvas.ALIGN_RIGHT);
+        } else if (lapInvalid) {
             label(canvas, "OFF-TRACK", r - 16f, t + 26f, 15.5f, RED, faceBold, UiCanvas.ALIGN_RIGHT);
         } else if (hasDelta) {
             int dCol = delta <= 0f ? LIME : RED;
@@ -5571,6 +5658,16 @@ public final class HudOverlay {
             updateSfxVolume((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
         } else if (role == ROLE_MENU_MUSIC_VOLUME) {
             updateMenuMusicVolume((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
+        } else if (role == ROLE_CAM_DISTANCE) {
+            setCamDistanceNorm((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
+        } else if (role == ROLE_CAM_PITCH) {
+            setCamPitchNorm((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
+        } else if (role == ROLE_CAM_FOV) {
+            setCamFovNorm((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
+        } else if (role == ROLE_CAM_STIFFNESS) {
+            setCamStiffnessNorm((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
+        } else if (role == ROLE_CAM_SPEED_FOV) {
+            setCamSpeedFovNorm((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH);
         } else if (role == ROLE_LEFT_DEADZONE) {
             setLeftStickDeadzone(((x - SETTINGS_CTRL_X) / SETTINGS_SLIDER_WIDTH) * MAX_STICK_DEADZONE);
         } else if (role == ROLE_RIGHT_DEADZONE) {
@@ -6354,6 +6451,13 @@ public final class HudOverlay {
                 actions.onResetBindingsRequested();
                 return;
             }
+            if (settingsCategory == SETTINGS_TAB_CAMERA
+                    && in(x, y, w - 455f, h - 130f, w - 90f, h - 49f)) {
+                menuClick();
+                cameraSettings.resetDefaults();
+                actions.onCameraSettingsChanged(getCameraSettings());
+                return;
+            }
             // Left sidebar category tabs
             if (between(x, 114f, 516f)) {
                 for (int i = 0; i < SETTINGS_TAB_COUNT; i++) {
@@ -6439,6 +6543,8 @@ public final class HudOverlay {
                     }
                     break;
                 }
+                } else if (settingsCategory == SETTINGS_TAB_CAMERA) {
+                touchCameraTabDown(id, x, y);
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
                 touchControlsTabDown(id, x, y, cardL, cardR);
             } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
@@ -6507,6 +6613,88 @@ public final class HudOverlay {
                     }
                 }
             }
+        }
+    }
+
+    private void touchCameraTabDown(int id, float x, float y) {
+        float cx = SETTINGS_CTRL_X;
+        float y0 = CAM_ROW_TOP;
+        float y1 = CAM_ROW_TOP + CAM_ROW_STEP;
+        float y2 = CAM_ROW_TOP + CAM_ROW_STEP * 2f;
+        float y3 = CAM_ROW_TOP + CAM_ROW_STEP * 3f;
+        float y4 = CAM_ROW_TOP + CAM_ROW_STEP * 4f;
+        float y5 = CAM_ROW_TOP + CAM_ROW_STEP * 5f;
+        if (in(x, y, cx - 35f, y0 + 6f, SETTINGS_SLIDER_RIGHT + 35f, y0 + CAM_ROW_H - 6f)) {
+            pointers.put(id, ROLE_CAM_DISTANCE);
+            setCamDistanceNorm((x - cx) / SETTINGS_SLIDER_WIDTH);
+        } else if (in(x, y, cx - 35f, y1 + 6f, SETTINGS_SLIDER_RIGHT + 35f, y1 + CAM_ROW_H - 6f)) {
+            pointers.put(id, ROLE_CAM_PITCH);
+            setCamPitchNorm((x - cx) / SETTINGS_SLIDER_WIDTH);
+        } else if (in(x, y, cx - 35f, y2 + 6f, SETTINGS_SLIDER_RIGHT + 35f, y2 + CAM_ROW_H - 6f)) {
+            pointers.put(id, ROLE_CAM_FOV);
+            setCamFovNorm((x - cx) / SETTINGS_SLIDER_WIDTH);
+        } else if (in(x, y, cx - 35f, y3 + 6f, SETTINGS_SLIDER_RIGHT + 35f, y3 + CAM_ROW_H - 6f)) {
+            pointers.put(id, ROLE_CAM_STIFFNESS);
+            setCamStiffnessNorm((x - cx) / SETTINGS_SLIDER_WIDTH);
+        } else if (in(x, y, cx - 35f, y4 + 6f, SETTINGS_SLIDER_RIGHT + 35f, y4 + CAM_ROW_H - 6f)) {
+            pointers.put(id, ROLE_CAM_SPEED_FOV);
+            setCamSpeedFovNorm((x - cx) / SETTINGS_SLIDER_WIDTH);
+        } else if (between(y, y5 + 11f, y5 + 63f)) {
+            boolean next = cameraSettings.autoCenter;
+            if (between(x, cx, cx + 475f)) { menuClick(); next = false; }
+            else if (between(x, cx + 510f, cx + 985f)) { menuClick(); next = true; }
+            if (next != cameraSettings.autoCenter) {
+                cameraSettings.autoCenter = next;
+                actions.onCameraSettingsChanged(getCameraSettings());
+            }
+        }
+    }
+
+    private void setCamDistanceNorm(float norm) {
+        float val = CameraSettings.MIN_ORBIT_DISTANCE
+                + clamp(norm, 0f, 1f) * (CameraSettings.MAX_ORBIT_DISTANCE - CameraSettings.MIN_ORBIT_DISTANCE);
+        val = Math.round(val * 10f) / 10f;
+        if (Math.abs(val - cameraSettings.orbitDistance) >= 0.05f) {
+            cameraSettings.setOrbitDistance(val);
+            actions.onCameraSettingsChanged(getCameraSettings());
+        }
+    }
+
+    private void setCamPitchNorm(float norm) {
+        float val = CameraSettings.MIN_ORBIT_PITCH_DEG
+                + clamp(norm, 0f, 1f) * (CameraSettings.MAX_ORBIT_PITCH_DEG - CameraSettings.MIN_ORBIT_PITCH_DEG);
+        val = Math.round(val);
+        if (Math.abs(val - cameraSettings.orbitPitchDeg) >= 0.5f) {
+            cameraSettings.setOrbitPitchDeg(val);
+            actions.onCameraSettingsChanged(getCameraSettings());
+        }
+    }
+
+    private void setCamFovNorm(float norm) {
+        float val = CameraSettings.MIN_FOV_OFFSET_DEG
+                + clamp(norm, 0f, 1f) * (CameraSettings.MAX_FOV_OFFSET_DEG - CameraSettings.MIN_FOV_OFFSET_DEG);
+        val = Math.round(val);
+        if (Math.abs(val - cameraSettings.fovOffsetDeg) >= 0.5f) {
+            cameraSettings.setFovOffsetDeg(val);
+            actions.onCameraSettingsChanged(getCameraSettings());
+        }
+    }
+
+    private void setCamStiffnessNorm(float norm) {
+        float val = Math.round(clamp(norm, 0f, 1f) * 20f) / 20f;
+        if (Math.abs(val - cameraSettings.followStiffness) >= 0.02f) {
+            cameraSettings.setFollowStiffness(val);
+            actions.onCameraSettingsChanged(getCameraSettings());
+        }
+    }
+
+    private void setCamSpeedFovNorm(float norm) {
+        float val = CameraSettings.MIN_SPEED_FOV_DEG
+                + clamp(norm, 0f, 1f) * (CameraSettings.MAX_SPEED_FOV_DEG - CameraSettings.MIN_SPEED_FOV_DEG);
+        val = Math.round(val);
+        if (Math.abs(val - cameraSettings.speedFovDeg) >= 0.5f) {
+            cameraSettings.setSpeedFovDeg(val);
+            actions.onCameraSettingsChanged(getCameraSettings());
         }
     }
 
@@ -6614,11 +6802,10 @@ public final class HudOverlay {
     private float shiftDownY() { return controlMode == CONTROLS_TILT ? canvasHeight - 140f : canvasHeight - 378f; }
 
     private static String cameraName(int mode) {
-        switch (mode) {
+        switch (mode % 3) {
             case 1: return "HOOD CAMERA";
             case 2: return "DRIVER CAMERA";
-            case 3: return "ORBIT CAMERA";
-            default: return "CHASE CAMERA";
+            default: return "ORBIT CAMERA";
         }
     }
 
@@ -6987,6 +7174,16 @@ public final class HudOverlay {
                 float b7 = GFX_ROW_TOP + GFX_ROW_STEP * 7f + 8f;
                 addMenuTarget(220, cx, b7, cx + 475f, b7 + 42f, 12f, false, false);
                 addMenuTarget(221, cx + 510f, b7, cx + 985f, b7 + 42f, 12f, false, false);
+                } else if (settingsCategory == SETTINGS_TAB_CAMERA) {
+                for (int r = 0; r < 5; r++) {
+                    float rowY = CAM_ROW_TOP + r * CAM_ROW_STEP;
+                    addMenuTarget(270 + r, cx - 22f, rowY + 12f,
+                            SETTINGS_SLIDER_RIGHT + 22f, rowY + CAM_ROW_H - 12f, 14f, false, true);
+                }
+                float y5 = CAM_ROW_TOP + CAM_ROW_STEP * 5f;
+                addMenuTarget(275, cx, y5 + 11f, cx + 475f, y5 + 63f, 15f, false, false);
+                addMenuTarget(276, cx + 510f, y5 + 11f, cx + 985f, y5 + 63f, 15f, false, false);
+                addMenuTarget(98, w - 455f, h - 130f, w - 90f, h - 49f, 21f, false, false);
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
                 addControlsMenuTargets(cardL, cardR);
             } else if (settingsCategory == SETTINGS_TAB_KEYBINDS) {
@@ -7094,6 +7291,38 @@ public final class HudOverlay {
                 return true;
             case 236:
                 updateMenuMusicVolume(Math.round((menuMusicVolume + step) * 20f) / 20f);
+                menuClick();
+                invalidate();
+                return true;
+            case 270:
+                cameraSettings.setOrbitDistance(
+                        Math.round((cameraSettings.orbitDistance + dir * 0.5f) * 10f) / 10f);
+                actions.onCameraSettingsChanged(getCameraSettings());
+                menuClick();
+                invalidate();
+                return true;
+            case 271:
+                cameraSettings.setOrbitPitchDeg(Math.round(cameraSettings.orbitPitchDeg + dir * 1f));
+                actions.onCameraSettingsChanged(getCameraSettings());
+                menuClick();
+                invalidate();
+                return true;
+            case 272:
+                cameraSettings.setFovOffsetDeg(Math.round(cameraSettings.fovOffsetDeg + dir * 2f));
+                actions.onCameraSettingsChanged(getCameraSettings());
+                menuClick();
+                invalidate();
+                return true;
+            case 273:
+                cameraSettings.setFollowStiffness(
+                        Math.round((cameraSettings.followStiffness + step) * 20f) / 20f);
+                actions.onCameraSettingsChanged(getCameraSettings());
+                menuClick();
+                invalidate();
+                return true;
+            case 274:
+                cameraSettings.setSpeedFovDeg(Math.round(cameraSettings.speedFovDeg + dir * 1f));
+                actions.onCameraSettingsChanged(getCameraSettings());
                 menuClick();
                 invalidate();
                 return true;
@@ -7489,6 +7718,13 @@ public final class HudOverlay {
                 invalidate();
                 return true;
             }
+            if (id == 98 && settingsCategory == SETTINGS_TAB_CAMERA) {
+                menuClick();
+                cameraSettings.resetDefaults();
+                actions.onCameraSettingsChanged(getCameraSettings());
+                invalidate();
+                return true;
+            }
             if (id >= 100 && id < 100 + SETTINGS_TAB_COUNT) {
                 int tab = id - 100;
                 if (settingsCategory != tab) {
@@ -7549,6 +7785,15 @@ public final class HudOverlay {
                     if (next != autoWipersEnabled) {
                         autoWipersEnabled = next;
                         actions.onAutoWipersChanged(next);
+                    }
+                }
+                } else if (settingsCategory == SETTINGS_TAB_CAMERA) {
+                if (id == 275 || id == 276) {
+                    boolean next = id == 276;
+                    menuClick();
+                    if (next != cameraSettings.autoCenter) {
+                        cameraSettings.autoCenter = next;
+                        actions.onCameraSettingsChanged(getCameraSettings());
                     }
                 }
             } else if (settingsCategory == SETTINGS_TAB_CONTROLS) {
