@@ -158,6 +158,46 @@ public final class PowertrainTest {
         check(sportSim.getTransmissionMode() == GearboxModel.MODE_AUTO_SPORT
                         && !sportSim.car.manualGearbox,
                 "sport mode should persist through vehicle switches and resets");
+
+        // 4) Sport mode WOT launch on RWD M4 Coupe (even with TCS off / wheelspin) must NEVER stutter 1->2->1.
+        Simulation launchSim = new Simulation();
+        launchSim.selectVehicle(2); // Vortex M4 Coupe
+        launchSim.setTransmissionMode(GearboxModel.MODE_AUTO_SPORT);
+        launchSim.car.tractionControlEnabled = false;
+        for (Simulation.TrafficCar traffic : launchSim.trafficCars) traffic.active = false;
+        launchSim.car.z = 700f;
+        launchSim.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+        Simulation.Controls launchCtrl = new Simulation.Controls();
+        launchCtrl.throttle = 1f;
+        int maxLaunchGear = 1;
+        for (int i = 0; i < 600; i++) {
+            launchSim.step(1f / 60f, launchCtrl);
+            check(launchSim.car.gear >= maxLaunchGear,
+                    "sport WOT launch must never stutter back down a gear: was "
+                            + maxLaunchGear + ", dropped to " + launchSim.car.gear
+                            + " at frame " + i + " (" + launchSim.car.speedKmh + " km/h)");
+            maxLaunchGear = Math.max(maxLaunchGear, launchSim.car.gear);
+        }
+        check(maxLaunchGear >= 3, "sport WOT launch should climb cleanly through gears: " + maxLaunchGear);
+
+        // Direct wheelspin TCU guard: high engine RPM from spinning rear tires at low road speed must NOT upshift.
+        PowertrainModel.AutoShiftState spinState = new PowertrainModel.AutoShiftState();
+        float[] m4Ratios = {0f, 3.40f, 2.18f, 1.52f, 1.17f, .92f, .74f};
+        check(PowertrainModel.stepAutoShift(spinState, STEP, 1, 7200f, 11f, 1f, 0f,
+                        0f, 0.65f, m4Ratios, 3.55f, 6950f, 2750f, 7600f, .36f, true, true) == 1,
+                "heavy rear wheelspin at low ground speed must hold 1st gear instead of short-shifting");
+
+        // 5) Per-car shift durations: classic/utility cars shift more relaxed than M4, supercar shifts tightest.
+        float classicShift = GearboxModel.autoShiftSeconds(1, 2, 0, false, 1.56f);
+        float m4Shift = GearboxModel.autoShiftSeconds(1, 2, 0, false, 0.95f);
+        float supercarShift = GearboxModel.autoShiftSeconds(1, 2, 0, false, 0.64f);
+        float m4SportShift = GearboxModel.autoShiftSeconds(1, 2, 0, true, 0.95f);
+        check(classicShift > m4Shift + 0.15f,
+                "classic cruiser should shift noticeably more relaxed than M4: " + classicShift + " vs " + m4Shift);
+        check(supercarShift < m4Shift - 0.08f,
+                "supercar should shift tighter than M4: " + supercarShift + " vs " + m4Shift);
+        check(m4SportShift < m4Shift,
+                "sport mode should tighten shift duration vs drive mode: " + m4SportShift + " vs " + m4Shift);
     }
 
     private static void engineBrakingTransfersTorque() {

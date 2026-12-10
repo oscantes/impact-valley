@@ -41,6 +41,7 @@ final class PowertrainModel {
     static final class AutoShiftState {
         float aggression;
         float prevThrottle;
+        float upshiftThrottle;
         float liftOffHoldSeconds;
         float postDownshiftHoldSeconds;
         float postUpshiftHoldSeconds;
@@ -53,6 +54,7 @@ final class PowertrainModel {
         void reset() {
             aggression = 0f;
             prevThrottle = 0f;
+            upshiftThrottle = 0f;
             liftOffHoldSeconds = 0f;
             postDownshiftHoldSeconds = 0f;
             postUpshiftHoldSeconds = 0f;
@@ -534,8 +536,11 @@ final class PowertrainModel {
                     + (antiHuntCeiling - lowShiftRpm) * kickIntensity;
             float triggerRpm = lowShiftRpm
                     + (maxSafeDownshiftRpm * 0.74f - lowShiftRpm) * kickIntensity;
-            // After a very recent upshift, require a firm kickdown to override.
-            boolean allowAfterUpshift = state.postUpshiftHoldSeconds <= 0f || kickIntensity >= 0.55f;
+            // After a recent upshift, never kick back down on steady/held throttle;
+            // only override if the driver meaningfully increased throttle after the shift.
+            boolean throttleIncreasedAfterUpshift = (t - state.upshiftThrottle) > 0.25f;
+            boolean allowAfterUpshift = state.postUpshiftHoldSeconds <= 0f
+                    || (kickIntensity >= 0.55f && throttleIncreasedAfterUpshift);
             if (allowAfterUpshift && roadRpm < triggerRpm) {
                 int bestGear = gear;
                 for (int candidate = gear - 1; candidate >= 1; candidate--) {
@@ -592,24 +597,36 @@ final class PowertrainModel {
             return bestGear;
         }
 
-        // 6) Upshift (respecting lift-off hold, post-kickdown hold, cornering, and wheelspin).
+        // 6) Upshift (respecting true vehicle speed, wheelspin inhibit, lift-off/cornering hold).
+        // Real sports car TCUs compare driven vs non-driven wheel speed: spinning rear tires
+        // must NOT trigger an early upshift, and at high throttle true road-speed RPM must
+        // clear the kickdown ceiling so the gearbox can never stutter 1->2->1.
         boolean nearRedline = rpm > upshiftRpm * 0.96f;
-        boolean spinningHard = maxDrivenSlip > 0.28f;
+        boolean spinningHard = maxDrivenSlip > 0.22f;
+        boolean roadSpeedAtRedline = roadRpm >= upshiftRpm * 0.94f;
         boolean upshiftHeld = (state.liftOffHoldSeconds > 0f
                 || state.postDownshiftHoldSeconds > 0f
                 || (latG > 0.55f && t < 0.75f))
-                && !nearRedline;
+                && !roadSpeedAtRedline;
+        // Require true ground-speed RPM to clear the kickdown ceiling under hard throttle
+        // so 1->2->1 hunting is impossible, while still permitting normal torque-converter
+        // slip when the driven tires have full grip.
+        float minRoadRpmForUpshift = highShiftRpm * (0.74f + 0.08f * t);
+        if (t > 0.65f) {
+            minRoadRpmForUpshift = Math.max(minRoadRpmForUpshift, maxSafeDownshiftRpm + 150f);
+        }
         float nextRoadRpm = gear < ratios.length - 1
                 ? roadRpm * ratios[gear + 1] / ratios[gear] : 0f;
-        if (!upshiftHeld && (!spinningHard || nearRedline)
+        if (!upshiftHeld && (!spinningHard || roadSpeedAtRedline)
                 && t > 0.05f && b < 0.10f
                 && gear < ratios.length - 1
                 && rpm > highShiftRpm
-                && roadRpm > highShiftRpm * 0.72f
+                && roadRpm > minRoadRpmForUpshift
                 && forwardSpeed > 4.5f
                 && nextRoadRpm > luggingRpm + 180f) {
             state.lastShiftDown = false;
-            state.postUpshiftHoldSeconds = 0.45f;
+            state.upshiftThrottle = t;
+            state.postUpshiftHoldSeconds = 0.65f;
             return gear + 1;
         }
         return gear;

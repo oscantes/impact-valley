@@ -33,32 +33,32 @@ public final class Simulation {
             new VehicleSpec("VALLEY 100 SEDAN", 1540f, 2680f, 2480f, 760f,
                     315f, 3600f, 3100f, 7200f, 6180f, 2250f, 3.65f,
                     new float[]{0f, 3.50f, 2.12f, 1.44f, 1.05f, 0.82f, 0.67f},
-                    1f, 1f, 1f, 1f, 1f, 1f, 2.43f, 2.42f),
+                    1f, 1f, 1f, 1f, 1f, 1f, 2.43f, 2.42f, 1.18f),
             // 1: Ridgeline 4x4 SUV (Heavy Off-Road Utility)
             new VehicleSpec("RIDGELINE 4X4 SUV", 2450f, 4500f, 4900f, 1900f,
                     420f, 3000f, 3000f, 6200f, 5400f, 2000f, 3.90f,
                     new float[]{0f, 3.97f, 2.42f, 1.55f, 1.11f, .84f, .68f},
-                    1.45f, 1.30f, .86f, .95f, 1.20f, .78f, 2.48f, 2.58f),
+                    1.45f, 1.30f, .86f, .95f, 1.20f, .78f, 2.48f, 2.58f, 1.42f),
             // 2: Vortex M4 Coupe (Twin-Turbo RWD Sport Coupe)
             new VehicleSpec("VORTEX M4 COUPE", 1380f, 2300f, 2200f, 610f,
                     430f, 4300f, 3100f, 7600f, 6950f, 2750f, 3.55f,
                     new float[]{0f, 3.40f, 2.18f, 1.52f, 1.17f, .92f, .74f},
-                    1.10f, 1.10f, 1.06f, 1.12f, 1.12f, 1.12f, 2.46f, 2.44f),
+                    1.10f, 1.10f, 1.06f, 1.12f, 1.12f, 1.12f, 2.46f, 2.44f, 0.95f),
             // 3: Stern 300 Classic (Plush 80s Euro RWD Cruiser)
             new VehicleSpec("STERN 300 CLASSIC", 1620f, 2940f, 2760f, 890f,
                     335f, 3150f, 2900f, 6600f, 5750f, 2100f, 3.46f,
                     new float[]{0f, 3.62f, 2.16f, 1.41f, 1.02f, 0.80f, 0.65f},
-                    0.86f, 0.88f, 0.94f, 0.96f, 0.96f, 0.92f, 2.38f, 2.36f),
+                    0.86f, 0.88f, 0.94f, 0.96f, 0.96f, 0.92f, 2.38f, 2.36f, 1.56f),
             // 4: Koral 45 Hot Hatch (Featherweight Nimble Hatch)
             new VehicleSpec("KORAL 45 HOT HATCH", 1080f, 1740f, 1620f, 520f,
                     245f, 4100f, 3000f, 7400f, 6500f, 2450f, 4.05f,
                     new float[]{0f, 3.58f, 2.18f, 1.48f, 1.10f, 0.87f, 0.72f},
-                    0.96f, 0.98f, 1.14f, 1.04f, 1.06f, 1.24f, 2.02f, 2.00f),
+                    0.96f, 0.98f, 1.14f, 1.04f, 1.06f, 1.24f, 2.02f, 2.00f, 1.08f),
             // 5: Apex GT Supercar (Exotic Mid-Engine GT)
             new VehicleSpec("APEX GT SUPERCAR", 1290f, 2080f, 1980f, 520f,
                     565f, 5200f, 3400f, 8400f, 7850f, 3100f, 3.42f,
                     new float[]{0f, 3.22f, 2.14f, 1.54f, 1.19f, 0.95f, 0.78f},
-                    1.26f, 1.24f, 1.12f, 1.22f, 1.24f, 1.18f, 2.34f, 2.34f)
+                    1.26f, 1.24f, 1.12f, 1.22f, 1.24f, 1.18f, 2.34f, 2.34f, 0.64f)
     };
 
     /** A compact tuning sheet shared by drivetrain, suspension, and collision response. */
@@ -71,13 +71,16 @@ public final class Simulation {
         final float spring, damper, steer, tireGrip, brake, crush;
         /** Painted shell ends, with negative local Z pointing toward the nose. */
         final float bodyFrontZ, bodyRearZ, bodyCenterZ, bodyHalfLength, bodyBoundRadius;
+        /** Shift-time character multiplier (<1 = tight DCT/sport, >1 = relaxed/classic auto). */
+        final float shiftTimeScale;
 
         VehicleSpec(String name, float mass, float yawInertia, float pitchInertia,
                     float rollInertia, float torque, float torquePeakRpm,
                     float torqueRangeRpm, float redlineRpm, float upshiftRpm,
                     float downshiftRpm, float finalDrive, float[] gearRatios,
                     float spring, float damper, float steer, float tireGrip,
-                    float brake, float crush, float bodyFrontZ, float bodyRearZ) {
+                    float brake, float crush, float bodyFrontZ, float bodyRearZ,
+                    float shiftTimeScale) {
             this.name = name;
             this.mass = mass;
             this.yawInertia = yawInertia;
@@ -103,6 +106,7 @@ public final class Simulation {
             this.bodyHalfLength = (bodyFrontZ + bodyRearZ) * .5f;
             this.bodyBoundRadius = (float) Math.hypot(.96f,
                     Math.max(bodyFrontZ, bodyRearZ));
+            this.shiftTimeScale = shiftTimeScale;
         }
     }
 
@@ -1513,7 +1517,7 @@ public final class Simulation {
                 if (nextGear != car.gear) {
                     car.autoShift.lastShiftDown = nextGear < car.gear && nextGear > 0 && car.gear > 0;
                     car.shiftCooldown = GearboxModel.shiftSeconds(car.gear,
-                            nextGear, gearboxLevel);
+                            nextGear, gearboxLevel, spec.shiftTimeScale);
                     car.gear = nextGear;
                     car.shiftWarning = "";
                     car.shiftWarningSeconds = 0f;
@@ -1528,11 +1532,13 @@ public final class Simulation {
                     && bodyFwdSpeed < 0.65f) {
                 car.gear = -1;
                 car.autoShift.lastShiftDown = false;
-                car.shiftCooldown = GearboxModel.autoShiftSeconds(1, -1, gearboxLevel, sportAuto);
+                car.shiftCooldown = GearboxModel.autoShiftSeconds(1, -1, gearboxLevel,
+                        sportAuto, spec.shiftTimeScale);
             } else if (car.gear == -1 && throttle > 0.12f && bodyFwdSpeed > -0.65f) {
                 car.gear = 1;
                 car.autoShift.lastShiftDown = false;
-                car.shiftCooldown = GearboxModel.autoShiftSeconds(-1, 1, gearboxLevel, sportAuto);
+                car.shiftCooldown = GearboxModel.autoShiftSeconds(-1, 1, gearboxLevel,
+                        sportAuto, spec.shiftTimeScale);
             }
             if (car.gear > 0) {
                 float maxDrivenSlip = Math.max(Math.abs(car.powertrain.slipRatio[2]),
@@ -1547,7 +1553,7 @@ public final class Simulation {
                         sportAuto, car.shiftCooldown <= 0f);
                 if (nextGear != car.gear) {
                     car.shiftCooldown = GearboxModel.autoShiftSeconds(car.gear,
-                            nextGear, gearboxLevel, sportAuto);
+                            nextGear, gearboxLevel, sportAuto, spec.shiftTimeScale);
                     car.gear = nextGear;
                 }
             }
