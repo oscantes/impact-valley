@@ -183,17 +183,21 @@ public final class AudioEngine implements AudioOutput {
             trafficSnapshot.listenerYaw = finiteOrZero(listenerYaw);
             trafficSnapshot.listenerSpeedKmh = clampFinite(
                     Math.abs(listenerSpeedKmh), 0f, 320f);
-            int count = cars == null ? 0 : Math.min(cars.length, VehicleSoundSynth.MAX_TRAFFIC);
-            trafficSnapshot.trafficCount = count;
-            for (int i = 0; i < count; i++) {
-                Simulation.TrafficCar car = cars[i];
-                trafficSnapshot.trafficX[i] = finiteOrZero(car.x);
-                trafficSnapshot.trafficZ[i] = finiteOrZero(car.z);
-                trafficSnapshot.trafficYaw[i] = finiteOrZero(car.yaw);
-                trafficSnapshot.trafficSpeedKmh[i] = clampFinite(
-                        Math.abs(car.speedKmh), 0f, 320f);
-                trafficSnapshot.trafficType[i] = i % 3;
+            int activeCount = 0;
+            if (cars != null) {
+                for (int i = 0; i < cars.length && activeCount < VehicleSoundSynth.MAX_TRAFFIC; i++) {
+                    Simulation.TrafficCar car = cars[i];
+                    if (car == null || !car.active) continue;
+                    trafficSnapshot.trafficX[activeCount] = finiteOrZero(car.x);
+                    trafficSnapshot.trafficZ[activeCount] = finiteOrZero(car.z);
+                    trafficSnapshot.trafficYaw[activeCount] = finiteOrZero(car.yaw);
+                    trafficSnapshot.trafficSpeedKmh[activeCount] = clampFinite(
+                            Math.abs(car.speedKmh), 0f, 320f);
+                    trafficSnapshot.trafficType[activeCount] = Math.floorMod(car.paintIndex, 3);
+                    activeCount++;
+                }
             }
+            trafficSnapshot.trafficCount = activeCount;
         }
     }
 

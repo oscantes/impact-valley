@@ -1,6 +1,7 @@
 package com.impactvalley.web;
 
 import com.impactvalley.mobile.GameController;
+import com.impactvalley.mobile.RemotePlayer;
 import com.impactvalley.mobile.RoadNetwork;
 import com.impactvalley.mobile.Simulation;
 import org.teavm.jso.JSBody;
@@ -10,13 +11,22 @@ import org.teavm.jso.typedarrays.Float32Array;
 
 /** Bridges TeaVM GameController with the browser WebRTC P2P engine (multiplayer.js). */
 public final class WebMultiplayerBridge {
-    private static final double STATE_INTERVAL_MS = 40.0; // 25 Hz
+    private static final double STATE_INTERVAL_60HZ_MS = 16.0; // 60 Hz for <= 4 drivers
+    private static final double STATE_INTERVAL_45HZ_MS = 22.0; // ~45 Hz for 5-6 drivers
+    private static final double STATE_INTERVAL_33HZ_MS = 30.0; // ~33 Hz for 7-8 drivers
+    private static final double RAF_PACING_TOLERANCE_MS = 1.5;
+    private static final double TRAFFIC_INTERVAL_MS = 50.0; // 20 Hz host-authoritative AI traffic
     private static final double WEATHER_INTERVAL_MS = 2000.0;
+    private static final int MAX_SYNCED_TRAFFIC = 26;
 
     private final GameController controller;
-    private final float[] statePacket = new float[28];
+    private final float[] statePacket = new float[29];
+    private final float[] trafficPacket = new float[MAX_SYNCED_TRAFFIC * Simulation.TRAFFIC_NET_STRIDE];
+    private final float[] trafficRxJava = new float[MAX_SYNCED_TRAFFIC * Simulation.TRAFFIC_NET_STRIDE];
     private double lastStateSentMs;
+    private double lastTrafficSentMs;
     private double lastWeatherSentMs;
+    private int lastSentTrafficCount = -1;
     private int lastSentBumpSeq;
     private boolean lastReportedConnected;
     private String lastReportedStatus = "";
@@ -34,7 +44,8 @@ public final class WebMultiplayerBridge {
                 this::onRemoteBump,
                 this::onWeatherSync,
                 this::onTeleportRequest,
-                this::onRemoteChat);
+                this::onRemoteChat,
+                this::onRemoteTraffic);
         jsSetMap(RoadNetwork.activeMap());
         syncOverlayStatus();
     }
@@ -46,6 +57,10 @@ public final class WebMultiplayerBridge {
 
     public void notifyLocalMapChanged(int mapId) {
         jsSetMap(mapId);
+    }
+
+    public void notifyLocalTrafficEnabled(boolean enabled) {
+        jsSetTrafficEnabled(enabled);
     }
 
     private void syncOverlayStatus() {
@@ -63,11 +78,19 @@ public final class WebMultiplayerBridge {
         return jsIsConnected() && jsHandleGamepadQuickChat(button);
     }
 
+    private double activeStateIntervalMs() {
+        int peers = jsPeerCount();
+        if (peers <= 4) return STATE_INTERVAL_60HZ_MS;
+        if (peers <= 6) return STATE_INTERVAL_45HZ_MS;
+        return STATE_INTERVAL_33HZ_MS;
+    }
+
     public void tick(double nowMs) {
         syncOverlayStatus();
         if (!jsIsConnected()) return;
+        double stateInterval = activeStateIntervalMs();
         if ((controller.overlay.isDriving() || controller.overlay.isInGameMenu())
-                && nowMs - lastStateSentMs >= STATE_INTERVAL_MS) {
+                && nowMs - lastStateSentMs >= stateInterval - RAF_PACING_TOLERANCE_MS) {
             lastStateSentMs = nowMs;
             Simulation sim = controller.simulation;
             Simulation.Car car = sim.car;
@@ -98,12 +121,16 @@ public final class WebMultiplayerBridge {
                     Math.max(car.tireSlip[2], car.tireSlip[3]));
             statePacket[20] = car.engineTemperature;
             statePacket[21] = sim.packRegionDamage();
-            statePacket[22] = car.upgradeTurbo;
+            int wheelVisual = Math.max(car.upgradeBrakes, car.upgradeTires);
+            statePacket[22] = RemotePlayer.packVisualUpgrades(
+                    car.upgradeTurbo, car.upgradeAero, car.upgradeStructure,
+                    wheelVisual, car.aeroDamage);
             statePacket[23] = car.damageEventSeq & 0x7fffff;
             statePacket[24] = car.frontWheelOffsetMm;
             statePacket[25] = car.rearWheelOffsetMm;
             statePacket[26] = car.frontRideHeightMm;
             statePacket[27] = car.rearRideHeightMm;
+            statePacket[28] = sim.carYawRate();
             jsSendState(Float32Array.fromJavaArray(statePacket));
 
             if (sim.lastRemoteBump.sequence != lastSentBumpSeq) {
@@ -112,6 +139,17 @@ public final class WebMultiplayerBridge {
                         sim.lastRemoteBump.dvx,
                         sim.lastRemoteBump.dvz,
                         sim.lastRemoteBump.impactStrength);
+            }
+        }
+        if (jsIsHost() && nowMs - lastTrafficSentMs >= TRAFFIC_INTERVAL_MS - RAF_PACING_TOLERANCE_MS) {
+            lastTrafficSentMs = nowMs;
+            int activeCount;
+            synchronized (controller.simulation) {
+                activeCount = controller.simulation.packActiveTrafficState(trafficPacket);
+            }
+            if (activeCount > 0 || lastSentTrafficCount > 0) {
+                lastSentTrafficCount = activeCount;
+                jsSendTraffic(activeCount, Float32Array.fromJavaArray(trafficPacket));
             }
         }
         if (jsIsHost() && nowMs - lastWeatherSentMs >= WEATHER_INTERVAL_MS) {
@@ -164,7 +202,8 @@ public final class WebMultiplayerBridge {
                     pkt.getLength() >= 26 ? Math.round(pkt.get(24)) : 0,
                     pkt.getLength() >= 26 ? Math.round(pkt.get(25)) : 0,
                     pkt.getLength() >= 28 ? Math.round(pkt.get(26)) : 0,
-                    pkt.getLength() >= 28 ? Math.round(pkt.get(27)) : 0);
+                    pkt.getLength() >= 28 ? Math.round(pkt.get(27)) : 0,
+                    pkt.getLength() >= 29 ? pkt.get(28) : 0f);
         } else {
             controller.applyRemotePlayerState(
                     slot, peerId, name,
@@ -201,6 +240,16 @@ public final class WebMultiplayerBridge {
         controller.setRemotePlayerChatBubble(slot, text);
     }
 
+    private void onRemoteTraffic(int count, Float32Array data) {
+        int clamped = Math.max(0, Math.min(MAX_SYNCED_TRAFFIC, count));
+        int floats = clamped * Simulation.TRAFFIC_NET_STRIDE;
+        if (data != null && floats > 0) {
+            int copy = Math.min(floats, Math.min(data.getLength(), trafficRxJava.length));
+            for (int i = 0; i < copy; i++) trafficRxJava[i] = data.get(i);
+        }
+        controller.applyRemoteTrafficSnapshot(clamped, trafficRxJava);
+    }
+
     @JSFunctor interface EnterCallback extends JSObject { void run(int slot, boolean suppressTraffic, int mapId); }
     @JSFunctor interface VoidCallback extends JSObject { void run(); }
     @JSFunctor interface BoolCallback extends JSObject { void run(boolean value); }
@@ -214,13 +263,17 @@ public final class WebMultiplayerBridge {
     @JSFunctor interface ChatCallback extends JSObject {
         void run(int slot, String name, String text, boolean isQuick);
     }
+    @JSFunctor interface TrafficStateCallback extends JSObject {
+        void run(int count, Float32Array data);
+    }
 
     @JSBody(params = {"onEnter", "onLeave", "onTraffic", "onMapChange", "onRemote", "onRemoteLeft",
-                      "onBump", "onWeather", "onTeleport", "onChat"},
+                      "onBump", "onWeather", "onTeleport", "onChat", "onTrafficState"},
             script = "if (window.__ivmMpBind) window.__ivmMpBind({"
                     + "onEnter: onEnter, onLeave: onLeave, onTraffic: onTraffic, onMapChange: onMapChange,"
                     + "onRemote: onRemote, onRemoteLeft: onRemoteLeft,"
-                    + "onBump: onBump, onWeather: onWeather, onTeleport: onTeleport, onChat: onChat"
+                    + "onBump: onBump, onWeather: onWeather, onTeleport: onTeleport, onChat: onChat,"
+                    + "onTrafficState: onTrafficState"
                     + "});")
     private static native void jsBind(EnterCallback onEnter,
                                       VoidCallback onLeave,
@@ -231,7 +284,8 @@ public final class WebMultiplayerBridge {
                                       BumpCallback onBump,
                                       DoubleCallback onWeather,
                                       IntCallback onTeleport,
-                                      ChatCallback onChat);
+                                      ChatCallback onChat,
+                                      TrafficStateCallback onTrafficState);
 
     @JSBody(params = {"button"},
             script = "return Boolean(window.__ivmMpGamepadQuickChat && window.__ivmMpGamepadQuickChat(button));")
@@ -249,9 +303,20 @@ public final class WebMultiplayerBridge {
     @JSBody(script = "return Boolean(window.__ivmMpIsHost && window.__ivmMpIsHost());")
     private static native boolean jsIsHost();
 
+    @JSBody(script = "return window.__ivmMpPeerCount ? window.__ivmMpPeerCount() : 0;")
+    private static native int jsPeerCount();
+
     @JSBody(params = {"pkt"},
             script = "if (window.__ivmMpSendState) window.__ivmMpSendState(pkt);")
     private static native void jsSendState(Float32Array pkt);
+
+    @JSBody(params = {"count", "data"},
+            script = "if (window.__ivmMpSendTraffic) window.__ivmMpSendTraffic(count, data);")
+    private static native void jsSendTraffic(int count, Float32Array data);
+
+    @JSBody(params = {"enabled"},
+            script = "if (window.__ivmMpSetTrafficEnabled) window.__ivmMpSetTrafficEnabled(Boolean(enabled));")
+    private static native void jsSetTrafficEnabled(boolean enabled);
 
     @JSBody(params = {"peerId", "dvx", "dvz", "imp"},
             script = "if (window.__ivmMpSendBump) window.__ivmMpSendBump(peerId, dvx, dvz, imp);")

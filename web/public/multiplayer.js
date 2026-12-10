@@ -23,16 +23,37 @@
   var suppressTraffic = true;
   var currentMapId = 0; // 0 = Impact Valley, 1 = Nürburgring GP
 
-  // Host tracks guest connections: Map<peerId, { conn, id, name, slot }>
+  // Host tracks guest connections: Map<peerId, { conn, fastConn, id, name, slot, lastStateSeq }>
   var guests = new Map();
-  // Guest tracks single connection to host
+  // Temporary holder if a guest's fast binary channel arrives before its control channel
+  var pendingFastConns = new Map();
+  // Guest tracks control (reliable JSON) + fast (unordered binary) connections to host
   var hostConn = null;
-  // Roster for UI (excludes self? includes all players with isSelf flag)
+  var hostFastConn = null;
+  // Roster for UI (includes all players with isSelf flag)
   var roster = [];
-  // Reusable Float32Array to avoid per-packet GC in hot 25Hz path (28 floats, backward-compatible with 26/24/16)
-  var STATE_LEN = 28;
+  // Reusable typed buffers to avoid per-packet GC in hot 60Hz binary path (29 floats, backward-compatible with 28/24/16)
+  var STATE_LEN = 29;
+  var FAST_LABEL = 'ivm-fast';
+  var MSG_STATE = 1;
+  var MSG_TRAFFIC = 2;
+  var MAX_TRAFFIC_SYNC = 26;
+  var TRAFFIC_STRIDE = 7;
+  var MAX_FAST_BUFFER_BYTES = 16384;
   var rxBuffer = new Float32Array(STATE_LEN);
   var rxBufferLegacy = new Float32Array(16);
+  var txStateBuf = new ArrayBuffer(4 + STATE_LEN * 4);
+  var txStateU8 = new Uint8Array(txStateBuf);
+  var txStateF32 = new Float32Array(txStateBuf, 4, STATE_LEN);
+  var trafficRxBuffer = new Float32Array(MAX_TRAFFIC_SYNC * TRAFFIC_STRIDE);
+  var txTrafficBuf = new ArrayBuffer(4 + MAX_TRAFFIC_SYNC * TRAFFIC_STRIDE * 4);
+  var txTrafficU8 = new Uint8Array(txTrafficBuf);
+  var txTrafficF32 = new Float32Array(txTrafficBuf, 4, MAX_TRAFFIC_SYNC * TRAFFIC_STRIDE);
+  var txStateSeq = 0;
+  var txTrafficSeq = 0;
+  var lastGuestSlotSeq = new Int32Array(MAX_PEERS);
+  var lastTrafficRxSeq = -1;
+  for (var _s = 0; _s < MAX_PEERS; _s++) lastGuestSlotSeq[_s] = -1;
 
   var QUICK_CALLOUTS_VALLEY = [
     '3-honk roll race!',
@@ -233,6 +254,86 @@
     });
   }
 
+  function isNewerSeq(seq, prev) {
+    if (prev < 0) return true;
+    var diff = (seq - prev) & 0xffff;
+    return diff > 0 && diff < 0x8000;
+  }
+
+  function sendFastBuffer(conn, buf) {
+    if (!conn || !conn.open) return false;
+    var dc = conn.dataChannel;
+    if (dc && dc.bufferedAmount > MAX_FAST_BUFFER_BYTES) return true; // drop frame instead of queuing latency
+    try {
+      conn.send(buf);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function toArrayBuffer(data) {
+    if (!data) return null;
+    if (data instanceof ArrayBuffer) return data;
+    if (ArrayBuffer.isView(data)) {
+      if (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) return data.buffer;
+      return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    }
+    return null;
+  }
+
+  function findRosterPeerBySlot(slot) {
+    for (var i = 0; i < roster.length; i++) {
+      if (roster[i].slot === slot) return roster[i];
+    }
+    return null;
+  }
+
+  function handleBinaryFromHost(raw) {
+    var ab = toArrayBuffer(raw);
+    if (!ab || ab.byteLength < 4) return;
+    var u8 = new Uint8Array(ab);
+    var type = u8[0];
+    var seq = u8[2] | (u8[3] << 8);
+    if (type === MSG_STATE) {
+      var slot = u8[1];
+      if (slot < 0 || slot >= MAX_PEERS || slot === localSlot) return;
+      if (!isNewerSeq(seq, lastGuestSlotSeq[slot])) return;
+      lastGuestSlotSeq[slot] = seq;
+      var floats = Math.min(STATE_LEN, Math.floor((ab.byteLength - 4) / 4));
+      if (floats < 16) return;
+      var f32 = new Float32Array(ab, 4, floats);
+      var info = findRosterPeerBySlot(slot);
+      var peerId = info ? info.id : ('slot-' + slot);
+      var peerName = info ? info.name : 'Driver';
+      handleIncomingState(slot, peerId, peerName, f32);
+    } else if (type === MSG_TRAFFIC) {
+      if (!isNewerSeq(seq, lastTrafficRxSeq)) return;
+      lastTrafficRxSeq = seq;
+      var count = Math.min(MAX_TRAFFIC_SYNC, u8[1]);
+      var neededBytes = 4 + count * TRAFFIC_STRIDE * 4;
+      if (ab.byteLength < neededBytes) return;
+      if (count > 0) {
+        var tf32 = new Float32Array(ab, 4, count * TRAFFIC_STRIDE);
+        for (var i = 0; i < count * TRAFFIC_STRIDE; i++) trafficRxBuffer[i] = tf32[i];
+      }
+      if (callbacks && callbacks.onTrafficState) {
+        callbacks.onTrafficState(count, trafficRxBuffer);
+      }
+    }
+  }
+
+  function broadcastFastFromHost(buf, excludeId, fallbackJson) {
+    guests.forEach(function (g, id) {
+      if (id === excludeId) return;
+      if (g.fastConn && g.fastConn.open) {
+        sendFastBuffer(g.fastConn, buf);
+      } else if (fallbackJson && g.conn && g.conn.open) {
+        try { g.conn.send(fallbackJson); } catch (_) {}
+      }
+    });
+  }
+
   function broadcastRoster() {
     var list = buildHostRoster();
     broadcastFromHost({ t: 'roster', peers: list, trafficOff: suppressTraffic, mapId: currentMapId }, null);
@@ -385,10 +486,23 @@
     isHost = false;
     roomCode = '';
     roster = [];
+    txStateSeq = 0;
+    txTrafficSeq = 0;
+    lastTrafficRxSeq = -1;
+    for (var s = 0; s < MAX_PEERS; s++) lastGuestSlotSeq[s] = -1;
     guests.forEach(function (g) {
+      try { if (g.fastConn) g.fastConn.close(); } catch (_) {}
       try { if (g.conn) g.conn.close(); } catch (_) {}
     });
     guests.clear();
+    pendingFastConns.forEach(function (fc) {
+      try { fc.close(); } catch (_) {}
+    });
+    pendingFastConns.clear();
+    if (hostFastConn) {
+      try { hostFastConn.close(); } catch (_) {}
+      hostFastConn = null;
+    }
     if (hostConn) {
       try { hostConn.close(); } catch (_) {}
       hostConn = null;
@@ -438,7 +552,47 @@
       closeModal();
     });
 
+    function bindGuestFastConn(guest, fastConn) {
+      guest.fastConn = fastConn;
+      if (fastConn.dataChannel) fastConn.dataChannel.binaryType = 'arraybuffer';
+      fastConn.on('open', function () {
+        if (fastConn.dataChannel) fastConn.dataChannel.binaryType = 'arraybuffer';
+      });
+      fastConn.on('data', function (raw) {
+        var ab = toArrayBuffer(raw);
+        if (!ab || ab.byteLength < 4 + 16 * 4) return;
+        var u8 = new Uint8Array(ab);
+        if (u8[0] !== MSG_STATE) return;
+        var seq = u8[2] | (u8[3] << 8);
+        if (!isNewerSeq(seq, guest.lastStateSeq)) return;
+        guest.lastStateSeq = seq;
+        var floats = Math.min(STATE_LEN, Math.floor((ab.byteLength - 4) / 4));
+        var f32 = new Float32Array(ab, 4, floats);
+        handleIncomingState(guest.slot, guest.id, guest.name, f32);
+        // Stamp authoritative guest slot and relay binary buffer to other guests
+        u8[1] = guest.slot;
+        broadcastFastFromHost(ab, guest.id, null);
+      });
+      var clearFast = function () {
+        if (guest.fastConn === fastConn) guest.fastConn = null;
+      };
+      fastConn.on('close', clearFast);
+      fastConn.on('error', clearFast);
+    }
+
     peer.on('connection', function (conn) {
+      if (conn.label === FAST_LABEL) {
+        var existingGuest = guests.get(conn.peer);
+        if (existingGuest) {
+          bindGuestFastConn(existingGuest, conn);
+        } else {
+          pendingFastConns.set(conn.peer, conn);
+          conn.on('close', function () {
+            if (pendingFastConns.get(conn.peer) === conn) pendingFastConns.delete(conn.peer);
+          });
+        }
+        return;
+      }
       var slot = allocateHostSlot();
       if (slot < 0) {
         conn.on('open', function () {
@@ -447,8 +601,13 @@
         });
         return;
       }
-      var guest = { conn: conn, id: conn.peer, name: 'Driver', slot: slot };
+      var guest = { conn: conn, fastConn: null, id: conn.peer, name: 'Driver', slot: slot, lastStateSeq: -1 };
       guests.set(conn.peer, guest);
+      var pendingFast = pendingFastConns.get(conn.peer);
+      if (pendingFast) {
+        pendingFastConns.delete(conn.peer);
+        bindGuestFastConn(guest, pendingFast);
+      }
 
       conn.on('open', function () {
         var list = buildHostRoster();
@@ -509,6 +668,7 @@
         if (!guests.has(conn.peer)) return;
         var removedSlot = guest.slot;
         var leftName = guest.name;
+        try { if (guest.fastConn) guest.fastConn.close(); } catch (_) {}
         guests.delete(conn.peer);
         if (callbacks && callbacks.onRemoteLeft) callbacks.onRemoteLeft(removedSlot);
         broadcastFromHost({ t: 'left', slot: removedSlot, name: leftName }, null);
@@ -563,7 +723,20 @@
 
     peer.on('open', function (id) {
       localId = id;
-      hostConn = peer.connect(hostPeerId, { reliable: true, serialization: 'json' });
+      hostConn = peer.connect(hostPeerId, { label: 'ivm-ctrl', reliable: true, serialization: 'json' });
+      try {
+        hostFastConn = peer.connect(hostPeerId, { label: FAST_LABEL, reliable: false, serialization: 'raw' });
+        hostFastConn.on('open', function () {
+          if (hostFastConn && hostFastConn.dataChannel) {
+            hostFastConn.dataChannel.binaryType = 'arraybuffer';
+          }
+        });
+        hostFastConn.on('data', handleBinaryFromHost);
+        hostFastConn.on('close', function () { hostFastConn = null; });
+        hostFastConn.on('error', function () { hostFastConn = null; });
+      } catch (_) {
+        hostFastConn = null;
+      }
 
       hostConn.on('open', function () {
         try { hostConn.send({ t: 'hello', name: localName }); } catch (_) {}
@@ -613,6 +786,9 @@
         } else if (msg.t === 's' && Array.isArray(msg.d)) {
           handleIncomingState(msg.slot, msg.id, msg.name, msg.d);
         } else if (msg.t === 'left') {
+          if (typeof msg.slot === 'number' && msg.slot >= 0 && msg.slot < MAX_PEERS) {
+            lastGuestSlotSeq[msg.slot] = -1;
+          }
           if (callbacks && callbacks.onRemoteLeft) callbacks.onRemoteLeft(msg.slot);
           if (msg.name) appendChatLine('', msg.name + ' left the room', false, false, true);
         } else if (msg.t === 'chat' && typeof msg.text === 'string') {
@@ -652,7 +828,16 @@
   };
   window.__ivmMpConnected = function () { return connected; };
   window.__ivmMpIsHost = function () { return connected && isHost; };
+  window.__ivmMpPeerCount = function () { return connected ? Math.max(1, roster.length) : 0; };
   window.__ivmMpOpenModal = openModal;
+  window.__ivmMpSetTrafficEnabled = function (enabled) {
+    if (!connected || !isHost) return;
+    var nextSuppressed = !Boolean(enabled);
+    if (nextSuppressed === suppressTraffic) return;
+    suppressTraffic = nextSuppressed;
+    updateUi();
+    broadcastRoster();
+  };
   window.__ivmMpStatusText = function () {
     if (!connected) return '';
     var count = Math.max(1, roster.length);
@@ -674,21 +859,65 @@
   window.__ivmMpSendState = function (float32Arr) {
     if (!connected || !float32Arr) return;
     var len = Math.min(STATE_LEN, float32Arr.length);
-    var arr = new Array(len);
-    for (var i = 0; i < len; i++) {
-      var val = float32Arr[i];
-      if (i === 11 || i === 12 || i === 13 || i === 15 || i === 21 || i === 22 || i === 23) {
-        arr[i] = Math.round(val);
-      } else {
-        arr[i] = Math.round(val * 1000) / 1000;
-      }
-    }
+    txStateSeq = (txStateSeq + 1) & 0xffff;
+    txStateU8[0] = MSG_STATE;
+    txStateU8[1] = localSlot & 0xff;
+    txStateU8[2] = txStateSeq & 0xff;
+    txStateU8[3] = (txStateSeq >>> 8) & 0xff;
+    for (var i = 0; i < len; i++) txStateF32[i] = float32Arr[i];
+    for (var k = len; k < STATE_LEN; k++) txStateF32[k] = 0;
+
     if (isHost) {
       if (guests.size === 0) return;
-      broadcastFromHost({ t: 's', id: localId, name: localName, slot: 0, d: arr }, null);
+      var anyFallback = false;
+      guests.forEach(function (g) {
+        if (!g.fastConn || !g.fastConn.open) anyFallback = true;
+      });
+      var fallbackJson = null;
+      if (anyFallback) {
+        var arr = new Array(len);
+        for (var j = 0; j < len; j++) {
+          var val = float32Arr[j];
+          if (j === 11 || j === 12 || j === 13 || j === 15 || j === 21 || j === 22 || j === 23) {
+            arr[j] = Math.round(val);
+          } else {
+            arr[j] = Math.round(val * 1000) / 1000;
+          }
+        }
+        fallbackJson = { t: 's', id: localId, name: localName, slot: 0, d: arr };
+      }
+      broadcastFastFromHost(txStateBuf, null, fallbackJson);
+    } else if (hostFastConn && hostFastConn.open) {
+      sendFastBuffer(hostFastConn, txStateBuf);
     } else if (hostConn && hostConn.open) {
-      try { hostConn.send({ t: 's', d: arr }); } catch (_) {}
+      var gArr = new Array(len);
+      for (var m = 0; m < len; m++) {
+        var gv = float32Arr[m];
+        if (m === 11 || m === 12 || m === 13 || m === 15 || m === 21 || m === 22 || m === 23) {
+          gArr[m] = Math.round(gv);
+        } else {
+          gArr[m] = Math.round(gv * 1000) / 1000;
+        }
+      }
+      try { hostConn.send({ t: 's', d: gArr }); } catch (_) {}
     }
+  };
+
+  window.__ivmMpSendTraffic = function (count, float32Arr) {
+    if (!connected || !isHost || guests.size === 0) return;
+    var n = Math.max(0, Math.min(MAX_TRAFFIC_SYNC, count | 0));
+    txTrafficSeq = (txTrafficSeq + 1) & 0xffff;
+    txTrafficU8[0] = MSG_TRAFFIC;
+    txTrafficU8[1] = n & 0xff;
+    txTrafficU8[2] = txTrafficSeq & 0xff;
+    txTrafficU8[3] = (txTrafficSeq >>> 8) & 0xff;
+    var floats = n * TRAFFIC_STRIDE;
+    if (floats > 0 && float32Arr) {
+      for (var i = 0; i < floats; i++) txTrafficF32[i] = float32Arr[i];
+    }
+    var byteLen = 4 + floats * 4;
+    var slice = new Uint8Array(txTrafficBuf, 0, byteLen);
+    broadcastFastFromHost(slice, null, null);
   };
 
   window.__ivmMpSendChat = function (text, isQuick) {

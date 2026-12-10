@@ -417,6 +417,11 @@ public final class WebApp implements GameController.Host {
         if (multiplayer != null) multiplayer.notifyLocalMapChanged(mapId);
     }
 
+    @Override
+    public void onHostTrafficEnabledChanged(boolean enabled) {
+        if (multiplayer != null) multiplayer.notifyLocalTrafficEnabled(enabled);
+    }
+
     @JSFunctor interface VoidCallback extends JSObject { void run(); }
     @JSFunctor interface PointerCallback extends JSObject { void run(int id, float x, float y); }
     @JSFunctor interface IntCallback extends JSObject { void run(int id); }

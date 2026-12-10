@@ -130,16 +130,20 @@ public final class WebAudioEngine implements AudioOutput {
         frame.listenerZ = finiteOrZero(listenerZ);
         frame.listenerYaw = finiteOrZero(listenerYaw);
         frame.listenerSpeedKmh = clampFinite(Math.abs(listenerSpeedKmh), 0f, 320f);
-        int count = cars == null ? 0 : Math.min(cars.length, VehicleSoundSynth.MAX_TRAFFIC);
-        frame.trafficCount = count;
-        for (int i = 0; i < count; i++) {
-            Simulation.TrafficCar car = cars[i];
-            frame.trafficX[i] = finiteOrZero(car.x);
-            frame.trafficZ[i] = finiteOrZero(car.z);
-            frame.trafficYaw[i] = finiteOrZero(car.yaw);
-            frame.trafficSpeedKmh[i] = clampFinite(Math.abs(car.speedKmh), 0f, 320f);
-            frame.trafficType[i] = Math.floorMod(car.paintIndex, 3);
+        int activeCount = 0;
+        if (cars != null) {
+            for (int i = 0; i < cars.length && activeCount < VehicleSoundSynth.MAX_TRAFFIC; i++) {
+                Simulation.TrafficCar car = cars[i];
+                if (car == null || !car.active) continue;
+                frame.trafficX[activeCount] = finiteOrZero(car.x);
+                frame.trafficZ[activeCount] = finiteOrZero(car.z);
+                frame.trafficYaw[activeCount] = finiteOrZero(car.yaw);
+                frame.trafficSpeedKmh[activeCount] = clampFinite(Math.abs(car.speedKmh), 0f, 320f);
+                frame.trafficType[activeCount] = Math.floorMod(car.paintIndex, 3);
+                activeCount++;
+            }
         }
+        frame.trafficCount = activeCount;
     }
 
     @Override

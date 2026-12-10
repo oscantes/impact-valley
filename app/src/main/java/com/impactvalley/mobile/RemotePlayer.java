@@ -25,6 +25,7 @@ public final class RemotePlayer {
     public float targetX, targetY, targetZ;
     public float targetVx, targetVy, targetVz;
     public float targetYaw, targetPitch, targetRoll;
+    public float targetYawRate;
     public float targetSteer;
 
     // Visual & vehicle state
@@ -33,6 +34,8 @@ public final class RemotePlayer {
     public int detachedMask;
     public int frontWheelOffsetMm, rearWheelOffsetMm;
     public int frontRideHeightMm, rearRideHeightMm;
+    public int aeroLevel, structureLevel, wheelVisualLevel;
+    public float aeroDamage;
     public float damage;
     public boolean brakeLight;
     public boolean headlights;
@@ -70,6 +73,7 @@ public final class RemotePlayer {
         targetX = targetY = targetZ = 0f;
         targetVx = targetVy = targetVz = 0f;
         targetYaw = targetPitch = targetRoll = 0f;
+        targetYawRate = 0f;
         targetSteer = 0f;
         vehicleType = 0;
         paintIndex = 0;
@@ -78,6 +82,10 @@ public final class RemotePlayer {
         rearWheelOffsetMm = 0;
         frontRideHeightMm = 0;
         rearRideHeightMm = 0;
+        aeroLevel = 0;
+        structureLevel = 0;
+        wheelVisualLevel = 0;
+        aeroDamage = 0f;
         damage = 0f;
         brakeLight = false;
         headlights = false;
@@ -189,6 +197,20 @@ public final class RemotePlayer {
                 nfrontWheelOffsetMm, nrearWheelOffsetMm, 0, 0);
     }
 
+    /**
+     * Packs visual upgrade stages and aero damage into 20 bits (exact in IEEE-754 float,
+     * backward-compatible with legacy turboLevel-only values in bits 0..3).
+     */
+    public static int packVisualUpgrades(int turbo, int aero, int structure,
+                                         int wheelVisual, float aeroDmg) {
+        int t = Math.max(0, Math.min(5, turbo)) & 0xf;
+        int a = Math.max(0, Math.min(5, aero)) & 0xf;
+        int s = Math.max(0, Math.min(5, structure)) & 0xf;
+        int w = Math.max(0, Math.min(5, wheelVisual)) & 0xf;
+        int d = Math.round(Math.max(0f, Math.min(1f, Float.isFinite(aeroDmg) ? aeroDmg : 0f)) * 15f) & 0xf;
+        return t | (a << 4) | (s << 8) | (w << 12) | (d << 16);
+    }
+
     public void applyNetworkState(String peerId, String playerName,
                                   float nx, float ny, float nz,
                                   float nvx, float nvy, float nvz,
@@ -201,9 +223,36 @@ public final class RemotePlayer {
                                   float nrpm, float nthrottle,
                                   float nturboSpool, float ntireSlip,
                                   float nengineTemp, int npackedRegionDamage,
-                                  int nturboLevel, int nimpactSeq,
+                                  int npackedVisualUpgrades, int nimpactSeq,
                                   int nfrontWheelOffsetMm, int nrearWheelOffsetMm,
                                   int nfrontRideHeightMm, int nrearRideHeightMm) {
+        applyNetworkState(peerId, playerName,
+                nx, ny, nz, nvx, nvy, nvz,
+                nyaw, npitch, nroll, nsteer, nspeedKmh,
+                nvehicleType, npaintIndex, ndetachedMask, ndamage,
+                nbrakeLight, nheadlights, nhornActive, nengineRunning,
+                nrpm, nthrottle, nturboSpool, ntireSlip,
+                nengineTemp, npackedRegionDamage, npackedVisualUpgrades, nimpactSeq,
+                nfrontWheelOffsetMm, nrearWheelOffsetMm,
+                nfrontRideHeightMm, nrearRideHeightMm, 0f);
+    }
+
+    public void applyNetworkState(String peerId, String playerName,
+                                  float nx, float ny, float nz,
+                                  float nvx, float nvy, float nvz,
+                                  float nyaw, float npitch, float nroll,
+                                  float nsteer, float nspeedKmh,
+                                  int nvehicleType, int npaintIndex,
+                                  int ndetachedMask, float ndamage,
+                                  boolean nbrakeLight, boolean nheadlights,
+                                  boolean nhornActive, boolean nengineRunning,
+                                  float nrpm, float nthrottle,
+                                  float nturboSpool, float ntireSlip,
+                                  float nengineTemp, int npackedRegionDamage,
+                                  int npackedVisualUpgrades, int nimpactSeq,
+                                  int nfrontWheelOffsetMm, int nrearWheelOffsetMm,
+                                  int nfrontRideHeightMm, int nrearRideHeightMm,
+                                  float nyawRate) {
         boolean firstPacket = !active || !peerId.equals(this.id);
         float prevDamage = this.damage;
         int prevImpactSeq = this.impactSeq;
@@ -219,6 +268,8 @@ public final class RemotePlayer {
         this.targetYaw = nyaw;
         this.targetPitch = npitch;
         this.targetRoll = nroll;
+        this.targetYawRate = Float.isFinite(nyawRate)
+                ? Math.max(-8f, Math.min(8f, nyawRate)) : 0f;
         this.targetSteer = nsteer;
         this.speedKmh = nspeedKmh;
         this.vehicleType = VehicleCatalog.clampId(nvehicleType);
@@ -238,7 +289,11 @@ public final class RemotePlayer {
         this.turboSpool = Math.max(0f, Math.min(1f, Float.isFinite(nturboSpool) ? nturboSpool : 0f));
         this.tireSlip = Math.max(0f, Math.min(1f, Float.isFinite(ntireSlip) ? ntireSlip : 0f));
         this.engineTemp = Math.max(20f, Math.min(160f, Float.isFinite(nengineTemp) ? nengineTemp : 90f));
-        this.turboLevel = Math.max(0, Math.min(5, nturboLevel));
+        this.turboLevel = Math.max(0, Math.min(5, npackedVisualUpgrades & 0xf));
+        this.aeroLevel = Math.max(0, Math.min(5, (npackedVisualUpgrades >>> 4) & 0xf));
+        this.structureLevel = Math.max(0, Math.min(5, (npackedVisualUpgrades >>> 8) & 0xf));
+        this.wheelVisualLevel = Math.max(0, Math.min(5, (npackedVisualUpgrades >>> 12) & 0xf));
+        this.aeroDamage = Math.max(0f, Math.min(1f, ((npackedVisualUpgrades >>> 16) & 0xf) / 15f));
         this.packedRegionDamage = npackedRegionDamage & 0x00ffffff;
         for (int r = 0; r < 6; r++) {
             regionDamage[r] = ((this.packedRegionDamage >>> (r * 4)) & 0xf) / 15f;
@@ -289,14 +344,15 @@ public final class RemotePlayer {
             reset();
             return;
         }
-        // Bounded velocity extrapolation (up to 120 ms) keeps fast cars crisp between 25 Hz packets
-        float extrap = Math.min(timeSincePacket, 0.12f);
+        // Bounded linear + angular velocity extrapolation (up to 100 ms) keeps fast cars crisp between packets
+        float extrap = Math.min(timeSincePacket, 0.10f);
         float goalX = targetX + targetVx * extrap;
         float goalY = targetY + targetVy * extrap;
         float goalZ = targetZ + targetVz * extrap;
+        float goalYaw = wrapAngle(targetYaw + targetYawRate * extrap);
 
-        float posBlend = 1f - (float) Math.exp(-18f * dt);
-        float rotBlend = 1f - (float) Math.exp(-16f * dt);
+        float posBlend = 1f - (float) Math.exp(-24f * dt);
+        float rotBlend = 1f - (float) Math.exp(-22f * dt);
         x += (goalX - x) * posBlend;
         y += (goalY - y) * posBlend;
         z += (goalZ - z) * posBlend;
@@ -304,7 +360,7 @@ public final class RemotePlayer {
         vy += (targetVy - vy) * posBlend;
         vz += (targetVz - vz) * posBlend;
 
-        yaw = wrapAngle(yaw + shortestAngle(yaw, targetYaw) * rotBlend);
+        yaw = wrapAngle(yaw + shortestAngle(yaw, goalYaw) * rotBlend);
         pitch += (targetPitch - pitch) * rotBlend;
         roll += (targetRoll - roll) * rotBlend;
         steer += (targetSteer - steer) * rotBlend;

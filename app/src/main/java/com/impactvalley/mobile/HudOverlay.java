@@ -45,6 +45,7 @@ public final class HudOverlay {
         void onTransmissionModeChanged(int mode);
         void onTirePressureChanged(int axle, int coldPressureKpa);
         void onBrakeBiasChanged(int frontPercent);
+        default void onBrakeForceChanged(int forcePercent) { }
         void onLsdLockChanged(int lockPercent);
         void onArbBalanceChanged(int balancePercent);
         void onMaxSteerAngleChanged(int angleDeg);
@@ -389,6 +390,7 @@ public final class HudOverlay {
     private int frontColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
     private int rearColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
     private int brakeBiasFrontPct = VehicleSetup.STOCK_BRAKE_BIAS_PCT;
+    private int brakeForcePct = VehicleSetup.STOCK_BRAKE_FORCE_PCT;
     private int lsdLockPct = VehicleSetup.STOCK_LSD_LOCK_PCT;
     private int arbBalancePct = VehicleSetup.STOCK_ARB_BALANCE_PCT;
     private int maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
@@ -1022,9 +1024,26 @@ public final class HudOverlay {
                                 int rearRideHeightMm,
                                 boolean absEnabled, boolean tractionControlEnabled,
                                 boolean stabilityControlEnabled) {
+        setVehicleSetup(frontColdPressureKpa, rearColdPressureKpa,
+                brakeBiasFrontPct, VehicleSetup.STOCK_BRAKE_FORCE_PCT,
+                lsdLockPct, arbBalancePct, maxSteerAngleDeg,
+                frontWheelOffsetMm, rearWheelOffsetMm,
+                frontRideHeightMm, rearRideHeightMm,
+                absEnabled, tractionControlEnabled, stabilityControlEnabled);
+    }
+
+    public void setVehicleSetup(int frontColdPressureKpa, int rearColdPressureKpa,
+                                int brakeBiasFrontPct, int brakeForcePct,
+                                int lsdLockPct, int arbBalancePct,
+                                int maxSteerAngleDeg, int frontWheelOffsetMm,
+                                int rearWheelOffsetMm, int frontRideHeightMm,
+                                int rearRideHeightMm,
+                                boolean absEnabled, boolean tractionControlEnabled,
+                                boolean stabilityControlEnabled) {
         this.frontColdPressureKpa = VehicleSetup.normalizePressure(frontColdPressureKpa);
         this.rearColdPressureKpa = VehicleSetup.normalizePressure(rearColdPressureKpa);
         this.brakeBiasFrontPct = VehicleSetup.normalizeBrakeBias(brakeBiasFrontPct);
+        this.brakeForcePct = VehicleSetup.normalizeBrakeForce(brakeForcePct);
         this.lsdLockPct = VehicleSetup.normalizeLsdLock(lsdLockPct);
         this.arbBalancePct = VehicleSetup.normalizeArbBalance(arbBalancePct);
         this.maxSteerAngleDeg = VehicleSetup.normalizeSteerAngle(maxSteerAngleDeg);
@@ -1066,6 +1085,16 @@ public final class HudOverlay {
         menuClick();
         brakeBiasFrontPct = next;
         actions.onBrakeBiasChanged(next);
+        invalidate();
+    }
+
+    private void changeBrakeForce(int stepDirection) {
+        int next = VehicleSetup.normalizeBrakeForce(brakeForcePct
+                + stepDirection * VehicleSetup.BRAKE_FORCE_STEP_PCT);
+        if (next == brakeForcePct) return;
+        menuClick();
+        brakeForcePct = next;
+        actions.onBrakeForceChanged(next);
         invalidate();
     }
 
@@ -1141,6 +1170,7 @@ public final class HudOverlay {
         frontColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
         rearColdPressureKpa = VehicleSetup.STOCK_PRESSURE_KPA;
         brakeBiasFrontPct = VehicleSetup.STOCK_BRAKE_BIAS_PCT;
+        brakeForcePct = VehicleSetup.STOCK_BRAKE_FORCE_PCT;
         lsdLockPct = VehicleSetup.STOCK_LSD_LOCK_PCT;
         arbBalancePct = VehicleSetup.STOCK_ARB_BALANCE_PCT;
         maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
@@ -1872,14 +1902,19 @@ public final class HudOverlay {
                     rearRideHeightMm > VehicleSetup.MIN_RIDE_HEIGHT_MM,
                     rearRideHeightMm < VehicleSetup.MAX_RIDE_HEIGHT_MM);
         } else {
-            drawSetupRow(canvas, 214f, 84f, "BRAKE BIAS",
+            drawSetupRow(canvas, 206f, 70f, "BRAKE BIAS",
                     "Higher = stable understeer · Lower = trail rotation",
                     brakeBiasFrontPct + "% FRONT",
                     brakeBiasFrontPct > VehicleSetup.MIN_BRAKE_BIAS_PCT,
                     brakeBiasFrontPct < VehicleSetup.MAX_BRAKE_BIAS_PCT);
+            drawSetupRow(canvas, 283f, 70f, "BRAKE FORCE",
+                    "Lower = threshold control · Higher = sharper bite",
+                    brakeForcePct + "% FORCE",
+                    brakeForcePct > VehicleSetup.MIN_BRAKE_FORCE_PCT,
+                    brakeForcePct < VehicleSetup.MAX_BRAKE_FORCE_PCT);
             String lsdLabel = lsdLockPct == 0 ? "0% OPEN"
                     : lsdLockPct >= 100 ? "100% LOCKED" : lsdLockPct + "% LSD";
-            drawSetupRow(canvas, 308f, 84f, "LSD LOCK",
+            drawSetupRow(canvas, 360f, 70f, "LSD LOCK",
                     "Open = smooth turn-in · High = drift rear lock",
                     lsdLabel,
                     lsdLockPct > VehicleSetup.MIN_LSD_LOCK_PCT,
@@ -1887,12 +1922,12 @@ public final class HudOverlay {
             String arbLabel = arbBalancePct == 0 ? "NEUTRAL"
                     : arbBalancePct > 0 ? "+" + arbBalancePct + "% FRONT"
                     : "+" + (-arbBalancePct) + "% REAR";
-            drawSetupRow(canvas, 402f, 84f, "ARB BALANCE",
+            drawSetupRow(canvas, 437f, 70f, "ARB BALANCE",
                     "Front = stable understeer · Rear = sharper rotation",
                     arbLabel,
                     arbBalancePct > VehicleSetup.MIN_ARB_BALANCE_PCT,
                     arbBalancePct < VehicleSetup.MAX_ARB_BALANCE_PCT);
-            drawSetupRow(canvas, 496f, 84f, "STEERING ANGLE",
+            drawSetupRow(canvas, 514f, 70f, "STEERING ANGLE",
                     "Lower = calm control · Higher = tighter drift lock",
                     maxSteerAngleDeg + "° LOCK",
                     maxSteerAngleDeg > VehicleSetup.MIN_STEER_ANGLE_DEG,
@@ -1971,7 +2006,7 @@ public final class HudOverlay {
                 face, UiCanvas.ALIGN_LEFT);
         label(canvas, value, 690f, top + height * 0.58f, 21f, CYAN,
                 faceBold, UiCanvas.ALIGN_RIGHT);
-        float pad = height >= 86f ? 14f : 12f;
+        float pad = height >= 86f ? 14f : height >= 78f ? 12f : 9f;
         pill(canvas, 712f, top + pad, 804f, top + height - pad, "−", canDecrease);
         pill(canvas, 818f, top + pad, 910f, top + height - pad, "+", canIncrease);
     }
@@ -3225,12 +3260,21 @@ public final class HudOverlay {
                 WHITE, faceBold, UiCanvas.ALIGN_RIGHT);
         fill(canvas, rightL + 36f, 654f, rightR - 36f, 656f, UiCanvas.argb(80, 144, 171, 181));
         if (multiplayerConnected) {
-            label(canvas, "MULTIPLAYER ROOM ACTIVE", rightL + 36f, 706f, 20f,
-                    ORANGE, faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, "Room traffic toggle is also synced in the", rightL + 36f, 742f, 18f,
-                    MUTED, face, UiCanvas.ALIGN_LEFT);
-            label(canvas, "Multiplayer menu for all connected drivers.", rightL + 36f, 770f, 18f,
-                    MUTED, face, UiCanvas.ALIGN_LEFT);
+            boolean mpGuest;
+            synchronized (simulation) {
+                mpGuest = simulation.multiplayerTrafficGuest;
+            }
+            label(canvas, mpGuest ? "HOST CONTROLS ROOM TRAFFIC" : "SYNCED ROOM AI TRAFFIC",
+                    rightL + 36f, 706f, 20f,
+                    mpGuest ? ORANGE : LIME, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, mpGuest
+                            ? "AI traffic cars are simulated and synced"
+                            : "Spawn, density & pace sync live to all",
+                    rightL + 36f, 742f, 18f, MUTED, face, UiCanvas.ALIGN_LEFT);
+            label(canvas, mpGuest
+                            ? "live from the room host to all drivers."
+                            : "connected drivers in this room.",
+                    rightL + 36f, 770f, 18f, MUTED, face, UiCanvas.ALIGN_LEFT);
         } else {
             label(canvas, "TIP", rightL + 36f, 706f, 20f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
             label(canvas, circuit
@@ -6141,14 +6185,16 @@ public final class HudOverlay {
                 float btnR = contentR - 20f;
                 float modeGap = 10f;
                 float modeW = (btnR - btnL - modeGap * 2f) / 3f;
-                if (in(x, y, 712f, 226f, 804f, 286f)) changeBrakeBias(-1);
-                else if (in(x, y, 818f, 226f, 910f, 286f)) changeBrakeBias(1);
-                else if (in(x, y, 712f, 320f, 804f, 380f)) changeLsdLock(-1);
-                else if (in(x, y, 818f, 320f, 910f, 380f)) changeLsdLock(1);
-                else if (in(x, y, 712f, 414f, 804f, 474f)) changeArbBalance(-1);
-                else if (in(x, y, 818f, 414f, 910f, 474f)) changeArbBalance(1);
-                else if (in(x, y, 712f, 508f, 804f, 568f)) changeMaxSteerAngle(-1);
-                else if (in(x, y, 818f, 508f, 910f, 568f)) changeMaxSteerAngle(1);
+                if (in(x, y, 712f, 215f, 804f, 267f)) changeBrakeBias(-1);
+                else if (in(x, y, 818f, 215f, 910f, 267f)) changeBrakeBias(1);
+                else if (in(x, y, 712f, 292f, 804f, 344f)) changeBrakeForce(-1);
+                else if (in(x, y, 818f, 292f, 910f, 344f)) changeBrakeForce(1);
+                else if (in(x, y, 712f, 369f, 804f, 421f)) changeLsdLock(-1);
+                else if (in(x, y, 818f, 369f, 910f, 421f)) changeLsdLock(1);
+                else if (in(x, y, 712f, 446f, 804f, 498f)) changeArbBalance(-1);
+                else if (in(x, y, 818f, 446f, 910f, 498f)) changeArbBalance(1);
+                else if (in(x, y, 712f, 523f, 804f, 575f)) changeMaxSteerAngle(-1);
+                else if (in(x, y, 818f, 523f, 910f, 575f)) changeMaxSteerAngle(1);
                 else if (in(x, y, btnL, 642f, btnL + modeW, 688f)) {
                     selectTransmissionMode(GearboxModel.MODE_AUTO_DRIVE);
                 } else if (in(x, y, btnL + modeW + modeGap, 642f,
@@ -6817,10 +6863,10 @@ public final class HudOverlay {
                     addMenuTarget(row * 2 + 1, 818f, top + 14f, 910f, top + 74f, 14f, false, false);
                 }
             } else {
-                for (int row = 0; row < 4; row++) {
-                    float top = 214f + row * 94f;
-                    addMenuTarget(20 + row * 2, 712f, top + 12f, 804f, top + 72f, 14f, false, false);
-                    addMenuTarget(20 + row * 2 + 1, 818f, top + 12f, 910f, top + 72f, 14f, false, false);
+                for (int row = 0; row < 5; row++) {
+                    float top = 206f + row * 77f;
+                    addMenuTarget(20 + row * 2, 712f, top + 9f, 804f, top + 61f, 14f, false, false);
+                    addMenuTarget(20 + row * 2 + 1, 818f, top + 9f, 910f, top + 61f, 14f, false, false);
                 }
                 float btnL = contentL + 20f;
                 float btnR = contentR - 20f;
@@ -7314,12 +7360,14 @@ public final class HudOverlay {
             else if (id == 13) changeRideHeight(1, 1);
             else if (id == 20) changeBrakeBias(-1);
             else if (id == 21) changeBrakeBias(1);
-            else if (id == 22) changeLsdLock(-1);
-            else if (id == 23) changeLsdLock(1);
-            else if (id == 24) changeArbBalance(-1);
-            else if (id == 25) changeArbBalance(1);
-            else if (id == 26) changeMaxSteerAngle(-1);
-            else if (id == 27) changeMaxSteerAngle(1);
+            else if (id == 22) changeBrakeForce(-1);
+            else if (id == 23) changeBrakeForce(1);
+            else if (id == 24) changeLsdLock(-1);
+            else if (id == 25) changeLsdLock(1);
+            else if (id == 26) changeArbBalance(-1);
+            else if (id == 27) changeArbBalance(1);
+            else if (id == 28) changeMaxSteerAngle(-1);
+            else if (id == 29) changeMaxSteerAngle(1);
             else if (id >= 30 && id <= 32) {
                 int nextMode = id == 30 ? GearboxModel.MODE_AUTO_DRIVE
                         : id == 31 ? GearboxModel.MODE_AUTO_SPORT

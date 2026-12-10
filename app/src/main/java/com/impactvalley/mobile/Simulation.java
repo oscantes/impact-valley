@@ -358,6 +358,7 @@ public final class Simulation {
         public boolean stabilityControlEnabled = true;
         /** Tunable handling setup values applied from VehicleSetup (persisted across resets). */
         public float brakeBiasFront = 0.75f;
+        public float brakeForce = 1.00f;
         public float lsdLock = 0.40f;
         public float arbBalance = 0.10f;
         public float maxSteerAngleDeg = VehicleSetup.STOCK_STEER_ANGLE_DEG;
@@ -510,6 +511,9 @@ public final class Simulation {
         private float debrisImpactCooldown;
         private float localSpeedFactor = 1f;
         private float circuitS, circuitLaneOffset, circuitTargetLane, circuitPace, circuitPassTimer;
+        private float netTargetX, netTargetY, netTargetZ, netTargetYaw, netTargetPitch, netTargetSpeedKmh;
+        private float netTimeSincePacket;
+        private boolean netSynced;
         private final int route;
         private final float startX, startZ, startYaw;
         private final int startWaypoint;
@@ -697,12 +701,16 @@ public final class Simulation {
     public static final int TRAFFIC_MODE_STANDARD = 0; // Impact Valley: Normal | NGP: Track Day
     public static final int TRAFFIC_MODE_FAST = 1;     // Impact Valley: Fast   | NGP: Race Pace
 
+    public static final int TRAFFIC_NET_STRIDE = 7;
+
     public final Car car = new Car();
     public final WeatherSystem weather = new WeatherSystem(0x51A7E2026L);
     public final LapTimer lapTimer = new LapTimer();
     public final TrafficCar[] trafficCars = makeTrafficCars();
     public final RemotePlayer[] remotePlayers = makeRemotePlayers();
     public boolean multiplayerTrafficSuppressed;
+    public boolean multiplayerTrafficGuest;
+    private final boolean[] trafficSeenScratch = new boolean[32];
     public int trafficDensity = TRAFFIC_DENSITY_NORMAL;
     public int trafficMode = TRAFFIC_MODE_STANDARD;
     private long lastTrafficSeed;
@@ -720,54 +728,9 @@ public final class Simulation {
     public final RemoteBump lastRemoteBump = new RemoteBump();
     private TrafficCar[] audioVehicles;
 
-    /** Returns nearby AI traffic plus any active multiplayer peers for stereo pass-by audio. */
+    /** Returns AI traffic array for stereo pass-by audio (inactive cars are filtered by AudioOutput). */
     public TrafficCar[] audioSnapshotCars() {
-        int activeRemotes = 0;
-        for (RemotePlayer remote : remotePlayers) {
-            if (remote.active) activeRemotes++;
-        }
-        if (activeRemotes == 0) return trafficCars;
-        int limit = VehicleSoundSynth.MAX_TRAFFIC;
-        if (audioVehicles == null) {
-            audioVehicles = new TrafficCar[limit];
-            for (int i = 0; i < limit; i++) {
-                audioVehicles[i] = new TrafficCar(0f, 0f, 0f, 0, 0, i);
-                audioVehicles[i].active = false;
-            }
-        }
-        int cursor = 0;
-        for (RemotePlayer remote : remotePlayers) {
-            if (!remote.active || cursor >= limit) continue;
-            TrafficCar slot = audioVehicles[cursor++];
-            slot.active = true;
-            slot.x = remote.x;
-            slot.y = remote.y;
-            slot.z = remote.z;
-            slot.yaw = remote.yaw;
-            slot.speedKmh = remote.speedKmh;
-            slot.paintIndex = remote.vehicleType;
-        }
-        if (!multiplayerTrafficSuppressed) {
-            for (TrafficCar npc : trafficCars) {
-                if (!npc.active || cursor >= limit) continue;
-                TrafficCar slot = audioVehicles[cursor++];
-                slot.active = true;
-                slot.x = npc.x;
-                slot.y = npc.y;
-                slot.z = npc.z;
-                slot.yaw = npc.yaw;
-                slot.speedKmh = npc.speedKmh;
-                slot.paintIndex = npc.paintIndex;
-            }
-        }
-        while (cursor < limit) {
-            audioVehicles[cursor].active = false;
-            audioVehicles[cursor].x = 99999f;
-            audioVehicles[cursor].z = 99999f;
-            audioVehicles[cursor].speedKmh = 0f;
-            cursor++;
-        }
-        return audioVehicles;
+        return trafficCars;
     }
 
     private static RemotePlayer[] makeRemotePlayers() {
@@ -779,9 +742,158 @@ public final class Simulation {
     public void setMultiplayerTrafficSuppressed(boolean suppressed) {
         this.multiplayerTrafficSuppressed = suppressed;
         if (suppressed) {
-            for (TrafficCar traffic : trafficCars) traffic.active = false;
-        } else {
+            for (TrafficCar traffic : trafficCars) {
+                traffic.active = false;
+                traffic.speedKmh = 0f;
+                traffic.netSynced = false;
+            }
+        } else if (!multiplayerTrafficGuest) {
             applyTrafficConfiguration(lastTrafficSeed);
+        }
+    }
+
+    /** Marks whether this client receives host-authoritative AI traffic in multiplayer. */
+    public void setMultiplayerTrafficGuest(boolean guest) {
+        this.multiplayerTrafficGuest = guest;
+        if (guest) {
+            for (TrafficCar traffic : trafficCars) {
+                traffic.active = false;
+                traffic.speedKmh = 0f;
+                traffic.netSynced = false;
+            }
+        }
+    }
+
+    /** Packs active AI traffic vehicles into a compact 7-float-per-car buffer for host broadcast. */
+    public int packActiveTrafficState(float[] out) {
+        if (multiplayerTrafficSuppressed || out == null) return 0;
+        int maxCars = out.length / TRAFFIC_NET_STRIDE;
+        int count = 0;
+        for (int i = 0; i < trafficCars.length && count < maxCars; i++) {
+            TrafficCar t = trafficCars[i];
+            if (!t.active) continue;
+            int typeEnc = Math.max(0, Math.min(15, t.vehicleTypeOverride + 1));
+            int dmgQ = Math.round(clamp(t.damage, 0f, 1f) * 15f) & 0xf;
+            int meta = (i & 0x1f)
+                    | ((Math.floorMod(t.paintIndex, 32) & 0x1f) << 5)
+                    | ((typeEnc & 0xf) << 10)
+                    | (t.brakeLight ? (1 << 14) : 0)
+                    | (t.racing ? (1 << 15) : 0)
+                    | (dmgQ << 16);
+            int base = count * TRAFFIC_NET_STRIDE;
+            out[base] = meta;
+            out[base + 1] = t.x;
+            out[base + 2] = t.y;
+            out[base + 3] = t.z;
+            out[base + 4] = t.yaw;
+            out[base + 5] = t.pitch;
+            out[base + 6] = t.speedKmh;
+            count++;
+        }
+        return count;
+    }
+
+    /** Applies a host-authoritative AI traffic snapshot on a multiplayer guest. */
+    public void applyRemoteTrafficSnapshot(int count, float[] data) {
+        if (!multiplayerTrafficGuest) return;
+        for (int i = 0; i < trafficCars.length && i < trafficSeenScratch.length; i++) {
+            trafficSeenScratch[i] = false;
+        }
+        if (!multiplayerTrafficSuppressed && data != null && count > 0) {
+            int limit = Math.min(count, data.length / TRAFFIC_NET_STRIDE);
+            for (int c = 0; c < limit; c++) {
+                int base = c * TRAFFIC_NET_STRIDE;
+                int meta = Math.round(data[base]);
+                int idx = meta & 0x1f;
+                if (idx < 0 || idx >= trafficCars.length) continue;
+                TrafficCar t = trafficCars[idx];
+                if (idx < trafficSeenScratch.length) trafficSeenScratch[idx] = true;
+                float nx = data[base + 1];
+                float ny = data[base + 2];
+                float nz = data[base + 3];
+                float nyaw = data[base + 4];
+                float npitch = data[base + 5];
+                float nspeed = data[base + 6];
+                if (!Float.isFinite(nx) || !Float.isFinite(ny) || !Float.isFinite(nz)) continue;
+                boolean first = !t.active || !t.netSynced;
+                t.active = true;
+                t.netSynced = true;
+                t.paintIndex = (meta >>> 5) & 0x1f;
+                t.vehicleTypeOverride = ((meta >>> 10) & 0xf) - 1;
+                t.brakeLight = (meta & (1 << 14)) != 0;
+                t.racing = (meta & (1 << 15)) != 0;
+                t.damage = ((meta >>> 16) & 0xf) / 15f;
+                t.netTargetX = nx;
+                t.netTargetY = ny;
+                t.netTargetZ = nz;
+                t.netTargetYaw = Float.isFinite(nyaw) ? nyaw : 0f;
+                t.netTargetPitch = Float.isFinite(npitch) ? npitch : 0f;
+                t.netTargetSpeedKmh = Float.isFinite(nspeed) ? nspeed : 0f;
+                t.netTimeSincePacket = 0f;
+                float dx = nx - t.x, dy = ny - t.y, dz = nz - t.z;
+                if (first || dx * dx + dy * dy + dz * dz > 225f) {
+                    t.x = nx;
+                    t.y = ny;
+                    t.z = nz;
+                    t.yaw = t.netTargetYaw;
+                    t.pitch = t.netTargetPitch;
+                    t.roll = 0f;
+                    t.speedKmh = t.netTargetSpeedKmh;
+                    float ms = t.speedKmh / 3.6f;
+                    t.vx = (float) Math.sin(t.yaw) * ms;
+                    t.vz = -(float) Math.cos(t.yaw) * ms;
+                    t.renderPrevValid = false;
+                }
+            }
+        }
+        for (int i = 0; i < trafficCars.length; i++) {
+            if (i < trafficSeenScratch.length && trafficSeenScratch[i]) continue;
+            TrafficCar t = trafficCars[i];
+            t.active = false;
+            t.speedKmh = 0f;
+            t.netSynced = false;
+            t.renderPrevValid = false;
+        }
+    }
+
+    private void interpolateRemoteTraffic(float dt) {
+        float posBlend = 1f - (float) Math.exp(-18f * dt);
+        float rotBlend = 1f - (float) Math.exp(-16f * dt);
+        for (TrafficCar t : trafficCars) {
+            if (!t.active) continue;
+            t.netTimeSincePacket += dt;
+            if (t.netTimeSincePacket > 3.5f) {
+                t.active = false;
+                t.speedKmh = 0f;
+                t.netSynced = false;
+                continue;
+            }
+            t.previousX = t.x;
+            t.previousY = t.y;
+            t.previousZ = t.z;
+            t.debrisImpactCooldown = Math.max(0f, t.debrisImpactCooldown - dt);
+            float extrap = Math.min(t.netTimeSincePacket, 0.14f);
+            float targetMs = t.netTargetSpeedKmh / 3.6f;
+            float fwdX = (float) Math.sin(t.netTargetYaw);
+            float fwdZ = -(float) Math.cos(t.netTargetYaw);
+            float goalX = t.netTargetX + fwdX * targetMs * extrap;
+            float goalY = t.netTargetY;
+            float goalZ = t.netTargetZ + fwdZ * targetMs * extrap;
+            t.x += (goalX - t.x) * posBlend;
+            t.y += (goalY - t.y) * posBlend;
+            t.z += (goalZ - t.z) * posBlend;
+            float yawDiff = t.netTargetYaw - t.yaw;
+            while (yawDiff > Math.PI) yawDiff -= (float) (2.0 * Math.PI);
+            while (yawDiff < -Math.PI) yawDiff += (float) (2.0 * Math.PI);
+            t.yaw += yawDiff * rotBlend;
+            t.pitch += (t.netTargetPitch - t.pitch) * rotBlend;
+            t.roll *= (1f - Math.min(1f, dt * 8f));
+            t.speedKmh += (t.netTargetSpeedKmh - t.speedKmh) * posBlend;
+            float curMs = t.speedKmh / 3.6f;
+            t.vx = (float) Math.sin(t.yaw) * curMs;
+            t.vz = -(float) Math.cos(t.yaw) * curMs;
+            t.wheelSpin += (curMs / 0.36f) * dt;
+            collideTraffic(t);
         }
     }
 
@@ -817,8 +929,12 @@ public final class Simulation {
     /** Applies the current traffic density/mode on the active map. */
     public void applyTrafficConfiguration(long seed) {
         if (seed != 0L) lastTrafficSeed = seed;
+        if (multiplayerTrafficGuest) return;
         if (multiplayerTrafficSuppressed || trafficDensity <= TRAFFIC_DENSITY_OFF) {
-            for (TrafficCar traffic : trafficCars) traffic.active = false;
+            for (TrafficCar traffic : trafficCars) {
+                traffic.active = false;
+                traffic.speedKmh = 0f;
+            }
             return;
         }
         if (RoadNetwork.isCircuitMap()) {
@@ -835,6 +951,7 @@ public final class Simulation {
     public float carVx() { return car.vx; }
     public float carVy() { return car.vy; }
     public float carVz() { return car.vz; }
+    public float carYawRate() { return car.yawRate; }
 
     public void stopCarMotion() {
         car.vx = car.vy = car.vz = 0f;
@@ -1539,9 +1656,9 @@ public final class Simulation {
         } else {
             // When braking while already steering, open up speed-sensitive lock
             // gradually instead of hooking the front wheels inward as speed falls.
-            boolean brakingInTurn = brake > 0.12f && Math.abs(steerInput) > 0.12f
+            boolean brakingInTurn = brake > 0.10f && Math.abs(steerInput) > 0.02f
                     && rawSteerLimit > car.smoothedSteerLimit;
-            float limitRate = brakingInTurn ? 2.2f : 9.0f;
+            float limitRate = brakingInTurn ? 1.35f : 9.0f;
             car.smoothedSteerLimit += (rawSteerLimit - car.smoothedSteerLimit)
                     * Math.min(1f, dt * limitRate);
         }
@@ -1652,6 +1769,13 @@ public final class Simulation {
         float rollArm = clamp((rollStyle == VehicleCatalog.STYLE_COUPE ? 0.33f
                 : rollStyle == VehicleCatalog.STYLE_UTILITY ? 0.48f : 0.39f) + avgRideM * 0.50f,
                 0.22f, 0.60f);
+        // Vehicle-specific pitch CG / anti-dive moment arm (low-slung supercars and coupes
+        // transfer far less longitudinal weight off the rear axle than tall SUVs).
+        float basePitchArm = car.vehicleType == 5 ? 0.40f
+                : car.vehicleType == 2 ? 0.44f
+                : car.vehicleType == 4 ? 0.46f
+                : rollStyle == VehicleCatalog.STYLE_UTILITY ? 0.58f : 0.49f;
+        float pitchArm = clamp(basePitchArm + avgRideM * 0.55f, 0.31f, 0.66f);
 
         float cosRoll = (float) Math.cos(car.roll), sinRoll = (float) Math.sin(car.roll);
         float cosPitch = (float) Math.cos(car.pitch), sinPitch = (float) Math.sin(car.pitch);
@@ -1685,6 +1809,12 @@ public final class Simulation {
         }
         float arbBalance = clamp(finite(car.arbBalance), -0.30f, 0.30f);
         float brakeBias = clamp(finite(car.brakeBiasFront), 0.55f, 0.85f);
+        float brakeForceScale = clamp(finite(car.brakeForce), 0.50f, 1.30f);
+        float brakeMassScale = clamp(0.25f + 0.75f * (spec.mass / 1540f), 0.74f, 1.40f);
+        float axleBrakeRefNm = 3000f * brakeMassScale * brakeForceScale;
+        int escWheel = car.stabilityState.intervening ? car.stabilityState.selectedWheel : -1;
+        float escOversteerPull = (escWheel == 0 || escWheel == 1)
+                ? clamp(car.stabilityState.brakeCommandNm[escWheel] / 880f, 0f, 1f) : 0f;
         SuspensionModel.step(car.struts, dt, spec.mass, spec.spring,
                 spec.damper, car.upgradeSuspension, arbBalance);
 
@@ -1793,10 +1923,21 @@ public final class Simulation {
                         ? brakingInput * (0.38f + 0.62f * (float) Math.pow(brakingInput, 0.70))
                         : 0f;
                 // Tunable front/rear hydraulic brake proportioning (stock 75% front / 25% rear)
-                // matches forward weight transfer under hard braking so the unloaded rear stays planted.
-                float brakeBaseNm = i < 2 ? 3350f * brakeBias : 3350f * (1f - brakeBias);
+                // and brake force multiplier, scaled by vehicle mass so lightweight cars don't
+                // apply 3G instant lockup torque. When ESC arrests oversteer while the driver is
+                // already braking hard, relieve pressure on the opposite inside front & rear wheels
+                // so the outside front wheel retains genuine yaw-restoring authority.
+                float brakeBaseNm = i < 2 ? axleBrakeRefNm * brakeBias : axleBrakeRefNm * (1f - brakeBias);
+                float escDriverRelief = 1f;
+                if (escOversteerPull > 0.02f && progressiveBrake > 0.12f) {
+                    if (i == (1 - escWheel)) {
+                        escDriverRelief = 1f - 0.68f * escOversteerPull;
+                    } else if (i >= 2) {
+                        escDriverRelief = 1f - 0.45f * escOversteerPull;
+                    }
+                }
                 float hydraulicCommand = progressiveBrake * brakeBaseNm
-                        * spec.brake * (1f + 0.12f * brakeUpgrade)
+                        * spec.brake * (1f + 0.12f * brakeUpgrade) * escDriverRelief
                         + car.stabilityState.brakeCommandNm[i];
                 float parkingCommand = i >= 2
                         ? handbrake * (car.parkingBrakeLatched && speed < 2f
@@ -1889,7 +2030,7 @@ public final class Simulation {
                 // rightward force in a right turn lifts the right side and
                 // lowers the outside (left) side of the body.
                 rollTorque += rightForce * rollArm;
-                pitchTorque += fwdForce * 0.61f;
+                pitchTorque += fwdForce * pitchArm;
             } else {
                 float wheelDriveTorque = i == 2 ? axleTorque * (.5f - differentialBias) - lsdTorque
                         : i == 3 ? axleTorque * (.5f + differentialBias) + lsdTorque : 0f;
@@ -1897,7 +2038,7 @@ public final class Simulation {
                 float progressiveBrake = brakingInput > 0f
                         ? brakingInput * (0.38f + 0.62f * (float) Math.pow(brakingInput, 0.70))
                         : 0f;
-                float brakeBaseNm = i < 2 ? 3350f * brakeBias : 3350f * (1f - brakeBias);
+                float brakeBaseNm = i < 2 ? axleBrakeRefNm * brakeBias : axleBrakeRefNm * (1f - brakeBias);
                 float hydraulicCommand = progressiveBrake * brakeBaseNm
                         * spec.brake * (1f + .12f * brakeUpgrade)
                         + car.stabilityState.brakeCommandNm[i];
@@ -1976,7 +2117,11 @@ public final class Simulation {
             }
             collideMovableObstaclePairs();
         }
-        if (!multiplayerTrafficSuppressed && trafficDensity > TRAFFIC_DENSITY_OFF) {
+        if (multiplayerTrafficGuest) {
+            if (!multiplayerTrafficSuppressed) {
+                interpolateRemoteTraffic(dt);
+            }
+        } else if (!multiplayerTrafficSuppressed && trafficDensity > TRAFFIC_DENSITY_OFF) {
             for (TrafficCar traffic : trafficCars) {
                 traffic.previousX = traffic.x;
                 traffic.previousY = traffic.y;

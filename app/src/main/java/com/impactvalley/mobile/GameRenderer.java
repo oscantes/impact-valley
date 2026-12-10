@@ -280,6 +280,9 @@ public final class GameRenderer {
         boolean prevValid;
         int vehicleType, paintIndex, detachedMask, packedRegionDamage;
         int frontWheelOffsetMm, rearWheelOffsetMm;
+        int frontRideHeightMm, rearRideHeightMm;
+        int aeroLevel, turboLevel, structureLevel, wheelVisualLevel;
+        float aeroDamage;
         float speedKmh, tireSlip, engineTemp;
         final float[] regionDamage = new float[6];
         float pendingSparkBurst;
@@ -2041,6 +2044,13 @@ public final class GameRenderer {
                 dst.detachedMask = src.detachedMask; dst.damage = src.damage;
                 dst.frontWheelOffsetMm = src.frontWheelOffsetMm;
                 dst.rearWheelOffsetMm = src.rearWheelOffsetMm;
+                dst.frontRideHeightMm = src.frontRideHeightMm;
+                dst.rearRideHeightMm = src.rearRideHeightMm;
+                dst.aeroLevel = clampUpgrade(src.aeroLevel);
+                dst.turboLevel = clampUpgrade(src.turboLevel);
+                dst.structureLevel = clampUpgrade(src.structureLevel);
+                dst.wheelVisualLevel = clampUpgrade(src.wheelVisualLevel);
+                dst.aeroDamage = src.aeroDamage;
                 dst.brakeLight = src.brakeLight; dst.headlights = src.headlights;
                 dst.speedKmh = src.speedKmh; dst.tireSlip = src.tireSlip;
                 dst.engineTemp = src.engineTemp;
@@ -2673,7 +2683,8 @@ public final class GameRenderer {
             } else if (playerUnlitTailLights[peerType] != null) {
                 draw(playerUnlitTailLights[peerType], trafficModel, 1f, 1f, 1f);
             }
-            if (peer.damage > .20f && !hasFlexbody[peerType]) draw(trafficScars[peerType], trafficModel, 1f, 1f, 1f);
+            boolean peerFlex = hasFlexbody[peerType];
+            if (peer.damage > .20f && !peerFlex) draw(trafficScars[peerType], trafficModel, 1f, 1f, 1f);
             if ((peer.detachedMask & (1 << Simulation.PART_FRONT_BUMPER)) == 0 && peer.damage < .88f) {
                 if (playerFrontBumperPaint[peerType] != null)
                     draw(playerFrontBumperPaint[peerType], trafficModel,
@@ -2681,6 +2692,12 @@ public final class GameRenderer {
                             weathered * ((paint >>> 8) & 255) / 255f,
                             weathered * (paint & 255) / 255f);
                 draw(playerFrontBumper[peerType], trafficModel, 1f, 1f, 1f);
+                if (!peerFlex && peer.aeroLevel > 0 && peer.aeroDamage < .88f)
+                    draw(aeroFront[peerType][peer.aeroLevel], trafficModel,
+                            1f - .42f * peer.aeroDamage, 1f - .42f * peer.aeroDamage,
+                            1f - .42f * peer.aeroDamage);
+                if (!peerFlex && peer.turboLevel > 0)
+                    draw(turboFront[peerType][peer.turboLevel], trafficModel, 1f, 1f, 1f);
             }
             if ((peer.detachedMask & (1 << Simulation.PART_REAR_BUMPER)) == 0 && peer.damage < .88f) {
                 if (playerRearBumperPaint[peerType] != null)
@@ -2689,8 +2706,16 @@ public final class GameRenderer {
                             weathered * ((paint >>> 8) & 255) / 255f,
                             weathered * (paint & 255) / 255f);
                 draw(playerRearBumper[peerType], trafficModel, 1f, 1f, 1f);
+                if (!peerFlex && peer.aeroLevel > 0 && peer.aeroDamage < .88f)
+                    draw(aeroRear[peerType][peer.aeroLevel], trafficModel,
+                            1f - .42f * peer.aeroDamage, 1f - .42f * peer.aeroDamage,
+                            1f - .42f * peer.aeroDamage);
+                if (!peerFlex && peer.turboLevel > 0)
+                    draw(turboRear[peerType][peer.turboLevel], trafficModel, 1f, 1f, 1f);
             }
             draw(playerInterior[peerType], trafficModel, 1f, 1f, 1f);
+            if (peer.structureLevel > 0)
+                draw(cabinStructure[peerType][peer.structureLevel], trafficModel, 1f, 1f, 1f);
             System.arraycopy(trafficModel, 0, instrumentModel, 0, 16);
             if (hasFlexbody[peerType]) {
                 VehicleCatalog.Entry pe = VehicleCatalog.get(peerType);
@@ -2727,7 +2752,8 @@ public final class GameRenderer {
                 float baseTrack = flex ? flexbodyWheelTrackX[peerType] : .88f;
                 float offsetM = (i < 2 ? peer.frontWheelOffsetMm : peer.rearWheelOffsetMm) * 0.001f;
                 float wx = Math.max(0.45f, baseTrack + offsetM);
-                float wy = flex ? .36f : .39f;
+                float rideM = (i < 2 ? peer.frontRideHeightMm : peer.rearRideHeightMm) * 0.001f;
+                float wy = clamp((flex ? .36f : .39f) - rideM, 0.20f, 0.56f);
                 float wz = flex ? (i < 2 ? flexbodyFrontWheelZ[peerType] : flexbodyRearWheelZ[peerType])
                         : (i < 2 ? -1.47f : 1.43f);
                 Mat4.translateM(wheelModel, 0, side * wx, wy, wz);
@@ -2738,6 +2764,8 @@ public final class GameRenderer {
                 float spinDeg = wheelVisualDegrees(peer.wheelSpin, peerType);
                 Mat4.rotateM(wheelModel, 0, (flex && side > 0f) ? -spinDeg : spinDeg, 1, 0, 0);
                 draw(playerWheels[peerType], wheelModel, 1f, 1f, 1f);
+                if (!flex && peer.wheelVisualLevel > 0)
+                    draw(wheelUpgradeTrim[peerType][peer.wheelVisualLevel], wheelModel, 1f, 1f, 1f);
             }
         }
     }

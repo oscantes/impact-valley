@@ -47,6 +47,7 @@ public final class GameController implements HudOverlay.Actions {
         default boolean onGamepadQuickChat(int button) { return false; }
         default void onMultiplayerRequested() { }
         default void onHostMapChanged(int mapId) { }
+        default void onHostTrafficEnabledChanged(boolean enabled) { }
     }
 
     private static final float FIXED_STEP = 1f / 60f;
@@ -186,6 +187,8 @@ public final class GameController implements HudOverlay.Actions {
                         VehicleSetup.STOCK_PRESSURE_KPA),
                 preferences.getInt("brake_bias_front_pct",
                         VehicleSetup.STOCK_BRAKE_BIAS_PCT),
+                preferences.getInt("brake_force_pct",
+                        VehicleSetup.STOCK_BRAKE_FORCE_PCT),
                 preferences.getInt("lsd_lock_pct",
                         VehicleSetup.STOCK_LSD_LOCK_PCT),
                 preferences.getInt("arb_balance_pct",
@@ -206,6 +209,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setVehicleSetup(vehicleSetup.frontColdPressureKpa,
                 vehicleSetup.rearColdPressureKpa,
                 vehicleSetup.brakeBiasFrontPct,
+                vehicleSetup.brakeForcePct,
                 vehicleSetup.lsdLockPct,
                 vehicleSetup.arbBalancePct,
                 vehicleSetup.maxSteerAngleDeg,
@@ -342,6 +346,7 @@ public final class GameController implements HudOverlay.Actions {
                         preferences.getInt(key + "front_kpa", VehicleSetup.STOCK_PRESSURE_KPA),
                         preferences.getInt(key + "rear_kpa", VehicleSetup.STOCK_PRESSURE_KPA),
                         preferences.getInt(key + "brake_bias", VehicleSetup.STOCK_BRAKE_BIAS_PCT),
+                        preferences.getInt(key + "brake_force", VehicleSetup.STOCK_BRAKE_FORCE_PCT),
                         preferences.getInt(key + "lsd_lock", VehicleSetup.STOCK_LSD_LOCK_PCT),
                         preferences.getInt(key + "arb_balance", VehicleSetup.STOCK_ARB_BALANCE_PCT),
                         preferences.getInt(key + "max_steer_angle", VehicleSetup.STOCK_STEER_ANGLE_DEG),
@@ -370,6 +375,7 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt(key + "front_kpa", preset.frontPressureKpa);
         preferences.putInt(key + "rear_kpa", preset.rearPressureKpa);
         preferences.putInt(key + "brake_bias", preset.brakeBiasFrontPct);
+        preferences.putInt(key + "brake_force", preset.brakeForcePct);
         preferences.putInt(key + "lsd_lock", preset.lsdLockPct);
         preferences.putInt(key + "arb_balance", preset.arbBalancePct);
         preferences.putInt(key + "max_steer_angle", preset.maxSteerAngleDeg);
@@ -1449,18 +1455,27 @@ public final class GameController implements HudOverlay.Actions {
 
     @Override
     public void onTrafficDensityChanged(int density) {
+        if (multiplayerActive && simulation.multiplayerTrafficGuest) return;
         int clamped = clampInt(density, Simulation.TRAFFIC_DENSITY_OFF, Simulation.TRAFFIC_DENSITY_HEAVY);
         if (RoadNetwork.isCircuitMap()) circuitTrafficDensity = clamped;
         else impactValleyTrafficDensity = clamped;
+        boolean notifyMpTraffic = false;
+        boolean mpTrafficEnabled = clamped > Simulation.TRAFFIC_DENSITY_OFF;
         synchronized (simulation) {
+            if (multiplayerActive && !simulation.multiplayerTrafficGuest) {
+                simulation.multiplayerTrafficSuppressed = !mpTrafficEnabled;
+                notifyMpTraffic = true;
+            }
             int mode = RoadNetwork.isCircuitMap() ? circuitTrafficMode : impactValleyTrafficMode;
             simulation.configureTraffic(clamped, mode, nextTrafficSeed());
         }
+        if (notifyMpTraffic) host.onHostTrafficEnabledChanged(mpTrafficEnabled);
         host.requestOverlayRedraw();
     }
 
     @Override
     public void onTrafficModeChanged(int mode) {
+        if (multiplayerActive && simulation.multiplayerTrafficGuest) return;
         int clamped = mode == Simulation.TRAFFIC_MODE_FAST
                 ? Simulation.TRAFFIC_MODE_FAST : Simulation.TRAFFIC_MODE_STANDARD;
         if (RoadNetwork.isCircuitMap()) circuitTrafficMode = clamped;
@@ -1474,6 +1489,8 @@ public final class GameController implements HudOverlay.Actions {
 
     @Override
     public void onTrafficRespawnRequested() {
+        if (multiplayerActive && simulation.multiplayerTrafficGuest) return;
+        boolean notifyMpTraffic = false;
         synchronized (simulation) {
             int density = RoadNetwork.isCircuitMap() ? circuitTrafficDensity : impactValleyTrafficDensity;
             int mode = RoadNetwork.isCircuitMap() ? circuitTrafficMode : impactValleyTrafficMode;
@@ -1482,8 +1499,13 @@ public final class GameController implements HudOverlay.Actions {
                 if (RoadNetwork.isCircuitMap()) circuitTrafficDensity = density;
                 else impactValleyTrafficDensity = density;
             }
+            if (multiplayerActive && !simulation.multiplayerTrafficGuest) {
+                simulation.multiplayerTrafficSuppressed = false;
+                notifyMpTraffic = true;
+            }
             simulation.configureTraffic(density, mode, nextTrafficSeed());
         }
+        if (notifyMpTraffic) host.onHostTrafficEnabledChanged(true);
         host.requestOverlayRedraw();
     }
 
@@ -1939,6 +1961,17 @@ public final class GameController implements HudOverlay.Actions {
     }
 
     @Override
+    public void onBrakeForceChanged(int forcePercent) {
+        setActivePresetSlot(-1);
+        synchronized (simulation) {
+            int force = vehicleSetup.setBrakeForcePct(forcePercent);
+            vehicleSetup.applyHandling(simulation.car);
+            preferences.putInt("brake_force_pct", force);
+            preferences.flush();
+        }
+    }
+
+    @Override
     public void onLsdLockChanged(int lockPercent) {
         setActivePresetSlot(-1);
         synchronized (simulation) {
@@ -2042,6 +2075,7 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("front_cold_pressure_kpa", vehicleSetup.frontColdPressureKpa);
         preferences.putInt("rear_cold_pressure_kpa", vehicleSetup.rearColdPressureKpa);
         preferences.putInt("brake_bias_front_pct", vehicleSetup.brakeBiasFrontPct);
+        preferences.putInt("brake_force_pct", vehicleSetup.brakeForcePct);
         preferences.putInt("lsd_lock_pct", vehicleSetup.lsdLockPct);
         preferences.putInt("arb_balance_pct", vehicleSetup.arbBalancePct);
         preferences.putInt("max_steer_angle_deg", vehicleSetup.maxSteerAngleDeg);
@@ -2456,6 +2490,7 @@ public final class GameController implements HudOverlay.Actions {
             vehicleSetup.frontColdPressureKpa = preset.frontPressureKpa;
             vehicleSetup.rearColdPressureKpa = preset.rearPressureKpa;
             vehicleSetup.brakeBiasFrontPct = preset.brakeBiasFrontPct;
+            vehicleSetup.brakeForcePct = preset.brakeForcePct;
             vehicleSetup.lsdLockPct = preset.lsdLockPct;
             vehicleSetup.arbBalancePct = preset.arbBalancePct;
             vehicleSetup.maxSteerAngleDeg = preset.maxSteerAngleDeg;
@@ -2479,7 +2514,8 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setPaintIndex(preset.paint);
         overlay.setUpgradeLevels(preset.upgrades);
         overlay.setVehicleSetup(preset.frontPressureKpa, preset.rearPressureKpa,
-                preset.brakeBiasFrontPct, preset.lsdLockPct, preset.arbBalancePct,
+                preset.brakeBiasFrontPct, preset.brakeForcePct,
+                preset.lsdLockPct, preset.arbBalancePct,
                 preset.maxSteerAngleDeg, preset.frontWheelOffsetMm, preset.rearWheelOffsetMm,
                 preset.frontRideHeightMm, preset.rearRideHeightMm,
                 preset.abs, preset.tractionControl, preset.stabilityControl);
@@ -2487,6 +2523,7 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("front_cold_pressure_kpa", preset.frontPressureKpa);
         preferences.putInt("rear_cold_pressure_kpa", preset.rearPressureKpa);
         preferences.putInt("brake_bias_front_pct", preset.brakeBiasFrontPct);
+        preferences.putInt("brake_force_pct", preset.brakeForcePct);
         preferences.putInt("lsd_lock_pct", preset.lsdLockPct);
         preferences.putInt("arb_balance_pct", preset.arbBalancePct);
         preferences.putInt("max_steer_angle_deg", preset.maxSteerAngleDeg);
@@ -2542,6 +2579,7 @@ public final class GameController implements HudOverlay.Actions {
         overlay.setVehicleSetup(vehicleSetup.frontColdPressureKpa,
                 vehicleSetup.rearColdPressureKpa,
                 vehicleSetup.brakeBiasFrontPct,
+                vehicleSetup.brakeForcePct,
                 vehicleSetup.lsdLockPct,
                 vehicleSetup.arbBalancePct,
                 vehicleSetup.maxSteerAngleDeg,
@@ -2571,9 +2609,11 @@ public final class GameController implements HudOverlay.Actions {
     /** Enters a multiplayer room synced to the host's active map with staggered grid spawn. */
     public void enterMultiplayerRoom(int slotIndex, boolean suppressTraffic, int mapId) {
         multiplayerActive = true;
+        boolean isGuest = slotIndex > 0;
         boolean mapChanged = RoadNetwork.activeMap() != mapId;
         selectWorldMap(mapId, false);
         synchronized (simulation) {
+            simulation.setMultiplayerTrafficGuest(isGuest);
             simulation.setMultiplayerTrafficSuppressed(suppressTraffic);
         }
         if (!overlay.isDriving() || mapChanged) {
@@ -2621,6 +2661,7 @@ public final class GameController implements HudOverlay.Actions {
         multiplayerActive = false;
         synchronized (simulation) {
             simulation.clearRemotePlayers();
+            simulation.setMultiplayerTrafficGuest(false);
             simulation.setMultiplayerTrafficSuppressed(false);
         }
     }
@@ -2631,7 +2672,20 @@ public final class GameController implements HudOverlay.Actions {
 
     public void setMultiplayerTrafficSuppressed(boolean suppressed) {
         synchronized (simulation) {
+            if (!suppressed && !simulation.multiplayerTrafficGuest
+                    && simulation.trafficDensity <= Simulation.TRAFFIC_DENSITY_OFF) {
+                simulation.trafficDensity = Simulation.TRAFFIC_DENSITY_NORMAL;
+                if (RoadNetwork.isCircuitMap()) circuitTrafficDensity = Simulation.TRAFFIC_DENSITY_NORMAL;
+                else impactValleyTrafficDensity = Simulation.TRAFFIC_DENSITY_NORMAL;
+            }
             simulation.setMultiplayerTrafficSuppressed(suppressed);
+        }
+        host.requestOverlayRedraw();
+    }
+
+    public void applyRemoteTrafficSnapshot(int count, float[] data) {
+        synchronized (simulation) {
+            simulation.applyRemoteTrafficSnapshot(count, data);
         }
     }
 
@@ -2731,9 +2785,34 @@ public final class GameController implements HudOverlay.Actions {
                                        float rpm, float throttle,
                                        float turboSpool, float tireSlip,
                                        float engineTemp, int packedRegionDamage,
-                                       int turboLevel, int impactSeq,
+                                       int packedVisualUpgrades, int impactSeq,
                                        int frontWheelOffsetMm, int rearWheelOffsetMm,
                                        int frontRideHeightMm, int rearRideHeightMm) {
+        applyRemotePlayerState(slot, peerId, name, x, y, z, vx, vy, vz,
+                yaw, pitch, roll, steer, speedKmh, vehicleType, paintIndex,
+                detachedMask, damage, brakeLight, headlights, hornActive,
+                engineRunning, rpm, throttle, turboSpool, tireSlip,
+                engineTemp, packedRegionDamage, packedVisualUpgrades, impactSeq,
+                frontWheelOffsetMm, rearWheelOffsetMm,
+                frontRideHeightMm, rearRideHeightMm, 0f);
+    }
+
+    public void applyRemotePlayerState(int slot, String peerId, String name,
+                                       float x, float y, float z,
+                                       float vx, float vy, float vz,
+                                       float yaw, float pitch, float roll,
+                                       float steer, float speedKmh,
+                                       int vehicleType, int paintIndex,
+                                       int detachedMask, float damage,
+                                       boolean brakeLight, boolean headlights,
+                                       boolean hornActive, boolean engineRunning,
+                                       float rpm, float throttle,
+                                       float turboSpool, float tireSlip,
+                                       float engineTemp, int packedRegionDamage,
+                                       int packedVisualUpgrades, int impactSeq,
+                                       int frontWheelOffsetMm, int rearWheelOffsetMm,
+                                       int frontRideHeightMm, int rearRideHeightMm,
+                                       float yawRate) {
         if (slot < 0 || slot >= simulation.remotePlayers.length) return;
         synchronized (simulation) {
             simulation.remotePlayers[slot].applyNetworkState(
@@ -2742,9 +2821,9 @@ public final class GameController implements HudOverlay.Actions {
                     vehicleType, paintIndex, detachedMask, damage,
                     brakeLight, headlights, hornActive, engineRunning,
                     rpm, throttle, turboSpool, tireSlip,
-                    engineTemp, packedRegionDamage, turboLevel, impactSeq,
+                    engineTemp, packedRegionDamage, packedVisualUpgrades, impactSeq,
                     frontWheelOffsetMm, rearWheelOffsetMm,
-                    frontRideHeightMm, rearRideHeightMm);
+                    frontRideHeightMm, rearRideHeightMm, yawRate);
         }
     }
 
