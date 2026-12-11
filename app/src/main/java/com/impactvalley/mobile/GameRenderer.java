@@ -155,7 +155,7 @@ public final class GameRenderer {
     private int terrainCenterTileX = Integer.MIN_VALUE, terrainCenterTileZ = Integer.MIN_VALUE;
     private Mesh[] highwayDetailTiles = new Mesh[0];
     private int[] highwayDetailTileZs = new int[0];
-    private Mesh details, body, cockpitBody, windows, trim, interior, wheel, shadow;
+    private Mesh details, worldNightGlow, body, cockpitBody, windows, trim, interior, wheel, shadow;
     private Mesh[] cityChunks = new Mesh[0];
     private final float[][] cityChunkBounds = new float[5][6];
     private Mesh crate, barrel, trafficCone, breakableBarrier;
@@ -634,6 +634,8 @@ public final class GameRenderer {
         loadedMapId = RoadNetwork.activeMap();
         details = (RoadNetwork.isCircuitMap()
                 ? buildNurburgringGpDetails() : buildDetails()).upload(gl, false);
+        worldNightGlow = (RoadNetwork.isCircuitMap()
+                ? buildNurburgringGpNightGlow() : new Builder()).upload(gl, false);
         buildCityChunks();
         Builder[] styleBuilders = {buildBody(), buildPickupBody(), buildCoupeBody()};
         for (int type = 0; type < VCOUNT; type++) {
@@ -1622,8 +1624,8 @@ public final class GameRenderer {
         transformCarPoint(0f, .78f, curCarEntry.bodyRearZ + .05f, taillightOrigin);
         gl.glUniform3f(uTaillightOrigin, taillightOrigin[0],
                 taillightOrigin[1], taillightOrigin[2]);
-        float tailSpill = (headlightLevel > .01f ? .42f * headlightLevel : 0f)
-                + (brakeLight ? .78f : 0f);
+        float tailSpill = (headlightLevel > .01f ? .16f * headlightLevel : 0f)
+                + (brakeLight ? .34f : 0f);
         gl.glUniform1f(uTaillightPower, tailSpill);
         Mat4.setIdentityM(model, 0);
         for (int i = 0; i < terrainTiles.length; i++) {
@@ -1635,6 +1637,16 @@ public final class GameRenderer {
                 draw(detailTile, model, 1f, 1f, 1f);
         }
         draw(details, model, 1f, 1f, 1f);
+        float nightBuildingGlow = clamp((.52f - weatherLight) / .20f, 0f, 1f);
+        if (nightBuildingGlow > .01f && worldNightGlow != null && worldNightGlow.count > 0) {
+            gl.glDepthMask(false);
+            gl.glBlendFunc(GlApi.GL_SRC_ALPHA, GlApi.GL_ONE);
+            gl.glUniform1f(uAlpha, nightBuildingGlow);
+            draw(worldNightGlow, model, 1f, 1f, 1f);
+            gl.glUniform1f(uAlpha, 1f);
+            gl.glBlendFunc(GlApi.GL_SRC_ALPHA, GlApi.GL_ONE_MINUS_SRC_ALPHA);
+            gl.glDepthMask(true);
+        }
         if (!RoadNetwork.isCircuitMap()) {
             drawCityChunks(model, focusX, focusZ, gfx.cityChunkDistance());
         }
@@ -4879,6 +4891,16 @@ public final class GameRenderer {
             }
         }
         draw(details, model, 1f, 1f, 1f);
+        float nightBuildingGlow = clamp((.52f - weatherLight) / .20f, 0f, 1f);
+        if (nightBuildingGlow > .01f && worldNightGlow != null && worldNightGlow.count > 0) {
+            gl.glDepthMask(false);
+            gl.glBlendFunc(GlApi.GL_SRC_ALPHA, GlApi.GL_ONE);
+            gl.glUniform1f(uAlpha, nightBuildingGlow);
+            draw(worldNightGlow, model, 1f, 1f, 1f);
+            gl.glUniform1f(uAlpha, 1f);
+            gl.glBlendFunc(GlApi.GL_SRC_ALPHA, GlApi.GL_ONE_MINUS_SRC_ALPHA);
+            gl.glDepthMask(true);
+        }
         if (!RoadNetwork.isCircuitMap()) {
             drawCityChunks(model, carX, carZ, 520f);
         }
@@ -5108,12 +5130,12 @@ public final class GameRenderer {
             "float tailGlow=0.0;" +
             "if(uTaillightPower>0.0){vec3 fromTail=vPosition-uTaillightOrigin;" +
             "float distTail=length(fromTail);" +
-            "float rearCone=smoothstep(-0.15,0.45,dot(normalize(fromTail),-uHeadlightDirection));" +
-            "tailGlow=rearCone*pow(max(0.0,1.0-distTail/11.5),2.2)*uTaillightPower*(0.72+0.65*road);}" +
+            "float rearCone=smoothstep(0.05,0.58,dot(normalize(fromTail),-uHeadlightDirection));" +
+            "tailGlow=rearCone*pow(max(0.0,1.0-distTail/7.2),2.8)*uTaillightPower*(0.55+0.85*road);}" +
             "vec3 hemi=mix(vec3(0.41,0.44,0.49),vec3(0.54,0.57,0.61),n.y*0.5+0.5);" +
             "vec3 lit=albedo*uLight*(hemi+0.64*diffuse)" +
             "+albedo*vec3(0.96,0.97,1.0)*beam*2.05" +
-            "+(albedo*0.65+vec3(0.35,0.04,0.02))*vec3(1.0,0.09,0.06)*tailGlow*1.35" +
+            "+(albedo*0.85+vec3(0.15,0.02,0.01))*vec3(1.0,0.09,0.06)*tailGlow*0.68" +
             "+vec3(spec*(uLight*0.56+beam))+skyRefl*clearcoat*max(uLight,0.35);" +
             "if(emissive>0.5){if(vGloss>2.2){vec3 emitted=albedo*(vGloss-2.0);" +
             "lit=emitted/(vec3(1.0)+emitted*0.18)*1.18;}" +
@@ -5779,8 +5801,11 @@ public final class GameRenderer {
         highwayDetailsQuality = -1;
         highwayDetailsRadius = -1;
         if (details != null) details.dispose(gl);
+        if (worldNightGlow != null) worldNightGlow.dispose(gl);
         details = (RoadNetwork.isCircuitMap()
                 ? buildNurburgringGpDetails() : buildDetails()).upload(gl, false);
+        worldNightGlow = (RoadNetwork.isCircuitMap()
+                ? buildNurburgringGpNightGlow() : new Builder()).upload(gl, false);
         for (SkidSegment skid : skidSegments) skid.born = -1000f;
         for (Particle particle : particles) particle.life = 0f;
         for (SprayParticle spray : sprayParticles) spray.life = 0f;
@@ -7840,13 +7865,14 @@ public final class GameRenderer {
                 b.orientedBox(lm.x, lm.y + lm.height, lm.z, lm.yaw, lm.length + 1.8f, 2.0f, lm.width, 0xFF1E262E, 0.28f);
                 b.orientedBox(lm.x, lm.y + lm.height + 1.08f, lm.z, lm.yaw, lm.length + 2.0f, 0.36f, lm.width + 0.18f, KERB_RED, 0.22f);
                 b.orientedBox(lm.x, lm.y + lm.height, lm.z + lm.width * 0.5f + 0.08f, lm.yaw, lm.length * 0.72f, 0.65f, 0.08f, WHITE_LINE, 0.15f);
-                // Five F1/GT starting light pods across the bridge
+                // Five F1/GT starting light pods across the bridge + overhead track floodlights
                 for (int pod = -2; pod <= 2; pod++) {
                     b.orientedBox(lm.x + pod * 2.3f, lm.y + lm.height - 1.25f, lm.z + 1.65f,
                             lm.yaw, 0.88f, 0.70f, 0.36f, 0xFF12161A, 0.22f);
                     b.orientedBox(lm.x + pod * 2.3f, lm.y + lm.height - 1.25f, lm.z + 1.85f,
                             lm.yaw, 0.58f, 0.30f, 0.06f, 0xFFFF3A30, 1.9f);
                 }
+                b.orientedBox(lm.x, lm.y + lm.height - 1.04f, lm.z, lm.yaw, lm.length * 0.82f, 0.12f, 0.45f, 0xFFF2F7FF, 2.0f);
             } else if (lm.kind == NurburgringGpTrack.Landmark.DUNLOP_ARCH) {
                 float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
                 float span = lm.length * 0.5f;
@@ -7855,6 +7881,7 @@ public final class GameRenderer {
                 b.orientedBox(lm.x, lm.y + lm.height + 0.9f, lm.z, lm.yaw, lm.length + 2.6f, 2.8f, lm.width, 0xFFE8BE2A, 0.24f);
                 b.orientedBox(lm.x, lm.y + lm.height + 0.9f, lm.z, lm.yaw, lm.length * 0.68f, 1.25f, lm.width + 0.14f, 0xFF1A2026, 0.18f);
                 b.orientedBox(lm.x, lm.y + lm.height + 2.45f, lm.z, lm.yaw, lm.length + 2.8f, 0.30f, lm.width + 0.2f, 0xFF1A2026, 0.25f);
+                b.orientedBox(lm.x, lm.y + lm.height - 0.52f, lm.z, lm.yaw, lm.length * 0.72f, 0.12f, 0.50f, 0xFFFFF0C8, 2.0f);
             } else if (lm.kind == NurburgringGpTrack.Landmark.BILSTEIN_BRIDGE) {
                 float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
                 float span = lm.length * 0.5f;
@@ -7862,6 +7889,7 @@ public final class GameRenderer {
                 b.orientedBox(lm.x + c * span, lm.y + lm.height * 0.5f, lm.z + s * span, lm.yaw, 1.4f, lm.height, lm.width, 0xFF3A444D, 0.38f);
                 b.orientedBox(lm.x, lm.y + lm.height + 0.8f, lm.z, lm.yaw, lm.length + 2.4f, 2.5f, lm.width, 0xFF1856A0, 0.24f);
                 b.orientedBox(lm.x, lm.y + lm.height + 0.8f, lm.z, lm.yaw, lm.length * 0.76f, 0.85f, lm.width + 0.14f, 0xFFEAC226, 0.20f);
+                b.orientedBox(lm.x, lm.y + lm.height - 0.48f, lm.z, lm.yaw, lm.length * 0.72f, 0.12f, 0.50f, 0xFFF2F7FF, 2.0f);
             } else if (lm.kind == NurburgringGpTrack.Landmark.MARSHAL_POST) {
                 float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
                 b.orientedBox(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.yaw, lm.length, lm.height, lm.width, 0xFFEAECE8, 0.14f);
@@ -7875,20 +7903,27 @@ public final class GameRenderer {
             } else if (lm.kind == NurburgringGpTrack.Landmark.PIT_BUILDING) {
                 b.box(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.length, lm.height, lm.width, 0xFFD4D9DC, 0.16f);
                 b.box(lm.x, lm.y + lm.height + 0.45f, lm.z, lm.length + 2.6f, 0.9f, lm.width + 2.4f, 0xFF374149, 0.38f);
-                // Pit-lane overhang canopy above garages
+                // Pit-lane overhang canopy above garages + glowing underside LED pit floodlights
                 b.box(lm.x - lm.length * 0.5f - 2.2f, lm.y + 4.7f, lm.z, 4.6f, 0.42f, lm.width - 2f, 0xFF47525B, 0.35f);
-                // VIP Paddock glass suites on second story
+                b.box(lm.x - lm.length * 0.5f - 2.4f, lm.y + 4.46f, lm.z, 0.65f, 0.08f, lm.width - 6f, 0xFFF4F8FF, 2.0f);
+                // VIP Paddock glass suites on second story (warm night-lit windows)
                 b.box(lm.x - lm.length * 0.5f - 0.12f, lm.y + 7.4f, lm.z, 0.26f, 2.8f, lm.width - 4f, 0xFF23475A, 0.65f);
+                b.box(lm.x - lm.length * 0.5f - 0.20f, lm.y + 7.4f, lm.z, 0.12f, 2.15f, lm.width - 6f, 0xFFFFE5AD, 2.0f);
                 b.box(lm.x - lm.length * 0.5f - 0.18f, lm.y + 10.6f, lm.z, 0.24f, 0.95f, lm.width - 2f, KERB_RED, 0.20f);
                 for (float gz = -lm.width * 0.45f; gz <= lm.width * 0.45f; gz += 12.5f) {
                     b.box(lm.x - lm.length * 0.5f - 0.08f, lm.y + 2.1f, lm.z + gz, 0.18f, 4.1f, 8.6f, 0xFF1C2329, 0.22f);
-                    b.box(lm.x - lm.length * 0.5f - 0.14f, lm.y + 4.25f, lm.z + gz, 0.16f, 0.30f, 8.6f, 0xFFEAECE8, 1.7f);
+                    // Warm lit pit garage interior strip + bright overhead bay lamp
+                    b.box(lm.x - lm.length * 0.5f - 0.15f, lm.y + 2.25f, lm.z + gz, 0.08f, 3.1f, 6.8f, 0xFFFFE6B8, 2.0f);
+                    b.box(lm.x - lm.length * 0.5f - 0.16f, lm.y + 4.25f, lm.z + gz, 0.16f, 0.30f, 8.6f, 0xFFF4F8FF, 2.0f);
                 }
             } else if (lm.kind == NurburgringGpTrack.Landmark.RACE_CONTROL) {
                 b.box(lm.x, lm.y + lm.height * 0.5f, lm.z, lm.length, lm.height, lm.width, 0xFFC5CCD0, 0.18f);
                 b.box(lm.x, lm.y + lm.height * 0.78f, lm.z, lm.length + 0.8f, 4.6f, lm.width + 0.8f, 0xFF1E394B, 0.70f);
+                b.box(lm.x, lm.y + lm.height * 0.78f, lm.z, lm.length + 0.94f, 3.3f, lm.width + 0.94f, 0xFFFFE8B8, 2.0f);
                 b.box(lm.x, lm.y + lm.height * 0.42f, lm.z, lm.length + 0.4f, 2.4f, lm.width + 0.4f, 0xFF264456, 0.62f);
+                b.box(lm.x, lm.y + lm.height * 0.42f, lm.z, lm.length + 0.54f, 1.55f, lm.width + 0.54f, 0xFFFFE2A8, 2.0f);
                 b.box(lm.x, lm.y + lm.height + 0.5f, lm.z, lm.length + 1.8f, 1.0f, lm.width + 1.8f, 0xFF2B343B, 0.38f);
+                b.box(lm.x, lm.y + lm.height + 1.45f, lm.z, 0.45f, 0.45f, 0.45f, 0xFFFF3A30, 2.0f);
             } else if (lm.kind == NurburgringGpTrack.Landmark.GRANDSTAND) {
                 float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
                 // Concrete base concourse + 6 stepped tiers + spectator color blocks + roof columns + canopy
@@ -7909,10 +7944,12 @@ public final class GameRenderer {
                     b.orientedBox(lm.x - c * backOff - s * wz, lm.y + lm.height * 0.5f, lm.z - s * backOff + c * wz,
                             lm.yaw, 0.55f, lm.height, 0.55f, 0xFF424B53, 0.42f);
                 }
-                // Cantilevered steel roof canopy + red motorsport fascia
+                // Cantilevered steel roof canopy + red motorsport fascia + underside stadium LED floodlight strip
                 b.orientedBox(lm.x, lm.y + lm.height, lm.z, lm.yaw, lm.length + 3.2f, 0.62f, lm.width + 2.4f, 0xFFDEE4E8, 0.36f);
                 b.orientedBox(lm.x + c * (lm.length * 0.5f + 1.5f), lm.y + lm.height - 0.2f,
                         lm.z + s * (lm.length * 0.5f + 1.5f), lm.yaw, 0.28f, 0.85f, lm.width + 2.4f, KERB_RED, 0.22f);
+                b.orientedBox(lm.x + c * (lm.length * 0.44f), lm.y + lm.height - 0.38f,
+                        lm.z + s * (lm.length * 0.44f), lm.yaw, 0.55f, 0.14f, lm.width - 2.0f, 0xFFF4F8FF, 2.0f);
             }
         }
 
@@ -7928,6 +7965,47 @@ public final class GameRenderer {
             cone(b, x, y + h * 0.78f, z, h * 0.15f, h * 0.34f, 0xFF3F6C4A, 6);
         }
 
+        return b;
+    }
+
+    /** Additive nighttime stadium floodlight halos & warm ground light pools around GP circuit buildings. */
+    private Builder buildNurburgringGpNightGlow() {
+        Builder b = new Builder();
+        for (NurburgringGpTrack.Landmark lm : NurburgringGpTrack.LANDMARKS) {
+            if (lm.kind == NurburgringGpTrack.Landmark.PIT_BUILDING) {
+                float apronX = lm.x - lm.length * 0.5f - 5.5f;
+                for (float gz = -lm.width * 0.42f; gz <= lm.width * 0.42f; gz += 25f) {
+                    float py = NurburgringGpTrack.terrainHeight(apronX, lm.z + gz) + 0.08f;
+                    // Soft warm light pool on pit lane apron
+                    b.glowDisc(apronX, py, lm.z + gz, 1f, 0f, 0f, 0f, 0f, 1f,
+                            11.5f, 13.5f, 0xFFFFEBC4, 0.22f, 0xFFFFD898, 0.09f, 12, 3.0f);
+                    // Overhead pit canopy floodlight halo
+                    b.glowDisc(lm.x - lm.length * 0.5f - 2.6f, lm.y + 4.42f, lm.z + gz,
+                            0f, 0f, 1f, 0f, 1f, 0f,
+                            5.2f, 2.6f, 0xFFF2F8FF, 0.28f, 0xFFBFD8FF, 0.10f, 10, 3.0f);
+                }
+            } else if (lm.kind == NurburgringGpTrack.Landmark.GANTRY) {
+                float gy = NurburgringGpTrack.terrainHeight(lm.x, lm.z) + 0.09f;
+                b.glowDisc(lm.x, gy, lm.z, 1f, 0f, 0f, 0f, 0f, 1f,
+                        13.0f, 11.0f, 0xFFF2F7FF, 0.20f, 0xFFC8DEFF, 0.08f, 12, 3.0f);
+                b.glowDisc(lm.x, lm.y + lm.height - 1.15f, lm.z,
+                        1f, 0f, 0f, 0f, 1f, 0f,
+                        7.5f, 2.8f, 0xFFF4F8FF, 0.26f, 0xFFBCD8FF, 0.09f, 10, 3.0f);
+            } else if (lm.kind == NurburgringGpTrack.Landmark.GRANDSTAND) {
+                float c = (float) Math.cos(lm.yaw), s = (float) Math.sin(lm.yaw);
+                for (float wz = -lm.width * 0.36f; wz <= lm.width * 0.36f; wz += 28f) {
+                    float lx = lm.x + c * (lm.length * 0.44f) - s * wz;
+                    float lz = lm.z + s * (lm.length * 0.44f) + c * wz;
+                    b.glowDisc(lx, lm.y + lm.height - 0.55f, lz,
+                            -s, 0f, c, 0f, 1f, 0f,
+                            6.5f, 3.2f, 0xFFF2F7FF, 0.26f, 0xFFB8D4FF, 0.09f, 10, 3.0f);
+                }
+            } else if (lm.kind == NurburgringGpTrack.Landmark.RACE_CONTROL) {
+                b.glowDisc(lm.x - lm.length * 0.5f - 0.6f, lm.y + lm.height * 0.78f, lm.z,
+                        0f, 0f, 1f, 0f, 1f, 0f,
+                        6.5f, 4.2f, 0xFFFFE8B8, 0.26f, 0xFFFFCA78, 0.09f, 10, 3.0f);
+            }
+        }
         return b;
     }
 
@@ -8037,7 +8115,7 @@ public final class GameRenderer {
         b.cylinder(0f,4.98f,0f,.13f,.25f,10,0xFF65767B,false,.36f);
         b.box(-.59f,5.10f,0f,1.22f,.12f,.12f,0xFF72868A,.37f);
         b.box(-1.11f,5.04f,0f,.55f,.16f,.37f,0xFF53646A,.44f);
-        b.box(-1.11f,4.945f,0f,.47f,.032f,.32f,0xFFE6E6CE,.49f);
+        b.box(-1.11f,4.945f,0f,.47f,.032f,.32f,0xFFFFF0C8,2.0f);
         return b;
     }
 
