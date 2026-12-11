@@ -10,6 +10,12 @@ public final class TrafficRacingAndRandomnessTest {
         randomizesAppearanceSpeedAndPersonalities();
         racerChallengesFastPlayerAndOvertakesSafely();
         aiRacersDuelEachOtherAndWeaveTraffic();
+        casualTrafficEvadesWrongWayOncomingCar();
+        casualTrafficYieldsPassingLaneToFastApproacher();
+        highwayAiGivesLateralCushionToCloseSideCar();
+        racerDraftsAndSlingshotsPastFastRival();
+        remotePeerAwarenessAndAiDamageSync();
+        circuitAiRespectsSideBySideAndBrakingEnvelope();
         randomizedLongHighwayRunStaysSafeAndVariesRecycledCars();
         System.out.println("Traffic racing and randomness tests passed");
     }
@@ -166,6 +172,175 @@ public final class TrafficRacingAndRandomnessTest {
                 "AI pack racers should reach high race pace: " + peak0 + " / " + peak1);
         check(racer1PassedSlow,
                 "outer-lane AI racer should switch lanes to overtake slow traffic");
+    }
+
+    private static void casualTrafficEvadesWrongWayOncomingCar() {
+        TrafficPlanner planner = new TrafficPlanner(1);
+        planner.configure(0, 3f, 620f, -1, 0, 1);
+        planner.setInitialSpeed(0, 22f);
+
+        float playerX = 3f;
+        float playerZ = 520f;
+        float playerVz = 34f; // Wrong-way head-on toward southbound AI!
+        boolean sawEvade = false;
+        boolean dodged = false;
+        for (int tick = 0; tick < 60 * 3; tick++) {
+            playerZ += playerVz * DT;
+            planner.step(DT, playerX, playerZ, 0f, playerVz);
+            TrafficPlanner.Vehicle v = planner.vehicles[0];
+            if (v.evading) sawEvade = true;
+            if (v.x > 6.2f) dodged = true;
+            if (Math.abs(v.z - playerZ) < 4.5f) {
+                check(Math.abs(v.x - playerX) > 2.2f,
+                        "casual car must dodge clear of a wrong-way oncoming car: x=" + v.x);
+            }
+        }
+        check(sawEvade && dodged,
+                "casual AI should immediately evade a wrong-way oncoming vehicle");
+    }
+
+    private static void casualTrafficYieldsPassingLaneToFastApproacher() {
+        TrafficPlanner planner = new TrafficPlanner(1);
+        planner.configure(0, 8.5f, 700f, -1, 1, 0);
+        planner.setInitialSpeed(0, 18.5f);
+
+        float playerX = 8.5f;
+        float playerZ = 752f;
+        float playerVz = -40f; // Fast player closing rapidly from behind in outer lane
+        boolean yielded = false;
+        for (int tick = 0; tick < 60 * 4; tick++) {
+            playerZ += playerVz * DT;
+            planner.step(DT, playerX, playerZ, 0f, playerVz);
+            if (planner.vehicles[0].x < 5.2f) yielded = true;
+        }
+        check(yielded,
+                "casual car in passing lane should check mirrors and move over for a fast approacher: x="
+                        + planner.vehicles[0].x);
+    }
+
+    private static void highwayAiGivesLateralCushionToCloseSideCar() {
+        TrafficPlanner planner = new TrafficPlanner(1);
+        planner.configure(0, 3f, 700f, -1, 0, 1);
+        planner.setInitialSpeed(0, 21f);
+
+        float playerZ = 700f;
+        for (int tick = 0; tick < 60 * 2; tick++) {
+            playerZ -= 21f * DT;
+            // Player drifting uncomfortably close on the outer flank of inner-lane AI.
+            planner.step(DT, 5.45f, playerZ, -0.8f, -21f);
+        }
+        check(planner.vehicles[0].x < 2.75f && planner.vehicles[0].x >= 1.9f,
+                "AI should nudge smoothly away from a side-by-side car encroaching on its lane: x="
+                        + planner.vehicles[0].x);
+    }
+
+    private static void racerDraftsAndSlingshotsPastFastRival() {
+        TrafficPlanner planner = new TrafficPlanner(2);
+        planner.configure(0, 3f, 1300f, -1, 0, 3);
+        planner.configurePersonality(0, 0, 3, 1.30f, true,
+                TrafficPlanner.paintIndexFor(2, 1));
+        planner.setInitialSpeed(0, 34f);
+
+        planner.configure(1, 3f, 1278f, -1, 0, 3);
+        planner.configurePersonality(1, 0, 3, 1.24f, false,
+                TrafficPlanner.paintIndexFor(0, 2));
+        planner.setInitialSpeed(1, 33f);
+
+        boolean pulledOut = false;
+        boolean overtook = false;
+        for (int tick = 0; tick < 60 * 8; tick++) {
+            float focusZ = planner.vehicles[0].z;
+            planner.step(DT, 40f, focusZ, 0f, 0f);
+            TrafficPlanner.Vehicle racer = planner.vehicles[0];
+            TrafficPlanner.Vehicle rival = planner.vehicles[1];
+            if (racer.x > 6.0f) pulledOut = true;
+            if (racer.z < rival.z - 5f) overtook = true;
+            if (Math.abs(racer.x - rival.x) < 2.1f) {
+                check(Math.abs(racer.z - rival.z) > 4.8f,
+                        "slingshot overtake collided with rival");
+            }
+        }
+        check(pulledOut && overtook,
+                "racer should draft behind a fast rival and slingshot cleanly into the open lane");
+    }
+
+    private static void remotePeerAwarenessAndAiDamageSync() {
+        Simulation sim = new Simulation();
+        // Park local player far from the test collision.
+        sim.car.x = 0f;
+        sim.car.z = 1200f;
+        sim.car.y = Simulation.terrainHeight(0f, 1200f) + 1.075f;
+        for (Simulation.TrafficCar t : sim.trafficCars) t.active = false;
+
+        Simulation.TrafficCar target = sim.trafficCars[0];
+        target.active = true;
+        target.x = 3f;
+        target.z = 1150f;
+        target.y = Simulation.terrainHeight(3f, 1150f) + 1.075f;
+        target.yaw = 0f;
+        target.damage = 0f;
+
+        RemotePlayer peer = sim.remotePlayers[0];
+        peer.applyNetworkState("peer-1", "Guest",
+                3f, target.y, 1153.2f,
+                0f, 0f, -24f,
+                0f, 0f, 0f,
+                0f, 86.4f,
+                0, 1, 0, 0f, false, false);
+
+        for (int tick = 0; tick < 12; tick++) {
+            sim.step(DT, null);
+        }
+        check(target.damage > 0.08f,
+                "host must apply collision damage when a remote multiplayer peer hits an AI car: "
+                        + target.damage);
+
+        float[] packed = new float[26 * Simulation.TRAFFIC_NET_STRIDE];
+        int count = sim.packActiveTrafficState(packed);
+        check(count >= 1, "active damaged AI car should pack for host broadcast");
+        int meta = Math.round(packed[0]);
+        int dmgQ = (meta >>> 16) & 0xf;
+        check(dmgQ > 0, "packed multiplayer traffic metadata must carry synced AI damage");
+    }
+
+    private static void circuitAiRespectsSideBySideAndBrakingEnvelope() {
+        int prevMap = RoadNetwork.activeMap();
+        try {
+            RoadNetwork.setActiveMap(RoadNetwork.MAP_NURBURGRING_GP);
+            Simulation sim = new Simulation();
+            sim.configureTraffic(Simulation.TRAFFIC_DENSITY_NORMAL,
+                    Simulation.TRAFFIC_MODE_FAST, 123456L);
+            // Park player off the racing line on the main straight and run 20 s of race-pace laps.
+            NurburgringGpTrack.Query q = new NurburgringGpTrack.Query();
+            float[] sample = new float[6];
+            NurburgringGpTrack.sampleAlong(120f, 5.2f, sample);
+            sim.car.x = sample[0];
+            sim.car.z = sample[1];
+            sim.car.y = sample[2] + 1.075f;
+            sim.car.yaw = sample[3];
+            int active = 0;
+            for (Simulation.TrafficCar t : sim.trafficCars) if (t.active) active++;
+            check(active >= 6, "circuit race mode should spawn active AI racers: " + active);
+            float maxDamage = 0f;
+            for (int tick = 0; tick < 60 * 20; tick++) {
+                sim.step(DT, null);
+                if (tick % 15 != 0) continue;
+                for (Simulation.TrafficCar t : sim.trafficCars) {
+                    if (!t.active) continue;
+                    check(Float.isFinite(t.x) && Float.isFinite(t.y)
+                                    && Float.isFinite(t.z) && Float.isFinite(t.speedKmh),
+                            "circuit AI must remain finite");
+                    NurburgringGpTrack.query(t.x, t.z, q);
+                    check(q.nearTrack, "circuit AI must stay on track/corridor");
+                    maxDamage = Math.max(maxDamage, t.damage);
+                }
+            }
+            check(maxDamage < 0.25f,
+                    "circuit race AI should brake and overtake cleanly without wrecking: maxDamage="
+                            + maxDamage);
+        } finally {
+            RoadNetwork.setActiveMap(prevMap);
+        }
     }
 
     private static void randomizedLongHighwayRunStaysSafeAndVariesRecycledCars()

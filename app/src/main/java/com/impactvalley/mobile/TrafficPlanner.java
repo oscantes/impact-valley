@@ -33,13 +33,16 @@ public final class TrafficPlanner {
     private static final float FOLLOW_LOOKAHEAD = 220f;
     private static final float MAX_LATERAL_SPEED = 2.7f;
     private static final float RACER_LATERAL_SPEED = 4.1f;
+    private static final float EVASIVE_LATERAL_SPEED = 4.5f;
     private static final float LATERAL_ACCELERATION = 5.2f;
     private static final float RACER_LATERAL_ACCELERATION = 8.4f;
+    private static final float EVASIVE_LATERAL_ACCELERATION = 9.8f;
     private static final float CHANGE_COOLDOWN = 5.4f;
     private static final float FAST_CHANGE_COOLDOWN = 2.8f;
     private static final float RACING_CHANGE_COOLDOWN = 1.7f;
     private static final float MAX_STANDARD_SPEED = 42f;
     private static final float MAX_RACER_SPEED = 50f;
+    private static final int MAX_EXTERNAL_ACTORS = 8;
 
     /** One mutable planner state, synchronized with the vehicle physics proxy. */
     public static final class Vehicle {
@@ -57,6 +60,8 @@ public final class TrafficPlanner {
         public boolean racer;
         /** Live state: true while actively dueling the player or another fast car. */
         public boolean racing;
+        /** Live state: true while actively dodging an urgent threat or wrong-way car. */
+        public boolean evading;
         /** Visual paint/body index synced back to the simulation after dynamic recycles. */
         public int paintIndex;
         public float targetLaneX;
@@ -65,6 +70,8 @@ public final class TrafficPlanner {
         private int defaultPreferredLane, defaultDriverStyle, defaultPaintIndex;
         private float changeCooldown, stuckSeconds;
         private float raceSeconds, raceTargetSpeed;
+        private float evadeSeconds, draftCharge, startleSeconds;
+        private float pacePhase, lateralCushion;
         private int recycleSerial;
 
         private Vehicle() { }
@@ -83,9 +90,16 @@ public final class TrafficPlanner {
     public final Vehicle[] vehicles;
     private final float[] nextX, nextZ, nextVx, nextVz, nextYaw, nextSpeedKmh;
     private final float[] nextTarget, nextCooldown, nextStuck;
-    private final boolean[] nextRacing;
+    private final boolean[] nextRacing, nextEvading;
     private final float[] nextRaceSeconds, nextRaceTarget;
+    private final float[] nextEvadeSeconds, nextDraftCharge, nextStartleSeconds, nextCushion;
+    private final float[] extX = new float[MAX_EXTERNAL_ACTORS];
+    private final float[] extZ = new float[MAX_EXTERNAL_ACTORS];
+    private final float[] extVx = new float[MAX_EXTERNAL_ACTORS];
+    private final float[] extVz = new float[MAX_EXTERNAL_ACTORS];
+    private int extCount;
     private float wetAsphalt;
+    private float plannerClock;
     private long randomSeed;
 
     public TrafficPlanner(int capacity) {
@@ -101,9 +115,30 @@ public final class TrafficPlanner {
         nextCooldown = new float[capacity];
         nextStuck = new float[capacity];
         nextRacing = new boolean[capacity];
+        nextEvading = new boolean[capacity];
         nextRaceSeconds = new float[capacity];
         nextRaceTarget = new float[capacity];
+        nextEvadeSeconds = new float[capacity];
+        nextDraftCharge = new float[capacity];
+        nextStartleSeconds = new float[capacity];
+        nextCushion = new float[capacity];
         for (int i = 0; i < capacity; i++) vehicles[i] = new Vehicle();
+    }
+
+    /** Clears extra non-AI vehicles (such as remote multiplayer peers) before a step. */
+    public void clearExternalActors() {
+        extCount = 0;
+    }
+
+    /** Registers an active external vehicle (e.g., multiplayer peer) for full AI awareness. */
+    public void addExternalActor(float x, float z, float vx, float vz) {
+        if (extCount >= MAX_EXTERNAL_ACTORS) return;
+        if (!Float.isFinite(x) || !Float.isFinite(z)) return;
+        extX[extCount] = x;
+        extZ[extCount] = z;
+        extVx[extCount] = finite(vx, 0f);
+        extVz[extCount] = finite(vz, 0f);
+        extCount++;
     }
 
     /**
@@ -142,8 +177,15 @@ public final class TrafficPlanner {
         v.speedFactor = Float.isFinite(speedFactor) ? clamp(speedFactor, .75f, 1.55f) : 1f;
         v.racer = racer;
         v.racing = false;
+        v.evading = false;
         v.raceSeconds = 0f;
         v.raceTargetSpeed = 0f;
+        v.evadeSeconds = 0f;
+        v.draftCharge = 0f;
+        v.startleSeconds = 0f;
+        v.lateralCushion = 0f;
+        v.pacePhase = (Math.floorMod(index * 17 + paintIndex * 7, 64) / 64f)
+                * (float) (Math.PI * 2.0);
         v.paintIndex = Math.floorMod(paintIndex, 15);
     }
 
@@ -166,6 +208,7 @@ public final class TrafficPlanner {
         v.speedFactor = 1f;
         v.racer = false;
         v.racing = false;
+        v.evading = false;
         v.paintIndex = v.defaultPaintIndex;
         v.x = v.spawnX;
         v.z = v.spawnZ;
@@ -174,10 +217,14 @@ public final class TrafficPlanner {
         v.targetLaneX = targetLaneAt(v, v.z);
         v.changeCooldown = v.stuckSeconds = 0f;
         v.raceSeconds = v.raceTargetSpeed = 0f;
+        v.evadeSeconds = v.draftCharge = v.startleSeconds = v.lateralCushion = 0f;
+        v.pacePhase = (index * 1.13f) % (float) (Math.PI * 2.0);
         v.recycleSerial = 0;
     }
 
     public void resetAll() {
+        plannerClock = 0f;
+        extCount = 0;
         for (int i = 0; i < vehicles.length; i++) reset(i);
     }
 
@@ -254,6 +301,7 @@ public final class TrafficPlanner {
                      float playerVx, float playerVz) {
         if (!(dt > 0f) || !Float.isFinite(dt)) return;
         dt = Math.min(.05f, dt);
+        plannerClock += dt;
         playerX = finite(playerX, 0f);
         playerZ = finite(playerZ, 0f);
         playerVx = finite(playerVx, 0f);
@@ -288,8 +336,13 @@ public final class TrafficPlanner {
             v.changeCooldown = nextCooldown[i];
             v.stuckSeconds = nextStuck[i];
             v.racing = nextRacing[i];
+            v.evading = nextEvading[i];
             v.raceSeconds = nextRaceSeconds[i];
             v.raceTargetSpeed = nextRaceTarget[i];
+            v.evadeSeconds = nextEvadeSeconds[i];
+            v.draftCharge = nextDraftCharge[i];
+            v.startleSeconds = nextStartleSeconds[i];
+            v.lateralCushion = nextCushion[i];
         }
         resolveCloseFollowing();
     }
@@ -304,39 +357,58 @@ public final class TrafficPlanner {
         boolean narrow = Math.abs(v.z) < NARROW_END + 20f;
         float targetX = v.targetLaneX;
         float cooldown = Math.max(0f, v.changeCooldown - dt);
+        float evadeSeconds = Math.max(0f, v.evadeSeconds - dt);
+        float startleSeconds = Math.max(0f, v.startleSeconds - dt);
+        if (randomSeed != 0L && Math.abs(v.vx) > 5.8f) {
+            startleSeconds = Math.max(startleSeconds, 0.55f);
+        }
         boolean fastDriver = v.racer || v.speedFactor > 1.12f;
+        float speed = v.forwardSpeed();
 
-        float baseCruise = cruiseSpeed(v.driverStyle) * v.speedFactor;
+        // Organic pace modulation in dynamic randomized sessions so traffic packs
+        // naturally compress and breathe instead of holding robotic fixed speeds.
+        float paceMod = randomSeed != 0L
+                ? 1f + 0.045f * (float) Math.sin(plannerClock * 0.28f + v.pacePhase)
+                : 1f;
+        float baseCruise = cruiseSpeed(v.driverStyle) * v.speedFactor * paceMod;
         float wetCruiseScale = 1f - .22f * wetAsphalt;
         float maxSpeed = v.racer
                 ? MAX_RACER_SPEED * (1f - .24f * wetAsphalt)
                 : MAX_STANDARD_SPEED;
 
-        // Evaluate racing engagement on open highway for street-racer personalities.
+        // Evaluate racing engagement & slipstream drafting on open highway.
         float raceSeconds = Math.max(0f, v.raceSeconds - dt);
         float raceTarget = v.raceTargetSpeed;
+        float draftCharge = Math.max(0f, v.draftCharge - dt * 0.45f);
+        boolean draftingRival = false;
         if (v.racer && !merging && !narrow && Math.abs(v.z) > MERGE_START + 35f
                 && v.damage < .35f) {
             float dryMaxRace = MAX_RACER_SPEED;
             float candidateRace = 0f;
 
-            // 1. Race the player when driving fast in the same direction on the highway.
-            float playerForward = playerVz * direction;
-            float playerAlong = (playerZ - v.z) * direction;
-            if (playerForward > 20f && Math.abs(playerX) < 12.5f
-                    && playerAlong > -95f && playerAlong < 115f) {
-                if (playerAlong > 10f) {
-                    // Chase down a fast player ahead.
-                    candidateRace = clamp(playerForward + 7.5f,
-                            baseCruise + 5f, dryMaxRace);
-                } else if (playerAlong >= -25f) {
-                    // Door-to-door highway pull.
-                    candidateRace = clamp(playerForward + 4.5f,
-                            baseCruise + 6f, dryMaxRace);
-                } else {
-                    // Stay brisk while ahead so the player can reel us back in.
-                    candidateRace = clamp(playerForward + 1.5f,
-                            baseCruise + 3f, dryMaxRace * .94f);
+            // 1. Race the local player and any active multiplayer peers traveling fast nearby.
+            int actorTotal = 1 + extCount;
+            for (int a = 0; a < actorTotal; a++) {
+                float ax = a == 0 ? playerX : extX[a - 1];
+                float az = a == 0 ? playerZ : extZ[a - 1];
+                float avz = a == 0 ? playerVz : extVz[a - 1];
+                float actorForward = avz * direction;
+                float actorAlong = (az - v.z) * direction;
+                if (actorForward > 20f && Math.abs(ax) < 12.5f
+                        && actorAlong > -95f && actorAlong < 120f) {
+                    float pace;
+                    if (actorAlong > 10f) {
+                        pace = clamp(actorForward + 7.5f, baseCruise + 5f, dryMaxRace);
+                    } else if (actorAlong >= -25f) {
+                        pace = clamp(actorForward + 4.5f, baseCruise + 6f, dryMaxRace);
+                    } else {
+                        pace = clamp(actorForward + 1.5f, baseCruise + 3f, dryMaxRace * .94f);
+                    }
+                    if (pace > candidateRace) candidateRace = pace;
+                    if (actorAlong > 7f && actorAlong < 34f
+                            && Math.abs(ax - v.x) < 2.2f && actorForward > 25f) {
+                        draftingRival = true;
+                    }
                 }
             }
 
@@ -353,6 +425,10 @@ public final class TrafficPlanner {
                         Math.max(baseCruise + 4.5f, other.forwardSpeed() + rivalPush),
                         baseCruise + 4f, dryMaxRace * .95f);
                 if (aiRace > candidateRace) candidateRace = aiRace;
+                if (along > 7f && along < 32f
+                        && Math.abs(other.x - v.x) < 2.2f && other.forwardSpeed() > 26f) {
+                    draftingRival = true;
+                }
             }
 
             if (candidateRace > 0f) {
@@ -361,14 +437,20 @@ public final class TrafficPlanner {
                         ? raceTarget + (candidateRace - raceTarget) * Math.min(1f, dt * 3f)
                         : candidateRace;
             }
+            if (draftingRival) {
+                draftCharge = Math.min(1f, draftCharge + dt * 0.75f);
+            }
         } else {
             raceSeconds = 0f;
+            draftCharge = 0f;
         }
         boolean racing = v.racer && raceSeconds > 0f;
         if (!racing) raceTarget = 0f;
 
-        float cruise = racing ? Math.max(baseCruise, raceTarget) : baseCruise;
+        float draftSpeedBonus = racing ? draftCharge * 3.0f : 0f;
+        float cruise = racing ? Math.max(baseCruise, raceTarget) + draftSpeedBonus : baseCruise;
         cruise *= (1f - .57f * v.damage);
+        if (startleSeconds > 0f) cruise *= 0.72f;
         if (Math.abs(v.z) < MERGE_START + 40f) {
             float narrowCap = fastDriver && !merging && Math.abs(v.x - innerX) < 1.5f
                     ? 24f : 19f;
@@ -378,6 +460,16 @@ public final class TrafficPlanner {
 
         float lateralSpeedLimit = v.racer ? RACER_LATERAL_SPEED : MAX_LATERAL_SPEED;
         float lateralAccel = v.racer ? RACER_LATERAL_ACCELERATION : LATERAL_ACCELERATION;
+
+        float currentLaneX = Math.abs(targetX - innerX) <= Math.abs(targetX - outerX)
+                ? innerX : outerX;
+        float otherLaneX = currentLaneX == innerX ? outerX : innerX;
+
+        // Proactive surround awareness: detect wrong-way missiles, sudden stops,
+        // or sideways cut-ins in our current lane so AI evades immediately.
+        boolean urgentThreat = !merging && !narrow
+                && detectUrgentThreat(v, currentLaneX, playerX, playerZ, playerVx, playerVz);
+        boolean evadingNow = evadeSeconds > 0f;
 
         // A 65 m approach gives an outer-lane car time to cross 5.5 m without
         // snapping sideways at the narrowing road. If blocked, it brakes and
@@ -389,61 +481,124 @@ public final class TrafficPlanner {
             } else if (Math.abs(v.x - innerX) < 2.8f) {
                 targetX = innerX;
             }
-        } else if (Math.abs(v.z) > MERGE_START + 22f && cooldown <= 0f) {
-            if (fastDriver) {
-                float currentLaneX = Math.abs(targetX - innerX) <= Math.abs(targetX - outerX)
+        } else if (Math.abs(v.z) > MERGE_START + 22f) {
+            // Mid-lane-change abort: if a fast hazard suddenly occupies our destination
+            // lane while we are still crossing, abort cleanly back to the origin lane.
+            if (Math.abs(v.x - targetX) > 1.35f) {
+                float originLaneX = Math.abs(v.x - innerX) < Math.abs(v.x - outerX)
                         ? innerX : outerX;
-                float otherLaneX = currentLaneX == innerX ? outerX : innerX;
-                float currentLeader = forwardGap(v, currentLaneX, playerX, playerZ);
-                float currentLeadSpeed = forwardLeadSpeed(v, currentLaneX,
-                        playerX, playerZ, playerVz, cruise);
-                float otherLeader = forwardGap(v, otherLaneX, playerX, playerZ);
-                float otherLeadSpeed = forwardLeadSpeed(v, otherLaneX,
-                        playerX, playerZ, playerVz, cruise);
-                float triggerGap = racing ? 85f : 65f;
-                float behindMargin = racing ? 14f : 16f;
-                float aheadMargin = racing ? 22f : 26f;
-                boolean blocked = currentLeader < triggerGap
-                        && (currentLeadSpeed < cruise - 1.8f || (racing && currentLeader < 52f));
-                boolean otherBetter = otherLeader > currentLeader + 14f
-                        || (otherLeader > 34f && otherLeadSpeed > currentLeadSpeed + 3.0f);
-                if (blocked && otherBetter
-                        && laneOpen(v, otherLaneX, playerX, playerZ, playerVx, playerVz,
-                        behindMargin, aheadMargin, lateralSpeedLimit)) {
-                    targetX = otherLaneX;
-                    cooldown = racing ? RACING_CHANGE_COOLDOWN : FAST_CHANGE_COOLDOWN;
-                } else if (!racing && v.preferredLane == 1 && currentLaneX == innerX
-                        && otherLeader > 55f
-                        && laneOpen(v, outerX, playerX, playerZ, playerVx, playerVz,
-                        16f, 25f, lateralSpeedLimit)) {
-                    targetX = outerX;
-                    cooldown = FAST_CHANGE_COOLDOWN;
+                if (originLaneX != targetX
+                        && !laneOpen(v, targetX, playerX, playerZ, playerVx, playerVz,
+                        12f, 18f, EVASIVE_LATERAL_SPEED)
+                        && laneOpen(v, originLaneX, playerX, playerZ, playerVx, playerVz,
+                        10f, 16f, EVASIVE_LATERAL_SPEED)) {
+                    targetX = originLaneX;
+                    evadeSeconds = 1.2f;
+                    evadingNow = true;
+                    cooldown = Math.min(cooldown, 1.4f);
                 }
-            } else {
-                boolean outerWanted = v.preferredLane == 1;
-                float currentLeader = forwardGap(v, v.x, playerX, playerZ);
-                if (!outerWanted && Math.abs(targetX - innerX) < .5f
-                        && currentLeader < 42f
-                        && laneOpen(v, outerX, playerX, playerZ, playerVx, playerVz,
-                        17f, 28f, lateralSpeedLimit)) {
-                    targetX = outerX;
-                    cooldown = CHANGE_COOLDOWN;
-                } else if (outerWanted && Math.abs(targetX - outerX) > .5f
-                        && laneOpen(v, outerX, playerX, playerZ, playerVx, playerVz,
-                        16f, 25f, lateralSpeedLimit)) {
-                    targetX = outerX;
-                    cooldown = CHANGE_COOLDOWN;
-                } else if (!outerWanted && Math.abs(targetX - outerX) < .5f
-                        && currentLeader > 65f
-                        && laneOpen(v, innerX, playerX, playerZ, playerVx, playerVz,
-                        16f, 26f, lateralSpeedLimit)) {
-                    targetX = innerX;
-                    cooldown = CHANGE_COOLDOWN;
+            } else if (urgentThreat) {
+                // Emergency evasion overrides normal lane-change cooldown.
+                if (laneOpen(v, otherLaneX, playerX, playerZ, playerVx, playerVz,
+                        11f, 20f, EVASIVE_LATERAL_SPEED)) {
+                    targetX = otherLaneX;
+                    evadeSeconds = 1.6f;
+                    evadingNow = true;
+                    cooldown = v.racer ? 1.4f : 2.2f;
+                } else {
+                    evadeSeconds = 0.8f;
+                    evadingNow = true;
+                }
+            } else if (cooldown <= 0f) {
+                float currentGap = forwardGap(v, currentLaneX, playerX, playerZ);
+                float currentEff = laneEffectiveSpeed(v, currentLaneX,
+                        playerX, playerZ, playerVz, cruise);
+                float otherGap = forwardGap(v, otherLaneX, playerX, playerZ);
+                float otherEff = laneEffectiveSpeed(v, otherLaneX,
+                        playerX, playerZ, playerVz, cruise);
+
+                if (fastDriver) {
+                    float triggerGap = racing ? 88f : 68f;
+                    float behindMargin = racing ? 14f : 16f;
+                    float aheadMargin = racing ? 22f : 26f;
+                    boolean slingshot = racing && draftCharge > 0.35f && currentGap < 34f;
+                    boolean blocked = slingshot
+                            || (currentGap < triggerGap
+                            && (currentEff < cruise - 1.6f || (racing && currentGap < 52f)));
+                    boolean otherBetter = otherEff > currentEff + 2.2f
+                            || (otherGap > currentGap + 15f && otherEff >= currentEff - 0.5f);
+                    if (blocked && otherBetter
+                            && laneOpen(v, otherLaneX, playerX, playerZ, playerVx, playerVz,
+                            behindMargin, aheadMargin, lateralSpeedLimit)) {
+                        targetX = otherLaneX;
+                        cooldown = racing ? RACING_CHANGE_COOLDOWN : FAST_CHANGE_COOLDOWN;
+                    } else if (!racing && v.preferredLane == 1 && currentLaneX == innerX
+                            && otherGap > 55f && otherEff >= currentEff - 0.5f
+                            && laneOpen(v, outerX, playerX, playerZ, playerVx, playerVz,
+                            16f, 25f, lateralSpeedLimit)) {
+                        targetX = outerX;
+                        cooldown = FAST_CHANGE_COOLDOWN;
+                    }
+                } else {
+                    boolean outerWanted = v.preferredLane == 1;
+                    float currentLeader = forwardGap(v, v.x, playerX, playerZ);
+                    // Mirror awareness: yield to a much faster vehicle closing from behind
+                    // when we have clear road ahead and good wet-weather grip.
+                    boolean fastBehind = v.damage < 0.45f && wetAsphalt < 0.70f
+                            && currentLeader > 55f
+                            && fastApproacherBehind(v, currentLaneX, playerX, playerZ, playerVz);
+                    boolean stalledAhead = wetAsphalt < 0.65f
+                            && currentLeader < 115f && currentEff < 4.0f;
+
+                    if (fastBehind && otherGap > 48f && otherEff >= speed - 2.0f
+                            && laneOpen(v, otherLaneX, playerX, playerZ, playerVx, playerVz,
+                            16f, 26f, lateralSpeedLimit)) {
+                        targetX = otherLaneX;
+                        cooldown = CHANGE_COOLDOWN;
+                    } else if (stalledAhead && otherEff > currentEff + 5.0f
+                            && otherGap > currentLeader + 16f
+                            && laneOpen(v, otherLaneX, playerX, playerZ, playerVx, playerVz,
+                            16f, 26f, lateralSpeedLimit)) {
+                        // Anticipate a wreck or stalled queue well before getting trapped.
+                        targetX = otherLaneX;
+                        cooldown = CHANGE_COOLDOWN * 0.75f;
+                    } else if (!outerWanted && Math.abs(targetX - innerX) < .5f
+                            && currentLeader < 42f
+                            && otherEff >= currentEff + 1.5f
+                            && laneOpen(v, outerX, playerX, playerZ, playerVx, playerVz,
+                            17f, 28f, lateralSpeedLimit)) {
+                        targetX = outerX;
+                        cooldown = CHANGE_COOLDOWN;
+                    } else if (outerWanted && Math.abs(targetX - outerX) > .5f
+                            && !fastBehind
+                            && laneOpen(v, outerX, playerX, playerZ, playerVx, playerVz,
+                            16f, 25f, lateralSpeedLimit)) {
+                        targetX = outerX;
+                        cooldown = CHANGE_COOLDOWN;
+                    } else if (!outerWanted && Math.abs(targetX - outerX) < .5f
+                            && currentLeader > 65f
+                            && laneOpen(v, innerX, playerX, playerZ, playerVx, playerVz,
+                            16f, 26f, lateralSpeedLimit)) {
+                        targetX = innerX;
+                        cooldown = CHANGE_COOLDOWN;
+                    }
                 }
             }
         }
 
-        float speed = v.forwardSpeed();
+        if (evadingNow) {
+            lateralSpeedLimit = Math.max(lateralSpeedLimit, EVASIVE_LATERAL_SPEED);
+            lateralAccel = Math.max(lateralAccel, EVASIVE_LATERAL_ACCELERATION);
+        }
+
+        // Live side-by-side blind-spot cushion: subtly give room when a vehicle
+        // drifts uncomfortably close alongside our flank.
+        float desiredCushion = (!merging && !narrow)
+                ? computeLateralCushion(v, targetX, playerX, playerZ, playerVx)
+                : 0f;
+        float cushion = v.lateralCushion
+                + (desiredCushion - v.lateralCushion) * Math.min(1f, dt * 6.5f);
+
         float gap = Float.POSITIVE_INFINITY;
         float leadSpeed = cruise;
         float activeLaneX = v.x;
@@ -461,13 +616,21 @@ public final class TrafficPlanner {
                 leadSpeed = other.forwardSpeed();
             }
         }
-        float playerAlong = (playerZ - v.z) * direction;
-        if (playerAlong > 0f && playerAlong < FOLLOW_LOOKAHEAD
-                && (Math.abs(playerX - activeLaneX) < HALF_WIDTH + 1.3f
-                || Math.abs(playerX - targetX) < HALF_WIDTH + 1.3f)
-                && playerAlong < gap) {
-            gap = playerAlong;
-            leadSpeed = Math.max(0f, playerVz * direction);
+        int actorTotal = 1 + extCount;
+        for (int a = 0; a < actorTotal; a++) {
+            float ax = a == 0 ? playerX : extX[a - 1];
+            float az = a == 0 ? playerZ : extZ[a - 1];
+            float avz = a == 0 ? playerVz : extVz[a - 1];
+            float actorAlong = (az - v.z) * direction;
+            if (actorAlong > 0f && actorAlong < FOLLOW_LOOKAHEAD
+                    && (Math.abs(ax - activeLaneX) < HALF_WIDTH + 1.3f
+                    || Math.abs(ax - targetX) < HALF_WIDTH + 1.3f)
+                    && actorAlong < gap) {
+                gap = actorAlong;
+                // Preserve negative speed for oncoming wrong-way actors so emergency
+                // braking calculates the true head-on closing speed.
+                leadSpeed = avz * direction;
+            }
         }
 
         float headway = v.racer
@@ -478,8 +641,13 @@ public final class TrafficPlanner {
         if (gap < FOLLOW_LOOKAHEAD) {
             // Feed-forward leader speed with proportional gap recovery. A
             // faster follower begins slowing before a hard emergency stop.
+            float effectiveLead = Math.max(0f, leadSpeed);
             float followingSpeed = Math.max(0f,
-                    leadSpeed + (gap - desiredGap) * .46f);
+                    effectiveLead + (gap - desiredGap) * .46f);
+            if (leadSpeed < -3f) {
+                // Oncoming wrong-way car in our lane: brake hard immediately.
+                followingSpeed = 0f;
+            }
             cruise = Math.min(cruise, followingSpeed);
         }
         if (merging && Math.abs(v.x - innerX) > 2.8f) {
@@ -503,21 +671,25 @@ public final class TrafficPlanner {
             braking = Math.min(emergencyBrake,
                     Math.max(comfortBrake, neededBrake * 1.16f));
         }
-        if (gap < MIN_GAP + 3f) braking = emergencyBrake;
+        if (gap < MIN_GAP + 3f || (urgentThreat && Math.abs(targetX - currentLaneX) < .5f)) {
+            braking = emergencyBrake;
+        }
+        float draftAccelMul = racing ? (1f + 0.14f * draftCharge) : 1f;
         float acceleration = v.racer
-                ? (racing ? RACING_ACCELERATION : RACER_ACCELERATION) * (1f - .16f * wetAsphalt)
+                ? (racing ? RACING_ACCELERATION : RACER_ACCELERATION) * draftAccelMul * (1f - .16f * wetAsphalt)
                 : fastDriver ? FAST_ACCELERATION * (1f - .14f * wetAsphalt)
                 : MAX_ACCELERATION;
         float newSpeed = clamp(speed + clamp(cruise - speed,
-                -braking * dt, acceleration * dt), 0f, maxSpeed);
-        float lateralGain = v.racer ? 1.65f : 1.25f;
-        float desiredVx = clamp((targetX - v.x) * lateralGain,
+                -braking * dt, acceleration * dt), 0f, maxSpeed + draftSpeedBonus);
+        float minLaneBound = direction < 0 ? 1.9f : -9.0f;
+        float maxLaneBound = direction < 0 ? 9.0f : -1.9f;
+        float steeredTargetX = clamp(targetX + cushion, minLaneBound, maxLaneBound);
+        float lateralGain = evadingNow ? 2.15f : v.racer ? 1.65f : 1.25f;
+        float desiredVx = clamp((steeredTargetX - v.x) * lateralGain,
                 -lateralSpeedLimit, lateralSpeedLimit);
         float newVx = v.vx + clamp(desiredVx - v.vx,
                 -lateralAccel * dt, lateralAccel * dt);
-        float newX = clamp(v.x + newVx * dt,
-                direction < 0 ? 1.9f : -9.0f,
-                direction < 0 ? 9.0f : -1.9f);
+        float newX = clamp(v.x + newVx * dt, minLaneBound, maxLaneBound);
         if (newX != v.x + newVx * dt) newVx = 0f;
         float newVz = direction * newSpeed;
         float newZ = v.z + newVz * dt;
@@ -533,8 +705,147 @@ public final class TrafficPlanner {
         nextStuck[index] = newSpeed < .8f && gap > 25f
                 ? v.stuckSeconds + dt : 0f;
         nextRacing[index] = racing;
+        nextEvading[index] = evadingNow;
         nextRaceSeconds[index] = raceSeconds;
         nextRaceTarget[index] = raceTarget;
+        nextEvadeSeconds[index] = evadeSeconds;
+        nextDraftCharge[index] = draftCharge;
+        nextStartleSeconds[index] = startleSeconds;
+        nextCushion[index] = cushion;
+    }
+
+    /** Detects oncoming wrong-way cars, fast-closing wrecks, or sudden cut-ins ahead in our lane. */
+    private boolean detectUrgentThreat(Vehicle v, float laneX,
+                                       float playerX, float playerZ,
+                                       float playerVx, float playerVz) {
+        float speed = v.forwardSpeed();
+        int direction = v.direction;
+        int actorTotal = 1 + extCount;
+        for (int a = 0; a < actorTotal; a++) {
+            float ax = a == 0 ? playerX : extX[a - 1];
+            float az = a == 0 ? playerZ : extZ[a - 1];
+            float avx = a == 0 ? playerVx : extVx[a - 1];
+            float avz = a == 0 ? playerVz : extVz[a - 1];
+            float along = (az - v.z) * direction;
+            if (along <= 3f || along > 140f) continue;
+            float actorFwd = avz * direction;
+            float closing = speed - actorFwd;
+            float futureT = closing > 1f ? clamp(along / closing, 0.2f, 2.2f) : 1.0f;
+            float futureX = ax + avx * futureT;
+            boolean inOrEntering = Math.abs(ax - laneX) < 2.55f
+                    || Math.abs(futureX - laneX) < 2.35f
+                    || (ax - laneX) * (futureX - laneX) <= 0f;
+            if (!inOrEntering) continue;
+            if (actorFwd < -4f && closing > 8f && along / closing < 3.4f) return true;
+            if (closing > 14f && along / closing < 2.5f) return true;
+            if (Math.abs(avx) > 2.4f && along < 52f && Math.abs(futureX - laneX) < 2.2f) return true;
+        }
+        for (Vehicle other : vehicles) {
+            if (other == v || !other.active || other.direction != direction) continue;
+            float along = (other.z - v.z) * direction;
+            if (along <= 3f || along > 95f) continue;
+            if (Math.abs(other.x - laneX) > 2.55f) continue;
+            float closing = speed - other.forwardSpeed();
+            if (wetAsphalt < 0.6f && closing > 14f && along / closing < 2.0f) return true;
+            if (other.forwardSpeed() < 2.5f && along < 48f && closing > 5f) return true;
+        }
+        return false;
+    }
+
+    /** Checks rear mirrors for a much faster vehicle closing rapidly in the same lane. */
+    private boolean fastApproacherBehind(Vehicle v, float laneX,
+                                         float playerX, float playerZ, float playerVz) {
+        float speed = v.forwardSpeed();
+        int direction = v.direction;
+        int actorTotal = 1 + extCount;
+        for (int a = 0; a < actorTotal; a++) {
+            float ax = a == 0 ? playerX : extX[a - 1];
+            float az = a == 0 ? playerZ : extZ[a - 1];
+            float avz = a == 0 ? playerVz : extVz[a - 1];
+            if (Math.abs(ax - laneX) > 2.5f) continue;
+            float along = (az - v.z) * direction;
+            if (along >= -10f || along < -82f) continue;
+            float closing = avz * direction - speed;
+            if (closing > 6.5f && (-along) / closing < 4.8f) return true;
+        }
+        for (Vehicle other : vehicles) {
+            if (other == v || !other.active || other.direction != direction) continue;
+            if (Math.abs(other.x - laneX) > 2.5f) continue;
+            float along = (other.z - v.z) * direction;
+            if (along >= -10f || along < -78f) continue;
+            float closing = other.forwardSpeed() - speed;
+            if ((other.racer || closing > 7.5f) && closing > 5.5f && (-along) / closing < 4.6f)
+                return true;
+        }
+        return false;
+    }
+
+    /** Multi-car effective throughput speed in a lane over the next 135 m. */
+    private float laneEffectiveSpeed(Vehicle vehicle, float laneX,
+                                     float playerX, float playerZ, float playerVz,
+                                     float desiredCruise) {
+        float best = desiredCruise;
+        int direction = vehicle.direction;
+        int actorTotal = 1 + extCount;
+        for (int a = 0; a < actorTotal; a++) {
+            float ax = a == 0 ? playerX : extX[a - 1];
+            float az = a == 0 ? playerZ : extZ[a - 1];
+            float avz = a == 0 ? playerVz : extVz[a - 1];
+            if (Math.abs(ax - laneX) >= 2.6f) continue;
+            float along = (az - vehicle.z) * direction;
+            if (along <= 0f || along > 135f) continue;
+            float fwd = avz * direction;
+            if (fwd < -3f) return 0f; // Wrong-way hazard blocks this lane.
+            float eff = Math.max(0f, fwd) + Math.max(0f, along - 26f) * 0.13f;
+            if (eff < best) best = eff;
+        }
+        for (Vehicle other : vehicles) {
+            if (other == vehicle || !other.active
+                    || other.direction != direction
+                    || Math.abs(other.x - laneX) >= 2.7f) continue;
+            float along = (other.z - vehicle.z) * direction;
+            if (along <= 0f || along > 135f) continue;
+            float eff = other.forwardSpeed() + Math.max(0f, along - 26f) * 0.13f;
+            if (other.damage > .38f) eff *= 0.85f;
+            if (eff < best) best = eff;
+        }
+        return best;
+    }
+
+    /** Computes a gentle in-lane lateral nudge away from a car drifting close alongside. */
+    private float computeLateralCushion(Vehicle v, float laneX,
+                                        float playerX, float playerZ, float playerVx) {
+        float nudge = 0f;
+        int direction = v.direction;
+        int actorTotal = 1 + extCount;
+        for (int a = 0; a < actorTotal; a++) {
+            float ax = a == 0 ? playerX : extX[a - 1];
+            float az = a == 0 ? playerZ : extZ[a - 1];
+            float avx = a == 0 ? playerVx : extVx[a - 1];
+            float along = (az - v.z) * direction;
+            if (along < -7.5f || along > 8.5f) continue;
+            float dx = v.x - ax;
+            float absDx = Math.abs(dx);
+            if (absDx < 1.8f || absDx > 3.35f) continue;
+            boolean approaching = (dx > 0f && avx > 0.6f) || (dx < 0f && avx < -0.6f);
+            if (absDx < 2.85f || approaching) {
+                float strength = clamp((3.35f - absDx) / 1.4f, 0f, 1f) * 0.72f;
+                nudge += dx >= 0f ? strength : -strength;
+            }
+        }
+        for (Vehicle other : vehicles) {
+            if (other == v || !other.active || other.direction != direction) continue;
+            float along = (other.z - v.z) * direction;
+            if (along < -6.5f || along > 7.5f) continue;
+            float dx = v.x - other.x;
+            float absDx = Math.abs(dx);
+            if (absDx >= 1.85f && absDx < 2.75f) {
+                float strength = clamp((2.75f - absDx) / 0.9f, 0f, 1f) * 0.50f;
+                nudge += dx >= 0f ? strength : -strength;
+            }
+        }
+        // Keep cushion cleanly within our own lane without straying into the adjacent lane.
+        return clamp(nudge, -0.75f, 0.75f);
     }
 
     private boolean laneOpen(Vehicle vehicle, float targetX, float playerX,
@@ -546,15 +857,22 @@ public final class TrafficPlanner {
         // traffic close from behind while this car is still between lanes.
         float horizon = clamp(Math.abs(targetX - vehicle.x) / lateralSpeedLimit
                 + .75f, 1.2f, 3.2f);
-        float playerAlong = (playerZ - vehicle.z) * vehicle.direction;
-        float playerFutureAlong = (playerZ + playerVz * horizon - vehicle.z
-                - vehicle.vz * horizon) * vehicle.direction;
-        float playerFutureX = playerX + playerVx * horizon;
-        boolean playerNearLane = Math.abs(playerX - targetX) < 2.6f
-                || Math.abs(playerFutureX - targetX) < 2.6f
-                || (playerX - targetX) * (playerFutureX - targetX) <= 0f;
-        if (playerNearLane && crossesGap(playerAlong, playerFutureAlong,
-                behind, ahead)) return false;
+        int actorTotal = 1 + extCount;
+        for (int a = 0; a < actorTotal; a++) {
+            float ax = a == 0 ? playerX : extX[a - 1];
+            float az = a == 0 ? playerZ : extZ[a - 1];
+            float avx = a == 0 ? playerVx : extVx[a - 1];
+            float avz = a == 0 ? playerVz : extVz[a - 1];
+            float actorAlong = (az - vehicle.z) * vehicle.direction;
+            float actorFutureAlong = (az + avz * horizon - vehicle.z
+                    - vehicle.vz * horizon) * vehicle.direction;
+            float actorFutureX = ax + avx * horizon;
+            boolean actorNearLane = Math.abs(ax - targetX) < 2.6f
+                    || Math.abs(actorFutureX - targetX) < 2.6f
+                    || (ax - targetX) * (actorFutureX - targetX) <= 0f;
+            if (actorNearLane && crossesGap(actorAlong, actorFutureAlong,
+                    behind, ahead)) return false;
+        }
         for (Vehicle other : vehicles) {
             if (other == vehicle || !other.active
                     || other.direction != vehicle.direction) continue;
@@ -580,9 +898,14 @@ public final class TrafficPlanner {
     private float forwardGap(Vehicle vehicle, float laneX,
                              float playerX, float playerZ) {
         float gap = Float.POSITIVE_INFINITY;
-        float playerAlong = (playerZ - vehicle.z) * vehicle.direction;
-        if (playerAlong > 0f && Math.abs(playerX - laneX) < 2.6f)
-            gap = playerAlong;
+        int actorTotal = 1 + extCount;
+        for (int a = 0; a < actorTotal; a++) {
+            float ax = a == 0 ? playerX : extX[a - 1];
+            float az = a == 0 ? playerZ : extZ[a - 1];
+            float actorAlong = (az - vehicle.z) * vehicle.direction;
+            if (actorAlong > 0f && Math.abs(ax - laneX) < 2.6f)
+                gap = Math.min(gap, actorAlong);
+        }
         for (Vehicle other : vehicles) {
             if (other == vehicle || !other.active
                     || other.direction != vehicle.direction
@@ -591,29 +914,6 @@ public final class TrafficPlanner {
             if (along > 0f) gap = Math.min(gap, along);
         }
         return gap;
-    }
-
-    private float forwardLeadSpeed(Vehicle vehicle, float laneX,
-                                   float playerX, float playerZ, float playerVz,
-                                   float fallbackSpeed) {
-        float gap = Float.POSITIVE_INFINITY;
-        float speed = fallbackSpeed;
-        float playerAlong = (playerZ - vehicle.z) * vehicle.direction;
-        if (playerAlong > 0f && Math.abs(playerX - laneX) < 2.6f) {
-            gap = playerAlong;
-            speed = Math.max(0f, playerVz * vehicle.direction);
-        }
-        for (Vehicle other : vehicles) {
-            if (other == vehicle || !other.active
-                    || other.direction != vehicle.direction
-                    || Math.abs(other.x - laneX) >= 2.7f) continue;
-            float along = (other.z - vehicle.z) * vehicle.direction;
-            if (along > 0f && along < gap) {
-                gap = along;
-                speed = other.forwardSpeed();
-            }
-        }
-        return speed;
     }
 
     private void resolveCloseFollowing() {
@@ -707,8 +1007,13 @@ public final class TrafficPlanner {
         v.stuckSeconds = 0f;
         v.damage = 0f;
         v.racing = false;
+        v.evading = false;
         v.raceSeconds = 0f;
         v.raceTargetSpeed = 0f;
+        v.evadeSeconds = 0f;
+        v.draftCharge = 0f;
+        v.startleSeconds = 0f;
+        v.lateralCushion = 0f;
     }
 
     private static void assignRandomPersonality(Vehicle v, long rng) {
