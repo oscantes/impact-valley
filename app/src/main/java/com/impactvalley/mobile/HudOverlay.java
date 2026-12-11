@@ -1691,7 +1691,7 @@ public final class HudOverlay {
         String metaLabel = sel.powerHp + " HP  ·  " + sel.drivetrain + "  ·  " + paintLabel;
         label(canvas, metaLabel, DOCK_CONTENT_R, 94f, 15.5f, WHITE,
                 faceBold, UiCanvas.ALIGN_RIGHT);
-        circle(canvas, DOCK_CONTENT_R - metaLabel.length() * 8.6f - 18f, 88f, 7f,
+        circle(canvas, DOCK_CONTENT_R - metaLabel.length() * 7.8f - 12f, 88f, 7f,
                 palette(paintIndex));
 
         float tabW = dockTabWidth();

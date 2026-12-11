@@ -30,6 +30,7 @@ public final class WebApp implements GameController.Host {
     private boolean hudDirty = true;
     private boolean glDirty = true;
     private boolean continuousRender;
+    private boolean drivingUiHintActive;
     private boolean glContextLost;
     private double lastShiftVibrateMs;
     private double lastImpactVibrateMs;
@@ -298,6 +299,7 @@ public final class WebApp implements GameController.Host {
         jsPollGamepad();
         long frameNanos = (long) (timestampMs * 1_000_000.0);
         controller.tick(frameNanos);
+        syncDrivingUiHint();
         multiplayer.tick(timestampMs);
         if (!glContextLost && (continuousRender || glDirty)) {
             if (controller.isSceneRendering()) {
@@ -340,12 +342,20 @@ public final class WebApp implements GameController.Host {
         }
     }
 
+    private void syncDrivingUiHint() {
+        boolean driving = controller.overlay.isDriving();
+        if (driving != drivingUiHintActive) {
+            drivingUiHintActive = driving;
+            jsUpdateDrivingUiHint(driving);
+        }
+    }
+
     @Override
     public void onSceneRenderingChanged(boolean continuous) {
         this.continuousRender = continuous;
         this.glDirty = true;
         this.hudDirty = true;
-        jsUpdateDrivingUiHint(continuous);
+        syncDrivingUiHint();
         jsSetWakeLock(continuous);
     }
 
