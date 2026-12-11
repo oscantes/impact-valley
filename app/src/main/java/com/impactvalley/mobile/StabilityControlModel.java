@@ -135,9 +135,11 @@ final class StabilityControlModel {
                     && Math.abs(desired) >= .07f
                     && desired * correction > 0f;
             // An inside-rear brake can rotate a moderately understeering car.
-            // When the steering request already exceeds tire grip, that yaw
-            // impulse only makes the saturated car slide further sideways.
-            boolean rearBrakeHasAuthority = lateralDemandFraction < .75f
+            // At highway speed, when the steering request already exceeds tire grip,
+            // that yaw impulse only makes the saturated car slide further sideways;
+            // at low-to-mid cornering speeds it still provides clean torque-vectoring bite.
+            float understeerDemandCap = .75f + .60f * (1f - smoothstep(14f, 22f, forward));
+            boolean rearBrakeHasAuthority = lateralDemandFraction < understeerDemandCap
                     && Math.abs(slip) < .10f;
             selected = understeer && !rearBrakeHasAuthority ? -1
                     : correction > 0f

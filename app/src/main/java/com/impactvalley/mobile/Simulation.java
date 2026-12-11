@@ -33,32 +33,32 @@ public final class Simulation {
             new VehicleSpec("VALLEY 100 SEDAN", 1540f, 2680f, 2480f, 760f,
                     315f, 3600f, 3100f, 7200f, 6180f, 2250f, 3.65f,
                     new float[]{0f, 3.50f, 2.12f, 1.44f, 1.05f, 0.82f, 0.67f},
-                    1f, 1f, 1f, 1f, 1f, 1f, 2.43f, 2.42f, 1.18f),
+                    1f, 1f, 1f, 1f, 1f, 1f, 2.43f, 2.42f, 1.18f, 0f),
             // 1: Ridgeline 4x4 SUV (Heavy Off-Road Utility)
             new VehicleSpec("RIDGELINE 4X4 SUV", 2450f, 4500f, 4900f, 1900f,
                     420f, 3000f, 3000f, 6200f, 5400f, 2000f, 3.90f,
                     new float[]{0f, 3.97f, 2.42f, 1.55f, 1.11f, .84f, .68f},
-                    1.45f, 1.30f, .86f, .95f, 1.20f, .78f, 2.48f, 2.58f, 1.42f),
+                    1.45f, 1.30f, .86f, .95f, 1.20f, .78f, 2.48f, 2.58f, 1.42f, 0f),
             // 2: Vortex M4 Coupe (Twin-Turbo RWD Sport Coupe)
             new VehicleSpec("VORTEX M4 COUPE", 1380f, 2300f, 2200f, 610f,
                     430f, 4300f, 3100f, 7600f, 6950f, 2750f, 3.55f,
                     new float[]{0f, 3.40f, 2.18f, 1.52f, 1.17f, .92f, .74f},
-                    1.10f, 1.10f, 1.06f, 1.12f, 1.12f, 1.12f, 2.46f, 2.44f, 0.95f),
+                    1.10f, 1.10f, 1.06f, 1.12f, 1.12f, 1.12f, 2.46f, 2.44f, 0.95f, 3800f),
             // 3: Stern 300 Classic (Plush 80s Euro RWD Cruiser)
             new VehicleSpec("STERN 300 CLASSIC", 1620f, 2940f, 2760f, 890f,
                     335f, 3150f, 2900f, 6600f, 5750f, 2100f, 3.46f,
                     new float[]{0f, 3.62f, 2.16f, 1.41f, 1.02f, 0.80f, 0.65f},
-                    0.86f, 0.88f, 0.94f, 0.96f, 0.96f, 0.92f, 2.38f, 2.36f, 1.56f),
+                    0.86f, 0.88f, 0.94f, 0.96f, 0.96f, 0.92f, 2.38f, 2.36f, 1.56f, 0f),
             // 4: Koral 45 Hot Hatch (Featherweight Nimble Hatch)
             new VehicleSpec("KORAL 45 HOT HATCH", 1080f, 1740f, 1620f, 520f,
                     245f, 4100f, 3000f, 7400f, 6500f, 2450f, 4.05f,
                     new float[]{0f, 3.58f, 2.18f, 1.48f, 1.10f, 0.87f, 0.72f},
-                    0.96f, 0.98f, 1.14f, 1.04f, 1.06f, 1.24f, 2.02f, 2.00f, 1.08f),
+                    0.96f, 0.98f, 1.14f, 1.04f, 1.06f, 1.24f, 2.02f, 2.00f, 1.08f, 3600f),
             // 5: Apex GT Supercar (Exotic Mid-Engine GT)
             new VehicleSpec("APEX GT SUPERCAR", 1290f, 2080f, 1980f, 520f,
                     565f, 5200f, 3400f, 8400f, 7850f, 3100f, 3.42f,
                     new float[]{0f, 3.22f, 2.14f, 1.54f, 1.19f, 0.95f, 0.78f},
-                    1.26f, 1.24f, 1.12f, 1.22f, 1.24f, 1.18f, 2.34f, 2.34f, 0.64f)
+                    1.26f, 1.24f, 1.12f, 1.22f, 1.24f, 1.18f, 2.34f, 2.34f, 0.64f, 4400f)
     };
 
     /** A compact tuning sheet shared by drivetrain, suspension, and collision response. */
@@ -73,6 +73,8 @@ public final class Simulation {
         final float bodyFrontZ, bodyRearZ, bodyCenterZ, bodyHalfLength, bodyBoundRadius;
         /** Shift-time character multiplier (<1 = tight DCT/sport, >1 = relaxed/classic auto). */
         final float shiftTimeScale;
+        /** 2-step launch-control hold RPM (>0 enables launch control on this vehicle). */
+        final float launchControlRpm;
 
         VehicleSpec(String name, float mass, float yawInertia, float pitchInertia,
                     float rollInertia, float torque, float torquePeakRpm,
@@ -80,7 +82,7 @@ public final class Simulation {
                     float downshiftRpm, float finalDrive, float[] gearRatios,
                     float spring, float damper, float steer, float tireGrip,
                     float brake, float crush, float bodyFrontZ, float bodyRearZ,
-                    float shiftTimeScale) {
+                    float shiftTimeScale, float launchControlRpm) {
             this.name = name;
             this.mass = mass;
             this.yawInertia = yawInertia;
@@ -107,6 +109,7 @@ public final class Simulation {
             this.bodyBoundRadius = (float) Math.hypot(.96f,
                     Math.max(bodyFrontZ, bodyRearZ));
             this.shiftTimeScale = shiftTimeScale;
+            this.launchControlRpm = launchControlRpm;
         }
     }
 
@@ -339,6 +342,11 @@ public final class Simulation {
         public int transmissionMode = GearboxModel.MODE_AUTO_DRIVE;
         /** Automatic by default; sequential selection is saved in game settings. */
         public boolean manualGearbox;
+        /** True on gamepad/keyboard (realistic PRND selector); false on touch (arcade brake-to-reverse). */
+        public boolean realisticAutoGearbox;
+        /** True while Launch Control 2-step hold is armed (standing still, brake + throttle held). */
+        public boolean launchControlActive;
+        private float launchControlAssistSeconds;
         /** Stateful automatic shift controller (aggression, kickdown, lift-off hold). */
         final PowertrainModel.AutoShiftState autoShift = new PowertrainModel.AutoShiftState();
         /** Short on-screen response when a sequential request is unsafe. */
@@ -1107,9 +1115,15 @@ public final class Simulation {
         return car.transmissionMode;
     }
 
-    /** Called once per touch or keyboard tap; one shift can wait for clutch release. */
+    /** Enables realistic PRND auto selector (gamepad/keyboard) vs arcade brake-to-reverse (touch). */
+    public void setRealisticAutoGearbox(boolean realistic) {
+        car.realisticAutoGearbox = realistic;
+    }
+
+    /** Called once per touch, keyboard, or gamepad shift tap; works in sequential and realistic auto. */
     public void requestShift(int direction) {
-        if (car.manualGearbox && (direction == -1 || direction == 1)) {
+        if ((car.manualGearbox || car.realisticAutoGearbox)
+                && (direction == -1 || direction == 1)) {
             pendingShift = direction;
         }
     }
@@ -1230,6 +1244,8 @@ public final class Simulation {
         car.absActive = false;
         car.tractionControlActive = false;
         car.stabilityControlActive = false;
+        car.launchControlActive = false;
+        car.launchControlAssistSeconds = 0f;
         car.powertrain.reset();
         car.autoShift.reset();
         car.brakes.reset();
@@ -1528,17 +1544,72 @@ public final class Simulation {
             }
         } else {
             boolean sportAuto = car.transmissionMode == GearboxModel.MODE_AUTO_SPORT;
-            if (car.gear != -1 && brake > 0.18f && throttle < 0.08f
-                    && bodyFwdSpeed < 0.65f) {
-                car.gear = -1;
-                car.autoShift.lastShiftDown = false;
-                car.shiftCooldown = GearboxModel.autoShiftSeconds(1, -1, gearboxLevel,
-                        sportAuto, spec.shiftTimeScale);
-            } else if (car.gear == -1 && throttle > 0.12f && bodyFwdSpeed > -0.65f) {
-                car.gear = 1;
-                car.autoShift.lastShiftDown = false;
-                car.shiftCooldown = GearboxModel.autoShiftSeconds(-1, 1, gearboxLevel,
-                        sportAuto, spec.shiftTimeScale);
+            if (car.realisticAutoGearbox) {
+                // Realistic PRND selector (gamepad/keyboard): brake NEVER auto-shifts into R;
+                // use Shift Down (X/Q) for D->N->R and Shift Up (A/E) for R->N->D.
+                if (pendingShift != 0 && car.shiftCooldown <= 0f) {
+                    int dir = pendingShift;
+                    pendingShift = 0;
+                    if (dir == -1) {
+                        if (car.gear > 0) {
+                            car.gear = 0;
+                            car.autoShift.lastShiftDown = false;
+                            car.shiftCooldown = GearboxModel.autoShiftSeconds(1, 0, gearboxLevel,
+                                    sportAuto, spec.shiftTimeScale);
+                            car.shiftWarning = "";
+                            car.shiftWarningSeconds = 0f;
+                        } else if (car.gear == 0) {
+                            if (Math.abs(bodyFwdSpeed) <= 0.9f) {
+                                car.gear = -1;
+                                car.autoShift.lastShiftDown = false;
+                                car.shiftCooldown = GearboxModel.autoShiftSeconds(0, -1, gearboxLevel,
+                                        sportAuto, spec.shiftTimeScale);
+                                car.shiftWarning = "";
+                                car.shiftWarningSeconds = 0f;
+                            } else {
+                                car.shiftWarning = "STOP TO ENGAGE REVERSE";
+                                car.shiftWarningSeconds = 1.4f;
+                            }
+                        }
+                    } else if (dir == 1) {
+                        if (car.gear == -1) {
+                            car.gear = 0;
+                            car.autoShift.lastShiftDown = false;
+                            car.shiftCooldown = GearboxModel.autoShiftSeconds(-1, 0, gearboxLevel,
+                                    sportAuto, spec.shiftTimeScale);
+                            car.shiftWarning = "";
+                            car.shiftWarningSeconds = 0f;
+                        } else if (car.gear == 0) {
+                            if (bodyFwdSpeed >= -0.9f) {
+                                car.gear = 1;
+                                car.autoShift.lastShiftDown = false;
+                                car.shiftCooldown = GearboxModel.autoShiftSeconds(0, 1, gearboxLevel,
+                                        sportAuto, spec.shiftTimeScale);
+                                car.shiftWarning = "";
+                                car.shiftWarningSeconds = 0f;
+                            } else {
+                                car.shiftWarning = "STOP TO ENGAGE DRIVE";
+                                car.shiftWarningSeconds = 1.4f;
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Arcade automatic (touchscreen): brake acts as brake until a true full stop,
+                // then engages Reverse; throttle at a full stop in Reverse returns to 1st.
+                if (car.gear != -1 && brake > 0.18f && throttle < 0.08f
+                        && Math.abs(bodyFwdSpeed) < 0.18f) {
+                    car.gear = -1;
+                    car.autoShift.lastShiftDown = false;
+                    car.shiftCooldown = GearboxModel.autoShiftSeconds(1, -1, gearboxLevel,
+                            sportAuto, spec.shiftTimeScale);
+                } else if (car.gear == -1 && throttle > 0.12f && brake < 0.08f
+                        && bodyFwdSpeed > -0.18f) {
+                    car.gear = 1;
+                    car.autoShift.lastShiftDown = false;
+                    car.shiftCooldown = GearboxModel.autoShiftSeconds(-1, 1, gearboxLevel,
+                            sportAuto, spec.shiftTimeScale);
+                }
             }
             if (car.gear > 0) {
                 float maxDrivenSlip = Math.max(Math.abs(car.powertrain.slipRatio[2]),
@@ -1577,11 +1648,29 @@ public final class Simulation {
             car.engineRunning = false;
         }
 
+        boolean lcAvailable = spec.launchControlRpm > 0f && car.engineRunning && car.gear == 1;
+        boolean holdingLaunch = lcAvailable && brake > 0.35f && throttle > 0.55f
+                && Math.abs(bodyFwdSpeed) < 0.55f && !car.parkingBrakeLatched;
+        if (holdingLaunch) {
+            car.launchControlActive = true;
+            car.launchControlAssistSeconds = 1.25f;
+        } else {
+            car.launchControlActive = false;
+            if (throttle > 0.55f && car.gear == 1 && car.launchControlAssistSeconds > 0f) {
+                car.launchControlAssistSeconds = Math.max(0f, car.launchControlAssistSeconds - dt);
+            } else {
+                car.launchControlAssistSeconds = 0f;
+            }
+        }
+
         int turboLevel = upgradeLevel(car.upgradeTurbo);
         int effectiveTurbo = effectiveTurboLevel(car.vehicleType, car.upgradeTurbo);
         float spoolTarget = (effectiveTurbo > 0 && car.engineRunning ? throttle : 0f)
                 * smoothstep(1700f, 4200f, car.rpm)
                 * car.engineHealth;
+        if (car.launchControlActive && effectiveTurbo > 0) {
+            spoolTarget = Math.max(spoolTarget, 0.85f * throttle * car.engineHealth);
+        }
         float spoolRate = spoolTarget > car.turboSpool ? 2.0f + effectiveTurbo * 0.20f : 5.0f;
         car.turboSpool = clamp(car.turboSpool + (spoolTarget - car.turboSpool)
                 * Math.min(1f, dt * spoolRate), 0f, 1f);
@@ -1708,15 +1797,19 @@ public final class Simulation {
         engineTorque *= clamp(1f - Math.max(0f, car.engineTemperature - 115f) * .010f,
                 .55f, 1f);
         if (car.engineHealth < 0.07f || !car.engineRunning) engineTorque = 0f;
-        boolean automaticReverse = car.gear == -1 && !car.manualGearbox;
+        boolean automaticReverse = car.gear == -1 && !car.manualGearbox && !car.realisticAutoGearbox;
         float driveInput = car.engineRunning ? (automaticReverse ? brake : throttle) : 0f;
         car.engineTorqueNm = engineTorque * driveInput;
         float efficiency = .87f * (1f + .02f * gearboxLevel);
+        float launchHoldRpm = car.launchControlActive
+                ? (spec.launchControlRpm + 65f * (float) Math.sin(simulationSeconds * 55f))
+                : 0f;
         float axleTorque = PowertrainModel.stepEngine(car.powertrain, dt, driveInput,
                 engineTorque, car.engineHealth, spec.redlineRpm + ecuLevel * 100f,
                 ratio, spec.finalDrive, efficiency, bodyFwdSpeed,
                 .36f + (spec.mass - 1540f) * .00018f, car.shiftCooldown > 0f,
                 car.shiftCooldown > 0f && car.autoShift.lastShiftDown,
+                launchHoldRpm,
                 car.ignitionOn && (car.engineRunning || cranking), cranking);
         car.rpm = PowertrainModel.engineRpm(car.powertrain);
         car.brakeLight = (brake > .08f && !automaticReverse)
@@ -1965,7 +2058,8 @@ public final class Simulation {
                 float slipAngle = (float) Math.atan2(lateralSpeed, slipDenom);
                 float absSlipAngle = Math.abs(slipAngle);
                 float compoundStiff = TireModel.corneringStiffnessScale(car.upgradeTires);
-                float pacejkaB = (i < 2 ? 15.8f : 17.1f) * compoundStiff;
+                float lowSpeedFrontBite = 1f - smoothstep(16f, 26f, speed);
+                float pacejkaB = (i < 2 ? (15.2f + 1.0f * lowSpeedFrontBite) : 17.2f) * compoundStiff;
                 float pacejkaC = i < 2 ? 1.38f : 1.42f;
                 float pacejkaE = TireModel.pacejkaCurvatureE(car.upgradeTires) + (i < 2 ? -0.14f : 0.02f);
                 float bx = pacejkaB * absSlipAngle;
@@ -1975,12 +2069,14 @@ public final class Simulation {
                 // peak lateral mu while lighter tires retain higher mu.
                 float refWheelLoad = spec.mass * GRAVITY * 0.25f;
                 float loadRatio = normal / Math.max(500f, refWheelLoad);
-                float lateralLoadSensitivity = clamp(1f - 0.13f * (loadRatio - 1f), 0.78f, 1.10f);
+                float lateralLoadSensitivity = clamp(1f - 0.14f * (loadRatio - 1f), 0.77f, 1.11f);
                 float arbDelta = arbBalance - 0.10f;
-                float frontBaseCap = rollStyle == VehicleCatalog.STYLE_COUPE || car.vehicleType == 4
-                        ? 0.955f
-                        : rollStyle == VehicleCatalog.STYLE_UTILITY ? 0.935f : 0.945f;
-                float baseAxleCap = i < 2 ? frontBaseCap - arbDelta * 0.12f : 0.985f + arbDelta * 0.10f;
+                float lowSpeedCapBonus = (rollStyle == VehicleCatalog.STYLE_COUPE || car.vehicleType == 4
+                        ? 0.055f
+                        : rollStyle == VehicleCatalog.STYLE_UTILITY ? 0.035f : 0.045f) * lowSpeedFrontBite;
+                float baseAxleCap = i < 2
+                        ? (0.905f + lowSpeedCapBonus) - arbDelta * 0.12f
+                        : 0.99f + arbDelta * 0.10f;
                 float axleLatCap = clamp(baseAxleCap, 0.82f, 1.02f) * lateralLoadSensitivity;
                 float lowSpeedLatFade = Math.min(1f, Math.abs(lateralSpeed) / 0.14f);
                 float desiredLateralForce = -Math.signum(lateralSpeed)
