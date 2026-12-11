@@ -48,6 +48,7 @@
   var turboSpoolPresence = null;
   var turboSpoolGain = null;
   var turboBovBuf = null;
+  var turboFlutterBuf = null;
   var lastBovTime = 0;
   var peakSpoolRecent = 0;
 
@@ -458,7 +459,7 @@
         ts.loop = true;
         var thp = audioCtx.createBiquadFilter();
         thp.type = 'highpass';
-        thp.frequency.value = 1100;
+        thp.frequency.value = 420;
         var tg = audioCtx.createGain();
         tg.gain.value = 0.0;
         ts.connect(thp);
@@ -487,41 +488,42 @@
     }
   }
 
-  function startTurboGraph(audioCtx, turboRaw) {
-    if (!turboRaw) return;
-    // turbo_bov.mp3 is recorded quietly (~-32 dBFS); normalize cleanly with highpass to remove road rumble
-    var spoolLoop = sliceSeamlessLoop(audioCtx, turboRaw, 1.62, 2.38, 0.14, 0.22, 110.0);
-    turboSpoolLoopBuf = spoolLoop;
-    turboBovBuf = sliceTightTransient(audioCtx, turboRaw, 2.32, 3.22, 0.78, 0.92, 65.0);
+  function startTurboGraph(audioCtx, spoolBuf, bovBuf, flutterBuf) {
+    if (!spoolBuf && !bovBuf) return;
+    turboSpoolLoopBuf = spoolBuf || null;
+    turboBovBuf = bovBuf || flutterBuf || null;
+    turboFlutterBuf = flutterBuf || bovBuf || null;
 
-    turboSpoolHp = audioCtx.createBiquadFilter();
-    turboSpoolHp.type = 'highpass';
-    turboSpoolHp.frequency.value = 1050;
-    turboSpoolHp.Q.value = 0.75;
+    if (spoolBuf) {
+      turboSpoolHp = audioCtx.createBiquadFilter();
+      turboSpoolHp.type = 'highpass';
+      turboSpoolHp.frequency.value = 420;
+      turboSpoolHp.Q.value = 0.7;
 
-    turboSpoolPresence = audioCtx.createBiquadFilter();
-    turboSpoolPresence.type = 'peaking';
-    turboSpoolPresence.frequency.value = 2800;
-    turboSpoolPresence.Q.value = 1.1;
-    turboSpoolPresence.gain.value = 5.5;
+      turboSpoolPresence = audioCtx.createBiquadFilter();
+      turboSpoolPresence.type = 'peaking';
+      turboSpoolPresence.frequency.value = 2600;
+      turboSpoolPresence.Q.value = 0.9;
+      turboSpoolPresence.gain.value = 2.0;
 
-    turboSpoolFilter = audioCtx.createBiquadFilter();
-    turboSpoolFilter.type = 'lowpass';
-    turboSpoolFilter.frequency.value = 7600;
-    turboSpoolFilter.Q.value = 0.75;
+      turboSpoolFilter = audioCtx.createBiquadFilter();
+      turboSpoolFilter.type = 'lowpass';
+      turboSpoolFilter.frequency.value = 7800;
+      turboSpoolFilter.Q.value = 0.7;
 
-    turboSpoolGain = audioCtx.createGain();
-    turboSpoolGain.gain.value = 0.0;
+      turboSpoolGain = audioCtx.createGain();
+      turboSpoolGain.gain.value = 0.0;
 
-    turboSpoolSrc = audioCtx.createBufferSource();
-    turboSpoolSrc.buffer = spoolLoop;
-    turboSpoolSrc.loop = true;
-    turboSpoolSrc.connect(turboSpoolHp);
-    turboSpoolHp.connect(turboSpoolPresence);
-    turboSpoolPresence.connect(turboSpoolFilter);
-    turboSpoolFilter.connect(turboSpoolGain);
-    turboSpoolGain.connect(audioCtx.destination);
-    turboSpoolSrc.start(0);
+      turboSpoolSrc = audioCtx.createBufferSource();
+      turboSpoolSrc.buffer = spoolBuf;
+      turboSpoolSrc.loop = true;
+      turboSpoolSrc.connect(turboSpoolHp);
+      turboSpoolHp.connect(turboSpoolPresence);
+      turboSpoolPresence.connect(turboSpoolFilter);
+      turboSpoolFilter.connect(turboSpoolGain);
+      turboSpoolGain.connect(audioCtx.destination);
+      turboSpoolSrc.start(0);
+    }
     turboActive = true;
     attachPeerExtraLoops(audioCtx);
   }
@@ -709,54 +711,32 @@
   }
 
   function triggerTurboBov(now, spool, turboLevel, volume, cockpit) {
-    if (!turboBovBuf || !ctx || volume <= 0.001) return;
-    if (now - lastBovTime < 0.24) return;
+    var buf = (turboLevel >= 4 && turboFlutterBuf) ? turboFlutterBuf : turboBovBuf;
+    if (!buf || !ctx || volume <= 0.001) return;
+    if (now - lastBovTime < 0.26) return;
     lastBovTime = now;
 
-    function spawnVent(delay, gainScale, rateOffset) {
-      try {
-        var src = ctx.createBufferSource();
-        src.buffer = turboBovBuf;
-        var baseRate = 0.88 + 0.055 * turboLevel + 0.18 * spool + rateOffset;
-        src.playbackRate.value = clamp(baseRate, 0.72, 1.58);
+    try {
+      var src = ctx.createBufferSource();
+      src.buffer = buf;
+      var baseRate = 0.92 + 0.032 * turboLevel + 0.12 * spool + (Math.random() - 0.5) * 0.06;
+      src.playbackRate.value = clamp(baseRate, 0.80, 1.32);
 
-        var hp = ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.value = 950;
-        hp.Q.value = 0.7;
+      var lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = cockpit ? 4800 : 12000;
+      lp.Q.value = 0.7;
 
-        var pres = ctx.createBiquadFilter();
-        pres.type = 'peaking';
-        pres.frequency.value = 2600;
-        pres.Q.value = 1.0;
-        pres.gain.value = 4.0;
+      var g = ctx.createGain();
+      var level = volume * (0.38 + 0.065 * turboLevel) * clamp(spool, 0.35, 1.0)
+        * (cockpit ? 0.76 : 1.0);
+      g.gain.value = level;
 
-        var lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = cockpit ? 5200 : 11500;
-        lp.Q.value = 0.7;
-
-        var g = ctx.createGain();
-        var level = volume * (0.44 + 0.075 * turboLevel) * clamp(spool, 0.35, 1.0)
-          * (cockpit ? 0.80 : 1.0) * gainScale;
-        g.gain.value = level;
-
-        src.connect(hp);
-        hp.connect(pres);
-        pres.connect(lp);
-        lp.connect(g);
-        g.connect(ctx.destination);
-        src.start(now + delay);
-      } catch (_) {}
-    }
-
-    // Primary crisp BOV vent
-    spawnVent(0, 1.0, 0);
-    // Stage 4-5 high-boost race turbos add iconic subtle compressor flutter repeats
-    if (turboLevel >= 4 && spool > 0.42) {
-      spawnVent(0.078, 0.52, 0.06);
-      spawnVent(0.152, 0.26, 0.11);
-    }
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(ctx.destination);
+      src.start(now);
+    } catch (_) {}
   }
 
   function pickNonRepeating(bufs, lastIdx) {
@@ -862,10 +842,14 @@
         failed = true;
       });
 
-    // Load turbo/BOV, exhaust backfire, and tire samples independently so each activates as soon as ready
-    fetchBuffer(audioCtx, sfxBase + 'turbo_bov.mp3')
-      .then(function (buf) { if (ctx && ctx.state !== 'closed') startTurboGraph(ctx, buf); })
-      .catch(function () {});
+    // Load turbo/BOV/flutter, exhaust backfire, and tire samples independently so each activates as soon as ready
+    Promise.all([
+      fetchBuffer(audioCtx, sfxBase + 'turbo_spool.wav').catch(function () { return null; }),
+      fetchBuffer(audioCtx, sfxBase + 'turbo_bov.wav').catch(function () { return null; }),
+      fetchBuffer(audioCtx, sfxBase + 'turbo_flutter.wav').catch(function () { return null; })
+    ]).then(function (trio) {
+      if (ctx && ctx.state !== 'closed') startTurboGraph(ctx, trio[0], trio[1], trio[2]);
+    });
 
     Promise.all([
       fetchBuffer(audioCtx, sfxBase + 'backfire_pops.wav').catch(function () { return null; }),
@@ -933,6 +917,8 @@
     peerVoices = [];
     spatialBusGain = null;
     turboSpoolLoopBuf = null;
+    turboBovBuf = null;
+    turboFlutterBuf = null;
     tireSquealLoopBuf = null;
     backfirePopBufs = [];
     backfireBangBufs = [];
@@ -1079,8 +1065,8 @@
         var spoolCut = (1 - smoothCabin) * (6200 + 4200 * smoothSpool)
           + smoothCabin * (3600 + 2600 * smoothSpool);
         turboSpoolFilter.frequency.setTargetAtTime(spoolCut, now, 0.035);
-        var spoolGain = volume * Math.pow(smoothSpool, 0.90)
-          * (0.20 + 0.045 * turboLevel) * (1 - 0.16 * smoothCabin);
+        var spoolGain = volume * Math.pow(smoothSpool, 1.15)
+          * (0.12 + 0.028 * turboLevel) * (1 - 0.18 * smoothCabin);
         turboSpoolGain.gain.setTargetAtTime(spoolGain, now, 0.03);
       } else {
         turboSpoolGain.gain.setTargetAtTime(0.0, now, 0.04);
@@ -1165,24 +1151,21 @@
   };
 
   function spawnPeerBov(pv, now, spool, turboLevel, atten, volume, cockpit) {
-    if (!turboBovBuf || !ctx || !pv || !pv.panner) return;
+    var buf = (turboLevel >= 4 && turboFlutterBuf) ? turboFlutterBuf : turboBovBuf;
+    if (!buf || !ctx || !pv || !pv.panner) return;
     if (now - pv.lastBovTime < 0.28) return;
     pv.lastBovTime = now;
     try {
       var src = ctx.createBufferSource();
-      src.buffer = turboBovBuf;
-      src.playbackRate.value = clamp(0.90 + 0.05 * turboLevel + 0.16 * spool, 0.75, 1.55);
-      var hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 950;
+      src.buffer = buf;
+      src.playbackRate.value = clamp(0.92 + 0.032 * turboLevel + 0.12 * spool, 0.80, 1.32);
       var lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = cockpit ? 3800 : 8800;
+      lp.frequency.value = cockpit ? 3800 : 9500;
       var g = ctx.createGain();
-      g.gain.value = volume * atten * (0.42 + 0.07 * turboLevel) * clamp(spool, 0.35, 1.0)
-        * (cockpit ? 0.55 : 0.92);
-      src.connect(hp);
-      hp.connect(lp);
+      g.gain.value = volume * atten * (0.36 + 0.06 * turboLevel) * clamp(spool, 0.35, 1.0)
+        * (cockpit ? 0.55 : 0.90);
+      src.connect(lp);
       lp.connect(g);
       g.connect(pv.panner);
       src.start(now);
@@ -1242,7 +1225,7 @@
             pv.turboSrc.playbackRate.setTargetAtTime(
               clamp((0.72 + 0.55 * tSpool + 0.04 * tLvl) * doppler, 0.60, 1.75), now, 0.03);
             pv.turboGain.gain.setTargetAtTime(
-              volume * atten * tSpool * (0.18 + 0.04 * tLvl) * (cockpit ? 0.45 : 0.85), now, 0.03);
+              volume * atten * tSpool * (0.12 + 0.025 * tLvl) * (cockpit ? 0.45 : 0.85), now, 0.03);
           } else {
             pv.turboGain.gain.setTargetAtTime(0.0, now, 0.04);
           }

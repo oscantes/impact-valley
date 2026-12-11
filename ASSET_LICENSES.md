@@ -13,9 +13,9 @@ Record the source, license, author, and attribution requirement here before addi
 
 ## Third-Party Audio Assets (Web Turbo, Exhaust Backfire & Tire Samples)
 
-- **Turbo Spool & Blow-Off Valve**: `web/public/sounds/sfx/turbo_bov.mp3` (and `docs/sounds/sfx/turbo_bov.mp3`)
-  - **Source**: "Turbo Spooling and Blow Off.WAV" by **EwanPenman11** on Freesound — https://freesound.org/people/EwanPenman11/sounds/659544/
-  - **License**: CC0 1.0 Universal (Public Domain Dedication) — https://creativecommons.org/publicdomain/zero/1.0/
+- **Turbo Spool, Blow-Off Valve & Compressor Flutter**: `web/public/sounds/sfx/turbo_spool.wav`, `web/public/sounds/sfx/turbo_bov.wav`, `web/public/sounds/sfx/turbo_flutter.wav` (32 kHz 16-bit mono PCM; and `docs/sounds/sfx/`)
+  - **Source**: `n0tic/SatsumaMaster-MOD` (`SpoolSound.wav`, `BOV.wav`, `2.wav`) — https://github.com/n0tic/SatsumaMaster-MOD
+  - **License**: MIT License — https://github.com/n0tic/SatsumaMaster-MOD/blob/master/LICENSE
 - **Exhaust Pops & Bangs**: `web/public/sounds/sfx/backfire_pops.wav`, `web/public/sounds/sfx/backfire_bangs.wav` (32 kHz 16-bit mono PCM extracts; and `docs/sounds/sfx/`)
   - **Sources**:
     - "Car Antilag (No cleanup, 32float)" by **modusmogulus** on Freesound — https://freesound.org/people/modusmogulus/sounds/797835/ (CC0 1.0)
