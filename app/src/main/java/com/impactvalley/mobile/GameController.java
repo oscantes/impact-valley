@@ -171,6 +171,7 @@ public final class GameController implements HudOverlay.Actions {
         if (exitTitle != null && exitSubtitle != null) overlay.setExitButton(exitTitle, exitSubtitle);
         overlay.setDriveSession(session);
         overlay.setGaragePresets(garagePresets);
+        overlay.setUpgradeCatalog(upgradeCatalog);
         overlay.setChallenges(challenges);
         overlay.setRouteNavigator(navigator);
         renderer.setRouteNavigator(navigator);

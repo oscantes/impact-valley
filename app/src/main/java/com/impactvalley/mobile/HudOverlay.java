@@ -299,6 +299,7 @@ public final class HudOverlay {
     private DriveSession driveSession;
     private HandlingTestArea.Session handlingSession;
     private GaragePresetCatalog garagePresets;
+    private VehicleUpgradeCatalog upgradeCatalog;
     private CrashChallenges challenges;
     private RouteNavigator navigator;
     private DamageReport damageReport;
@@ -663,6 +664,11 @@ public final class HudOverlay {
 
     public void setGaragePresets(GaragePresetCatalog presets) {
         garagePresets = presets;
+        invalidate();
+    }
+
+    public void setUpgradeCatalog(VehicleUpgradeCatalog catalog) {
+        upgradeCatalog = catalog;
         invalidate();
     }
 
@@ -1688,7 +1694,8 @@ public final class HudOverlay {
         label(canvas, sel.shortName, DOCK_CONTENT_R, 64f, 21f, CYAN,
                 faceBold, UiCanvas.ALIGN_RIGHT);
         String paintLabel = paintName(paintIndex);
-        String metaLabel = sel.powerHp + " HP  ·  " + sel.drivetrain + "  ·  " + paintLabel;
+        int headerHp = effectivePowerHp(vehicleType);
+        String metaLabel = headerHp + " HP  ·  " + sel.drivetrain + "  ·  " + paintLabel;
         label(canvas, metaLabel, DOCK_CONTENT_R, 94f, 15.5f, WHITE,
                 faceBold, UiCanvas.ALIGN_RIGHT);
         circle(canvas, DOCK_CONTENT_R - metaLabel.length() * 7.8f - 12f, 88f, 7f,
@@ -1741,6 +1748,34 @@ public final class HudOverlay {
                 viewCenter, canvasHeight - 44f, 16f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
     }
 
+    private int upgradeStageFor(int type, int part) {
+        if (type == vehicleType && part >= 0 && part < upgradeLevels.length) {
+            return upgradeLevels[part];
+        }
+        if (upgradeCatalog != null && type >= 0 && type < VehicleUpgradeCatalog.VEHICLE_COUNT
+                && part >= 0 && part < VehicleUpgradeCatalog.PART_COUNT) {
+            return upgradeCatalog.stage(type, part);
+        }
+        return 0;
+    }
+
+    private int effectivePowerHp(int type) {
+        VehicleCatalog.Entry entry = VehicleCatalog.get(type);
+        int eng = upgradeStageFor(type, 0);
+        int turbo = upgradeStageFor(type, 5);
+        int ecu = upgradeStageFor(type, 6);
+        float scale = (1f + 0.10f * eng) * (1f + 0.08f * turbo) * (1f + 0.037f * ecu);
+        return Math.round(entry.powerHp * scale);
+    }
+
+    private int installedPerformanceStages(int type) {
+        int total = 0;
+        for (int p = 0; p < VehicleUpgradeCatalog.PART_COUNT; p++) {
+            if (p != 1) total += upgradeStageFor(type, p);
+        }
+        return total;
+    }
+
     private void drawGarageVehicleTab(UiCanvas canvas, VehicleCatalog.Entry sel) {
         float cardW = dockVehicleCardWidth();
         float cardH = 200f;
@@ -1782,10 +1817,13 @@ public final class HudOverlay {
                         UiCanvas.rgb(8, 22, 26), faceBold, UiCanvas.ALIGN_CENTER);
             }
 
+            int cardHp = effectivePowerHp(type);
+            int cardStages = installedPerformanceStages(type);
+            boolean tuned = cardStages > 0 || upgradeStageFor(type, 1) != 0;
             label(canvas, entry.shortName, left + 13f, top + 166f, 20f, WHITE,
                     faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, entry.powerHp + " HP · " + entry.weightKg + " KG",
-                    left + 13f, top + 189f, 14f, selected ? CYAN : MUTED,
+            label(canvas, cardHp + " HP · " + entry.weightKg + " KG",
+                    left + 13f, top + 189f, 14f, selected || tuned ? CYAN : MUTED,
                     faceBold, UiCanvas.ALIGN_LEFT);
             label(canvas, VEHICLE_ROLES[type], right - 12f, top + 189f, 12.5f,
                     UiCanvas.argb(190, 172, 198, 206), faceBold, UiCanvas.ALIGN_RIGHT);
@@ -1795,8 +1833,16 @@ public final class HudOverlay {
         round(canvas, DOCK_CONTENT_L, 622f, DOCK_CONTENT_R, 792f, 18f, PANEL);
         label(canvas, sel.fullName, DOCK_CONTENT_L + 22f, 654f, 22f, CYAN,
                 faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, VEHICLE_ROLES[vehicleType], DOCK_CONTENT_R - 22f, 654f, 15.5f,
-                MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+        int selHp = effectivePowerHp(vehicleType);
+        int selStages = installedPerformanceStages(vehicleType);
+        int selCompound = upgradeStageFor(vehicleType, 1);
+        boolean selTuned = selStages > 0 || selCompound != 0;
+        String specBadge = selTuned
+                ? (selHp > sel.powerHp ? sel.powerHp + "→" + selHp + " HP  ·  " : selHp + " HP  ·  ")
+                        + selStages + " STG  ·  " + TireModel.compoundShortName(selCompound)
+                : VEHICLE_ROLES[vehicleType] + "  ·  STOCK";
+        label(canvas, specBadge, DOCK_CONTENT_R - 22f, 654f, 15.5f,
+                selTuned ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
         label(canvas, sel.tagline, DOCK_CONTENT_L + 22f, 681f, 15.5f, WHITE,
                 face, UiCanvas.ALIGN_LEFT);
 
