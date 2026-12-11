@@ -120,6 +120,23 @@ public final class TireModelTest {
         check(TireModel.corneringStiffnessScale(TireModel.COMPOUND_RACE_SLICK)
                         > TireModel.corneringStiffnessScale(TireModel.COMPOUND_STANDARD),
                 "race slicks should have stiffer sidewalls than standard tires");
+
+        // Dedicated rain compound: cools & lasts in wet weather, overheats & wears fast on dry tarmac.
+        TireModel.State wetDry = new TireModel.State();
+        TireModel.State wetRain = new TireModel.State();
+        for (int tick = 0; tick < 30 * 120; tick++) {
+            TireModel.step(wetDry, 0, STEP, 4000f, 24f, 3.0f, 36f, 1.07f,
+                    TireModel.COMPOUND_WET, 0f);
+            TireModel.step(wetRain, 0, STEP, 4000f, 24f, 3.0f, 36f, 1.07f,
+                    TireModel.COMPOUND_WET, 1f);
+        }
+        check(wetDry.treadC[0] > wetRain.treadC[0] + 10f,
+                "wet tires should run significantly hotter on dry tarmac than in rain");
+        check(wetDry.wear[0] > wetRain.wear[0] * 1.6f,
+                "wet tires should wear much faster on dry tarmac than on wet roads");
+        check(TireModel.gripMultiplier(wetRain, 0, TireModel.COMPOUND_WET)
+                        > TireModel.gripMultiplier(wetDry, 0, TireModel.COMPOUND_WET),
+                "overheated wet tires on dry tarmac should lose grip relative to rain-cooled wet tires");
     }
 
     private static void airborneTireDoesNotWear() {

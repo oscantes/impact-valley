@@ -143,11 +143,24 @@ public final class WeatherSystemTest {
         check(fast < slow - .05f,
                 "fast tires should lose extra grip on pooled water");
         check(weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 50f,
+                        TireModel.COMPOUND_WET) > weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 50f,
+                        TireModel.COMPOUND_RALLY),
+                "dedicated wet tires should evacuate standing water better than rally tires");
+        check(weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 50f,
                         TireModel.COMPOUND_RALLY) > fast,
                 "deep-grooved rally tires should evacuate standing water better than standard tires");
         check(weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 50f,
                         TireModel.COMPOUND_RACE_SLICK) < fast - .08f,
                 "grooveless race slicks should hydroplane significantly worse than standard tires");
+        TireModel.State cold = new TireModel.State();
+        float wetCombined = TireModel.gripMultiplier(cold, 0, TireModel.COMPOUND_WET)
+                * weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 30f, TireModel.COMPOUND_WET);
+        float stdCombined = TireModel.gripMultiplier(cold, 0, TireModel.COMPOUND_STANDARD)
+                * weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 30f, TireModel.COMPOUND_STANDARD);
+        float slickCombined = TireModel.gripMultiplier(cold, 0, TireModel.COMPOUND_RACE_SLICK)
+                * weather.gripMultiplier(RoadNetwork.SURFACE_ASPHALT, 30f, TireModel.COMPOUND_RACE_SLICK);
+        check(wetCombined > stdCombined && stdCombined > slickCombined,
+                "in heavy rain at speed, wet tires must beat standard and standard must beat race slicks");
         check(weather.gripMultiplier(RoadNetwork.SURFACE_GRAVEL, 50f, 0)
                         > fast,
                 "porous gravel should avoid asphalt hydroplaning penalty");

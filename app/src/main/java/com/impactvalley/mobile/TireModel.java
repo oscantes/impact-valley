@@ -10,58 +10,70 @@ final class TireModel {
     static final float AMBIENT_C = 22f;
     static final float DEFAULT_COLD_PRESSURE_KPA = 230f;
 
-    /** BeamNG-style tire compound grades stored in car.upgradeTires (0..5). */
+    /** BeamNG-style tire compounds stored in car.upgradeTires (0..5). */
     static final int COMPOUND_STANDARD = 0;
-    static final int COMPOUND_RALLY = 1;
-    static final int COMPOUND_SPORT = 2;
-    static final int COMPOUND_SPORT_PLUS = 3;
+    static final int COMPOUND_WET = 1;
+    static final int COMPOUND_RALLY = 2;
+    static final int COMPOUND_SPORT = 3;
     static final int COMPOUND_SEMI_SLICK = 4;
     static final int COMPOUND_RACE_SLICK = 5;
     static final int COMPOUND_COUNT = 6;
 
     private static final String[] COMPOUND_NAMES = {
-            "STANDARD", "RALLY", "SPORT", "SPORT PLUS", "SEMI-SLICK", "RACE SLICK"
+            "STANDARD", "WET (RAIN)", "RALLY", "SPORT", "SEMI-SLICK", "RACE SLICK"
     };
     private static final String[] COMPOUND_SHORT_NAMES = {
-            "STANDARD", "RALLY", "SPORT", "SPORT+", "SEMI-SLICK", "RACE SLICK"
+            "STANDARD", "WET", "RALLY", "SPORT", "SEMI-SLICK", "RACE SLICK"
     };
     private static final String[] COMPOUND_DESCRIPTIONS = {
             "All-season street · balanced dry/wet grip & long tread life",
-            "Off-road / gravel · best dirt & heavy-rain grip, softer tarmac",
-            "Performance street · +12% dry grip, sharper turn-in, grooved",
-            "UHP street/track · +24% dry grip, stiff sidewall, moderate wet",
-            "DOT track compound · +36% dry grip, heat-sensitive, weak wet",
-            "Competition slick · +48% peak dry grip, fast wear, hydroplanes"
+            "Full rain tire · best wet & standing-water grip, overheats on dry",
+            "Off-road / gravel · best dirt & grass grip, soft on tarmac",
+            "UHP street · +14% dry grip, crisp turn-in, usable in light rain",
+            "Track-day R-compound · +30% dry grip, needs heat, poor in rain",
+            "Competition slick · +46% peak dry grip, cold-slippery, hydroplanes"
     };
     private static final float[] COMPOUND_DRY_GRIP = {
-            1.00f, 0.94f, 1.12f, 1.24f, 1.36f, 1.48f
+            1.00f, 0.95f, 0.90f, 1.14f, 1.30f, 1.46f
     };
     private static final float[] COMPOUND_GRAVEL_SCALE = {
-            1.00f, 1.30f, 0.92f, 0.80f, 0.68f, 0.58f
+            1.00f, 1.14f, 1.38f, 0.86f, 0.62f, 0.50f
     };
     private static final float[] COMPOUND_GRASS_SCALE = {
-            1.02f, 1.34f, 0.96f, 0.88f, 0.79f, 0.72f
+            1.02f, 1.12f, 1.40f, 0.90f, 0.76f, 0.69f
     };
     private static final float[] COMPOUND_STIFFNESS = {
-            0.95f, 0.88f, 1.08f, 1.18f, 1.28f, 1.38f
+            0.95f, 0.90f, 0.84f, 1.12f, 1.28f, 1.40f
+    };
+    private static final float[] COMPOUND_PACEJKA_E = {
+            -0.22f, -0.20f, -0.24f, -0.16f, -0.09f, -0.04f
+    };
+    private static final float[] COMPOUND_ROLL_RESIST_SCALE = {
+            1.00f, 1.08f, 1.12f, 0.98f, 0.96f, 0.94f
     };
     private static final float[] COMPOUND_OPT_TEMP_C = {
-            48f, 50f, 58f, 66f, 74f, 82f
+            45f, 34f, 48f, 56f, 74f, 82f
+    };
+    private static final float[] COMPOUND_HOT_MARGIN_C = {
+            24f, 16f, 24f, 22f, 20f, 18f
     };
     private static final float[] COMPOUND_COLD_PENALTY = {
-            0.0014f, 0.0014f, 0.0016f, 0.0018f, 0.0020f, 0.0022f
+            0.0012f, 0.0008f, 0.0012f, 0.0016f, 0.0022f, 0.0026f
+    };
+    private static final float[] COMPOUND_HOT_PENALTY = {
+            0.0030f, 0.0055f, 0.0030f, 0.0032f, 0.0036f, 0.0040f
     };
     private static final float[] COMPOUND_WEAR_RATE = {
-            0.85f, 0.80f, 1.00f, 1.15f, 1.32f, 1.50f
+            0.80f, 1.45f, 0.78f, 1.05f, 1.35f, 1.50f
     };
     private static final float[] COMPOUND_WET_PENALTY = {
-            0.22f, 0.18f, 0.24f, 0.28f, 0.35f, 0.44f
+            0.20f, 0.06f, 0.16f, 0.25f, 0.44f, 0.62f
     };
     private static final float[] COMPOUND_HYDROPLANE_SCALE = {
-            0.88f, 0.74f, 0.95f, 1.12f, 1.35f, 1.65f
+            0.88f, 0.34f, 0.68f, 1.00f, 1.55f, 2.15f
     };
     private static final float[] COMPOUND_WET_FLOOR = {
-            0.46f, 0.52f, 0.44f, 0.39f, 0.34f, 0.27f
+            0.48f, 0.78f, 0.56f, 0.45f, 0.28f, 0.18f
     };
 
     private static final float ATMOSPHERE_KPA = 101.325f;
@@ -86,6 +98,14 @@ final class TireModel {
 
     static float corneringStiffnessScale(int compound) {
         return COMPOUND_STIFFNESS[normalizeCompound(compound)];
+    }
+
+    static float pacejkaCurvatureE(int compound) {
+        return COMPOUND_PACEJKA_E[normalizeCompound(compound)];
+    }
+
+    static float rollingResistanceScale(int compound) {
+        return COMPOUND_ROLL_RESIST_SCALE[normalizeCompound(compound)];
     }
 
     static float surfaceGripScale(int compound, float asphaltBlend, float gravelBlend) {
@@ -156,9 +176,18 @@ final class TireModel {
                      float longitudinalSpeedMps, float lateralSpeedMps,
                      float wheelSurfaceSpeedMps, float roadGrip,
                      int tireUpgradeLevel) {
+        step(state, wheel, dt, normalForceN, longitudinalSpeedMps, lateralSpeedMps,
+                wheelSurfaceSpeedMps, roadGrip, tireUpgradeLevel, 0f);
+    }
+
+    static void step(State state, int wheel, float dt, float normalForceN,
+                     float longitudinalSpeedMps, float lateralSpeedMps,
+                     float wheelSurfaceSpeedMps, float roadGrip,
+                     int tireUpgradeLevel, float surfaceWetness) {
         checkWheel(wheel);
         if (dt <= 0f) return;
         float ambient = AMBIENT_C;
+        float wetness = clamp(surfaceWetness, 0f, 1f);
         float speed = hypot(longitudinalSpeedMps, lateralSpeedMps);
         float roughness = roughness(roadGrip);
         float load = clamp(normalForceN, 0f, 28000f);
@@ -167,15 +196,17 @@ final class TireModel {
                         lateralSpeedMps)) : 0f;
 
         // Rolling deflection warms the casing. Sliding mostly heats the tread;
-        // its small casing share makes pressure rise after a long drift or skid.
+        // standing water cools the contact patch, keeping rain tires in window
+        // while dry tarmac pushes soft wet compounds into overheating.
         float rollingPowerW = load * speed * (.012f + .015f * roughness);
         float slidingPowerW = load * clamp(roadGrip, .45f, 1.2f) * slide;
         float tread = state.treadC[wheel];
         float carcass = state.carcassC[wheel];
+        float waterCooling = load > 0f ? wetness * (.055f + .0038f * speed) : 0f;
         float treadRate = .14f * slidingPowerW / 8000f
                 + .20f * rollingPowerW / 8000f
                 + .035f * (carcass - tread)
-                - (.008f + .00035f * speed + .002f * roughness)
+                - (.008f + .00035f * speed + .002f * roughness + waterCooling)
                 * (tread - ambient);
         float casingRate = .035f * slidingPowerW / 8500f
                 + .82f * rollingPowerW / 8500f
@@ -185,12 +216,15 @@ final class TireModel {
         state.carcassC[wheel] = clamp(carcass + casingRate * dt, -20f, 145f);
 
         // Ordinary distance wears slowly; locked-wheel and burnout energy is
-        // expensive. Softer performance/race compounds wear faster than touring
-        // or reinforced rally rubber.
+        // expensive. Soft wet rubber wears rapidly on dry pavement, while water
+        // lubricates and cools the tread in rain.
         int compound = normalizeCompound(tireUpgradeLevel);
         float optC = COMPOUND_OPT_TEMP_C[compound];
-        float heatWear = 1f + clamp((state.treadC[wheel] - (optC + 35f)) / 60f, 0f, 1.2f);
+        float heatWear = 1f + clamp((state.treadC[wheel] - (optC + 30f)) / 55f, 0f, 1.4f);
         float wearRate = COMPOUND_WEAR_RATE[compound];
+        if (compound == COMPOUND_WET) {
+            wearRate *= 1f - 0.48f * wetness;
+        }
         float distanceWear = load > 0f ? speed * dt
                 * (1.0e-7f + 1.2e-7f * roughness) : 0f;
         float slidingWear = slidingPowerW * dt * heatWear / 25000000f;
@@ -212,8 +246,9 @@ final class TireModel {
         float temperature = state.treadC[wheel];
         float coldPenalty = COMPOUND_COLD_PENALTY[compound]
                 * Math.max(0f, optimumC - temperature);
-        float hotPenalty = .0032f * Math.max(0f, temperature - optimumC - 22f);
-        float temperatureFactor = clamp(1f - coldPenalty - hotPenalty, .62f, 1f);
+        float hotPenalty = COMPOUND_HOT_PENALTY[compound]
+                * Math.max(0f, temperature - optimumC - COMPOUND_HOT_MARGIN_C[compound]);
+        float temperatureFactor = clamp(1f - coldPenalty - hotPenalty, .58f, 1f);
 
         float pressure = state.pressureKpa[wheel];
         float lowPressure = clamp((230f - pressure) / 230f, 0f, 1f);

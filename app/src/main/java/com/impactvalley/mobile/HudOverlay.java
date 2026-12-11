@@ -2050,13 +2050,15 @@ public final class HudOverlay {
                 int selected = TireModel.normalizeCompound(upgradeLevels[part]);
                 for (int grade = 0; grade < TireModel.COMPOUND_COUNT; grade++) {
                     int color = grade == selected
-                            ? (grade == TireModel.COMPOUND_RALLY ? GREEN
+                            ? (grade == TireModel.COMPOUND_WET ? 0xFF38BDF8
+                            : grade == TireModel.COMPOUND_RALLY ? GREEN
                             : grade >= TireModel.COMPOUND_SEMI_SLICK ? ORANGE : CYAN)
                             : UiCanvas.argb(85, 144, 171, 181);
                     round(canvas, meterX + grade * 86f, top + 40f,
                             meterX + grade * 86f + 72f, top + 56f, 6f, color);
                 }
-                int labelColor = selected == TireModel.COMPOUND_RALLY ? GREEN
+                int labelColor = selected == TireModel.COMPOUND_WET ? 0xFF38BDF8
+                        : selected == TireModel.COMPOUND_RALLY ? GREEN
                         : selected >= TireModel.COMPOUND_SEMI_SLICK ? ORANGE : CYAN;
                 label(canvas, TireModel.compoundName(selected), canvasWidth - 535f, top + 55f,
                         25f, labelColor, faceBold, UiCanvas.ALIGN_RIGHT);

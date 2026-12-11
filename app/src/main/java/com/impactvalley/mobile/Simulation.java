@@ -1963,7 +1963,7 @@ public final class Simulation {
                 float compoundStiff = TireModel.corneringStiffnessScale(car.upgradeTires);
                 float pacejkaB = (i < 2 ? 15.0f : 17.2f) * compoundStiff;
                 float pacejkaC = i < 2 ? 1.46f : 1.42f;
-                float pacejkaE = i < 2 ? -0.18f : -0.12f;
+                float pacejkaE = TireModel.pacejkaCurvatureE(car.upgradeTires) + (i < 2 ? -0.02f : 0.02f);
                 float bx = pacejkaB * absSlipAngle;
                 float latNorm = (float) Math.sin(pacejkaC
                         * Math.atan(bx - pacejkaE * (bx - Math.atan(bx))));
@@ -1992,11 +1992,15 @@ public final class Simulation {
                 BrakeModel.finishWheel(car.brakes, i, dt,
                         brakingTorque * car.powertrain.absPressure[i],
                         wheelRadiansBefore, car.powertrain.wheelRadians[i], brakeUpgrade);
+                float wheelWetness = wheelSurface.asphaltBlend * weather.asphaltWetness()
+                        + wheelSurface.gravelBlend * weather.wetness(RoadNetwork.SURFACE_GRAVEL)
+                        + wheelSurface.grassBlend * weather.wetness(RoadNetwork.SURFACE_GRASS);
                 TireModel.step(car.tires, i, dt, normal, longitudinalSpeed,
                         lateralSpeed, car.powertrain.wheelRadians[i] * WHEEL_RADIUS,
-                        roadGrip, car.upgradeTires);
+                        roadGrip, car.upgradeTires, wheelWetness);
                 float rollingResistance = TireModel.rollingResistanceN(car.tires,
                         i, normal, longitudinalSpeed, roadGrip)
+                        * TireModel.rollingResistanceScale(car.upgradeTires)
                         * (wheelSurface.asphaltBlend * weather.rollingResistanceMultiplier(
                                 RoadNetwork.SURFACE_ASPHALT)
                         + wheelSurface.gravelBlend * weather.rollingResistanceMultiplier(
