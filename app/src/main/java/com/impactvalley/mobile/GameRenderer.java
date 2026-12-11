@@ -3629,18 +3629,18 @@ public final class GameRenderer {
                         0xFFD5E0E4, opacity, .015f);
             }
         }
+        float dX = target[0] - camera[0], dY = target[1] - camera[1], dZ = target[2] - camera[2];
+        float dLen = (float) Math.sqrt(dX * dX + dY * dY + dZ * dZ) + 1e-5f;
+        dX /= dLen; dY /= dLen; dZ /= dLen;
+        float hInv = 1f / ((float) Math.sqrt(dX * dX + dZ * dZ) + 1e-5f);
+        float rX = -dZ * hInv, rZ = dX * hInv;
+        float uX = -rZ * dY, uY = rZ * dX - rX * dZ, uZ = rX * dY;
         for (SprayParticle s : sprayParticles) {
             if (s.life <= 0f) continue;
             float dx = s.x - camera[0], dz = s.z - camera[2];
             if (dx * dx + dz * dz > 19600f) continue;
             float age = 1f - s.life / s.maxLife;
             if (s.kind == 0) {
-                float dX = target[0] - camera[0], dY = target[1] - camera[1], dZ = target[2] - camera[2];
-                float dLen = (float) Math.sqrt(dX * dX + dY * dY + dZ * dZ) + 1e-5f;
-                dX /= dLen; dY /= dLen; dZ /= dLen;
-                float hInv = 1f / ((float) Math.sqrt(dX * dX + dZ * dZ) + 1e-5f);
-                float rX = -dZ * hInv, rZ = dX * hInv;
-                float uX = -rZ * dY, uY = rZ * dX - rX * dZ, uZ = rX * dY;
                 float fadeIn = clamp(age / 0.14f, 0f, 1f);
                 float fadeOut = (1f - age) * (1f - 0.25f * age);
                 float size = s.size * (1f + age * 2.15f);
@@ -3660,8 +3660,7 @@ public final class GameRenderer {
                 float pz = dx * vyN - cY * vxN;
                 float pLen = (float) Math.sqrt(px * px + py * py + pz * pz);
                 if (pLen < 1e-4f) {
-                    float hInv = 1f / ((float) Math.sqrt(dx * dx + dz * dz) + 1e-5f);
-                    px = -dz * hInv; py = 0f; pz = dx * hInv;
+                    px = rX; py = 0f; pz = rZ;
                 } else {
                     px /= pLen; py /= pLen; pz /= pLen;
                 }
@@ -3916,7 +3915,7 @@ public final class GameRenderer {
 
         int trafficLimit = skyWeather <= 0 ? 2 : skyWeather == 1 ? 3 : 4;
         int nearbyTraffic = 0;
-        trafficSprayAcc += dt * (11f * qScale);
+        trafficSprayAcc += dt * (18f * qScale);
         boolean emitTraffic = trafficSprayAcc >= 1f;
         if (emitTraffic) trafficSprayAcc -= (float) Math.floor(trafficSprayAcc);
         if (emitTraffic) {
