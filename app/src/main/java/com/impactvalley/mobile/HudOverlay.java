@@ -7351,26 +7351,65 @@ public final class HudOverlay {
                 }
             }
         }
+        // Pressing Up from Settings BACK returns to the active sidebar tab without switching tabs.
+        if (screen == Screen.SETTINGS && cur.id == 99 && dy < 0) {
+            menuFocusId = 100 + settingsCategory;
+            menuClick();
+            invalidate();
+            return true;
+        }
         float cx = (cur.left + cur.right) * 0.5f;
         float cy = (cur.top + cur.bottom) * 0.5f;
+        boolean inSettingsPanel = screen == Screen.SETTINGS && cur.id >= 200;
         MenuTarget best = null;
         float bestScore = Float.POSITIVE_INFINITY;
         for (int i = 0; i < menuTargetCount; i++) {
             MenuTarget cand = menuTargets[i];
             if (cand == cur) continue;
+            if (inSettingsPanel && cand.id >= 100 && cand.id < 100 + SETTINGS_TAB_COUNT) {
+                continue;
+            }
             float tx = (cand.left + cand.right) * 0.5f;
             float ty = (cand.top + cand.bottom) * 0.5f;
-            float along = (tx - cx) * dx + (ty - cy) * dy;
-            if (along <= 4f) continue;
-            float perp = Math.abs((tx - cx) * dy + (ty - cy) * dx);
-            boolean overlap = dx != 0
-                    ? Math.min(cur.bottom, cand.bottom) > Math.max(cur.top, cand.top) + 2f
-                    : Math.min(cur.right, cand.right) > Math.max(cur.left, cand.left) + 2f;
-            float score = along + perp * (overlap ? 1.15f : 2.6f);
+            boolean overlapX = Math.min(cur.right, cand.right) > Math.max(cur.left, cand.left) + 2f;
+            boolean overlapY = Math.min(cur.bottom, cand.bottom) > Math.max(cur.top, cand.top) + 2f;
+            boolean valid;
+            if (dx > 0) {
+                valid = tx > cx + 4f && (cand.left >= cur.right - 8f || (overlapY && cand.right > cur.right + 4f));
+            } else if (dx < 0) {
+                valid = tx < cx - 4f && (cand.right <= cur.left + 8f || (overlapY && cand.left < cur.left - 4f));
+            } else if (dy > 0) {
+                valid = ty > cy + 4f && (cand.top >= cur.bottom - 8f || (overlapX && cand.bottom > cur.bottom + 4f));
+            } else {
+                valid = ty < cy - 4f && (cand.bottom <= cur.top + 8f || (overlapX && cand.top < cur.top - 4f));
+            }
+            if (!valid) continue;
+            float alongGap;
+            float perpGap;
+            boolean overlap;
+            if (dx != 0) {
+                alongGap = dx > 0 ? Math.max(0f, cand.left - cur.right) : Math.max(0f, cur.left - cand.right);
+                overlap = overlapY;
+                perpGap = overlapY ? 0f : Math.max(0f, Math.max(cur.top - cand.bottom, cand.top - cur.bottom));
+            } else {
+                alongGap = dy > 0 ? Math.max(0f, cand.top - cur.bottom) : Math.max(0f, cur.top - cand.bottom);
+                overlap = overlapX;
+                perpGap = overlapX ? 0f : Math.max(0f, Math.max(cur.left - cand.right, cand.left - cur.right));
+            }
+            float centerAlong = (tx - cx) * dx + (ty - cy) * dy;
+            float centerPerp = Math.abs((tx - cx) * dy + (ty - cy) * dx);
+            float score = alongGap + perpGap * 2.5f + centerAlong * 0.15f + centerPerp * (overlap ? 0.12f : 0.35f);
             if (score < bestScore) {
                 bestScore = score;
                 best = cand;
             }
+        }
+        // Pressing Left from the left-most control in a Settings tab returns to the active tab.
+        if (best == null && inSettingsPanel && dx < 0) {
+            menuFocusId = 100 + settingsCategory;
+            menuClick();
+            invalidate();
+            return true;
         }
         if (best != null) {
             menuFocusId = best.id;
@@ -7695,14 +7734,6 @@ public final class HudOverlay {
                 actions.onRepair();
                 actions.onDamageRequested();
             }
-            return true;
-        }
-        if (screen == Screen.SETUP) {
-            menuFocusVisible = true;
-            setupTab = 1 - setupTab;
-            menuFocusId = 100 + setupTab;
-            menuClick();
-            invalidate();
             return true;
         }
         if (screen == Screen.SETTINGS) {
