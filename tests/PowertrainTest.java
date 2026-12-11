@@ -198,6 +198,91 @@ public final class PowertrainTest {
                 "supercar should shift tighter than M4: " + supercarShift + " vs " + m4Shift);
         check(m4SportShift < m4Shift,
                 "sport mode should tighten shift duration vs drive mode: " + m4SportShift + " vs " + m4Shift);
+
+        // 6) Realistic Auto (gamepad/keyboard): brake never enters R; X->N->R and A->N->D work; throttle drives R.
+        Simulation realAuto = new Simulation();
+        realAuto.setRealisticAutoGearbox(true);
+        for (Simulation.TrafficCar traffic : realAuto.trafficCars) traffic.active = false;
+        realAuto.car.z = 700f;
+        realAuto.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+        Simulation.Controls raCtrl = new Simulation.Controls();
+        raCtrl.brake = 1f;
+        for (int i = 0; i < 40; i++) realAuto.step(1f / 60f, raCtrl);
+        check(realAuto.car.gear == 1,
+                "realistic auto must NOT shift to reverse when holding brake: gear=" + realAuto.car.gear);
+        raCtrl.brake = 0f;
+        realAuto.requestShift(-1);
+        realAuto.step(1f / 60f, raCtrl);
+        check(realAuto.car.gear == 0, "first X press in realistic auto should select Neutral: " + realAuto.car.gear);
+        for (int i = 0; i < 35; i++) realAuto.step(1f / 60f, raCtrl);
+        realAuto.requestShift(-1);
+        realAuto.step(1f / 60f, raCtrl);
+        check(realAuto.car.gear == -1, "second X press at stop should select Reverse: " + realAuto.car.gear);
+        raCtrl.throttle = 1f;
+        for (int i = 0; i < 90; i++) realAuto.step(1f / 60f, raCtrl);
+        check(realAuto.car.speedKmh < -3f,
+                "throttle in realistic auto Reverse should accelerate backward: " + realAuto.car.speedKmh);
+        float revSpeed = Math.abs(realAuto.car.speedKmh);
+        raCtrl.throttle = 0f;
+        raCtrl.brake = 1f;
+        for (int i = 0; i < 45; i++) realAuto.step(1f / 60f, raCtrl);
+        check(Math.abs(realAuto.car.speedKmh) < revSpeed,
+                "brake in realistic auto Reverse should slow the car down");
+
+        // 7) Arcade Auto (touchscreen): brake acts as brake while still moving, then engages R after full stop.
+        Simulation arcAuto = new Simulation();
+        arcAuto.setRealisticAutoGearbox(false);
+        for (Simulation.TrafficCar traffic : arcAuto.trafficCars) traffic.active = false;
+        arcAuto.car.z = 700f;
+        arcAuto.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+        Simulation.Controls arcCtrl = new Simulation.Controls();
+        arcCtrl.throttle = 1f;
+        for (int i = 0; i < 60; i++) arcAuto.step(1f / 60f, arcCtrl);
+        arcCtrl.throttle = 0f;
+        arcCtrl.brake = 1f;
+        for (int i = 0; i < 15; i++) {
+            arcAuto.step(1f / 60f, arcCtrl);
+            if (arcAuto.car.speedKmh > 1.5f) {
+                check(arcAuto.car.gear > 0,
+                        "arcade auto must not enter reverse while still rolling forward: speed="
+                                + arcAuto.car.speedKmh);
+            }
+        }
+        for (int i = 0; i < 180; i++) arcAuto.step(1f / 60f, arcCtrl);
+        check(arcAuto.car.gear == -1, "arcade auto should engage reverse after coming to a full stop");
+
+        // 8) Launch Control: activates on M4 when holding brake + throttle at standstill, stays off on Valley 100.
+        Simulation lcSim = new Simulation();
+        lcSim.selectVehicle(2); // Vortex M4 Coupe
+        lcSim.setRealisticAutoGearbox(true);
+        for (Simulation.TrafficCar traffic : lcSim.trafficCars) traffic.active = false;
+        lcSim.car.z = 700f;
+        lcSim.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+        Simulation.Controls lcCtrl = new Simulation.Controls();
+        lcCtrl.brake = 1f;
+        lcCtrl.throttle = 1f;
+        for (int i = 0; i < 90; i++) lcSim.step(1f / 60f, lcCtrl);
+        check(lcSim.car.launchControlActive, "M4 should activate Launch Control when holding brake + throttle at stop");
+        check(lcSim.car.rpm > 3200f && lcSim.car.rpm < 4200f,
+                "M4 Launch Control should hold 2-step RPM near 3800: " + lcSim.car.rpm);
+        check(Math.abs(lcSim.car.speedKmh) < 1.5f,
+                "brakes must hold car stationary while Launch Control is armed: " + lcSim.car.speedKmh);
+        lcCtrl.brake = 0f;
+        for (int i = 0; i < 90; i++) lcSim.step(1f / 60f, lcCtrl);
+        check(!lcSim.car.launchControlActive && lcSim.car.speedKmh > 20f,
+                "releasing brake should launch cleanly and clear launchControlActive: speed=" + lcSim.car.speedKmh);
+
+        Simulation noLcSim = new Simulation();
+        noLcSim.selectVehicle(0); // Valley 100 Sedan (no Launch Control)
+        noLcSim.setRealisticAutoGearbox(true);
+        for (Simulation.TrafficCar traffic : noLcSim.trafficCars) traffic.active = false;
+        noLcSim.car.z = 700f;
+        noLcSim.car.y = Simulation.terrainHeight(0f, 700f) + 1.075f;
+        lcCtrl.brake = 1f;
+        lcCtrl.throttle = 1f;
+        for (int i = 0; i < 60; i++) noLcSim.step(1f / 60f, lcCtrl);
+        check(!noLcSim.car.launchControlActive,
+                "Valley 100 Sedan should not activate Launch Control");
     }
 
     private static void engineBrakingTransfersTorque() {

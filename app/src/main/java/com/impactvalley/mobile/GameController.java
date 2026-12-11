@@ -297,6 +297,9 @@ public final class GameController implements HudOverlay.Actions {
         synchronized (simulation) {
             simulation.selectVehicle(savedVehicleType);
             simulation.setTransmissionMode(savedTransmissionMode);
+            int savedControlMode = preferences.getInt("control_mode", 0);
+            simulation.setRealisticAutoGearbox(savedControlMode == HudOverlay.CONTROLS_GAMEPAD
+                    || savedControlMode == HudOverlay.CONTROLS_KEYBOARD);
             simulation.car.speedSensitiveSteering = speedSensitiveSteering;
             vehicleSetup.apply(simulation.car);
         }
@@ -310,6 +313,7 @@ public final class GameController implements HudOverlay.Actions {
         }
         synchronized (simulation) {
             upgradeCatalog.applyTo(savedVehicleType, simulation.car);
+            positionAtSpawn(0);
             simulation.settleStaticSuspension();
         }
         overlay.setUpgradeLevels(upgradeCatalog.stagesFor(savedVehicleType));
@@ -836,14 +840,14 @@ public final class GameController implements HudOverlay.Actions {
     public boolean isSceneRendering() {
         return overlay.isDriving() || overlay.isReplaying()
                 || overlay.isPausedView() || overlay.isInGameMenu()
-                || overlay.isHudEditing() || overlay.isOnSetup();
+                || overlay.isHudEditing() || overlay.isOnGarage();
     }
 
     public void tick(long frameTimeNanos) {
         if (!active) return;
         boolean simulateWorld = overlay.isDriving()
-                || (multiplayerActive && (overlay.isInGameMenu() || overlay.isOnSetup()));
-        boolean renderScene = simulateWorld || overlay.isReplaying() || overlay.isOnSetup();
+                || (multiplayerActive && (overlay.isInGameMenu() || overlay.isOnGarage()));
+        boolean renderScene = simulateWorld || overlay.isReplaying() || overlay.isOnGarage();
         if (renderScene != sceneRendering) {
             host.onSceneRenderingChanged(renderScene);
             if (renderScene) host.requestRender();
@@ -899,9 +903,9 @@ public final class GameController implements HudOverlay.Actions {
             renderer.stepFreeCamera(fwd, right, up, flySpeed, frameDt);
         } else if (frameDt > 0f
                 && (overlay.isDriving() || overlay.isReplaying()
-                        || overlay.isPausedView() || overlay.isOnSetup())
+                        || overlay.isPausedView() || overlay.isOnGarage())
                 && (Math.abs(gpOrbitX) > 0.001f || Math.abs(gpOrbitY) > 0.001f)) {
-            if (overlay.isOnSetup()) {
+            if (overlay.isOnGarage()) {
                 renderer.adjustSetupCameraOrbit(gpOrbitX * 2.2f * frameDt,
                         gpOrbitY * 1.6f * frameDt);
                 host.requestRender();
@@ -973,7 +977,7 @@ public final class GameController implements HudOverlay.Actions {
             }
             int steps = 0;
             while (!rewindingActive && accumulator >= FIXED_STEP && steps < 6) {
-                if (renderer.isFreeCameraActive() || overlay.isInGameMenu() || overlay.isOnSetup()) {
+                if (renderer.isFreeCameraActive() || overlay.isInGameMenu() || overlay.isOnGarage()) {
                     controls.steer = 0f;
                     controls.throttle = 0f;
                     controls.brake = 0f;
@@ -1203,7 +1207,7 @@ public final class GameController implements HudOverlay.Actions {
             return true;
         }
         if (!overlay.isDriving()) {
-            if (overlay.isOnSetup()) {
+            if (overlay.isOnGarage()) {
                 int action = bindings.actionForKey(code);
                 if (action == ControlBindings.ACT_FOV_DOWN || "BracketLeft".equals(code)) {
                     applyFovDelta(-2f, true); return true;
@@ -1387,12 +1391,6 @@ public final class GameController implements HudOverlay.Actions {
             onPauseRequested();
         } else if (overlay.isPaused()) {
             onResumeRequested();
-        } else if (overlay.isOnUpgradeMenu()) {
-            overlay.showGarage();
-        } else if (overlay.isOnSetup()) {
-            overlay.closeSetup();
-        } else if (overlay.isOnPresets()) {
-            overlay.showGarage();
         } else if (overlay.isOnGarage()) {
             overlay.closeGarage();
         } else if (overlay.isOnSettings()) {
@@ -1460,12 +1458,21 @@ public final class GameController implements HudOverlay.Actions {
         preferences.flush();
         navigator.clear();
         overlay.resetSelectedMapSpawn();
+        boolean resetShowroom = !overlay.isDriving() && !overlay.isPaused() && !overlay.isInGameMenu();
         synchronized (simulation) {
             int wantDensity = RoadNetwork.isCircuitMap() ? circuitTrafficDensity : impactValleyTrafficDensity;
             int wantMode = RoadNetwork.isCircuitMap() ? circuitTrafficMode : impactValleyTrafficMode;
             simulation.trafficDensity = wantDensity;
             simulation.trafficMode = wantMode;
+            if (resetShowroom) {
+                simulation.reset();
+                upgradeCatalog.applyTo(simulation.car.vehicleType, simulation.car);
+                vehicleSetup.apply(simulation.car);
+                positionAtSpawn(0);
+                simulation.settleStaticSuspension();
+            }
         }
+        if (resetShowroom) renderer.resetVisualPose();
         if (notifyHost) host.onHostMapChanged(clamped);
         host.requestOverlayRedraw();
     }
@@ -1786,7 +1793,13 @@ public final class GameController implements HudOverlay.Actions {
         synchronized (simulation) {
             replay.clear();
             rewindBuffer.clear();
+            simulation.reset();
+            upgradeCatalog.applyTo(simulation.car.vehicleType, simulation.car);
+            vehicleSetup.apply(simulation.car);
+            positionAtSpawn(0);
+            simulation.settleStaticSuspension();
         }
+        renderer.resetVisualPose();
         overlay.showMainMenu();
         if (audio != null) audio.pause();
     }
@@ -1946,11 +1959,17 @@ public final class GameController implements HudOverlay.Actions {
         synchronized (simulation) { replay.clear(); replay.record(simulation, 0f); }
         preferences.putInt("paint", paint);
         preferences.flush();
+        host.requestRender();
+        host.requestOverlayRedraw();
     }
 
     @Override
     public void onControlModeChanged(int mode) {
         overlay.setTiltSteer(0f);
+        synchronized (simulation) {
+            simulation.setRealisticAutoGearbox(mode == HudOverlay.CONTROLS_GAMEPAD
+                    || mode == HudOverlay.CONTROLS_KEYBOARD);
+        }
         preferences.putInt("control_mode", mode);
         preferences.flush();
         host.onControlModeChanged(mode);
@@ -2486,6 +2505,7 @@ public final class GameController implements HudOverlay.Actions {
         preferences.putInt("upgrade_" + vehicle + "_" + part,
                 upgradeCatalog.stage(vehicle, part));
         preferences.flush();
+        host.requestRender();
     }
 
     private void setActivePresetSlot(int slot) {
@@ -2624,6 +2644,7 @@ public final class GameController implements HudOverlay.Actions {
         if (audio != null) audio.setVehicleType(vehicleType);
         preferences.putInt("vehicle_type", vehicleType);
         preferences.flush();
+        host.requestRender();
     }
 
     private void replanRouteFromCar() {

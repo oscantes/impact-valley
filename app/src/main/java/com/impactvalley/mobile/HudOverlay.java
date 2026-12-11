@@ -289,7 +289,7 @@ public final class HudOverlay {
     private static final int ROLE_CAM_SPEED_FOV = 27;
     public static final float MAX_STICK_DEADZONE = 0.60f;
 
-    private enum Screen { MAIN, GARAGE, PRESETS, SETUP, UPGRADES, MAP, HANDLING,
+    private enum Screen { MAIN, GARAGE, MAP, HANDLING,
         CHALLENGES, SETTINGS, TRAFFIC,
         GAME, PAUSED_GAME, PAUSE, HUD_EDIT, REPLAY, DAMAGE }
 
@@ -319,7 +319,16 @@ public final class HudOverlay {
 
     private Screen screen = Screen.MAIN;
     private Screen garageReturnScreen = Screen.MAIN;
-    private Screen setupReturnScreen = Screen.GARAGE;
+    private static final int GARAGE_TAB_VEHICLE = 0;
+    private static final int GARAGE_TAB_PARTS = 1;
+    private static final int GARAGE_TAB_SETUP = 2;
+    private static final int GARAGE_TAB_PRESETS = 3;
+    private static final int GARAGE_TAB_COUNT = 4;
+    private static final float DOCK_PANEL_L = 28f;
+    private static final float DOCK_PANEL_R = 948f;
+    private static final float DOCK_CONTENT_L = 56f;
+    private static final float DOCK_CONTENT_R = 920f;
+    private int garageTab = GARAGE_TAB_VEHICLE;
     private Screen settingsReturnScreen = Screen.MAIN;
     private Screen mapReturnScreen = Screen.MAIN;
     private Screen challengesReturnScreen = Screen.MAIN;
@@ -598,10 +607,10 @@ public final class HudOverlay {
     public boolean isHudEditing() { return screen == Screen.HUD_EDIT; }
     public boolean isOnDamageMenu() { return screen == Screen.DAMAGE; }
     public boolean isOnMainMenu() { return screen == Screen.MAIN; }
-    public boolean isOnUpgradeMenu() { return screen == Screen.UPGRADES; }
+    public boolean isOnUpgradeMenu() { return screen == Screen.GARAGE && garageTab == GARAGE_TAB_PARTS; }
     public boolean isOnGarage() { return screen == Screen.GARAGE; }
-    public boolean isOnSetup() { return screen == Screen.SETUP; }
-    public boolean isOnPresets() { return screen == Screen.PRESETS; }
+    public boolean isOnSetup() { return screen == Screen.GARAGE && garageTab == GARAGE_TAB_SETUP; }
+    public boolean isOnPresets() { return screen == Screen.GARAGE && garageTab == GARAGE_TAB_PRESETS; }
     public boolean isOnHandlingMenu() { return screen == Screen.HANDLING; }
     public boolean isOnSettings() { return screen == Screen.SETTINGS; }
     public boolean isOnMap() { return screen == Screen.MAP; }
@@ -966,15 +975,17 @@ public final class HudOverlay {
     public void showGarage() {
         if (screen == Screen.PAUSE) garageReturnScreen = Screen.PAUSE;
         else if (screen == Screen.MAIN) garageReturnScreen = Screen.MAIN;
+        garageTab = GARAGE_TAB_VEHICLE;
         changeScreen(Screen.GARAGE);
     }
     public void closeGarage() { changeScreen(garageReturnScreen); }
     public void showSetup() {
-        if (screen == Screen.PAUSE) setupReturnScreen = Screen.PAUSE;
-        else if (screen == Screen.GARAGE) setupReturnScreen = Screen.GARAGE;
-        changeScreen(Screen.SETUP);
+        if (screen == Screen.PAUSE) garageReturnScreen = Screen.PAUSE;
+        else if (screen == Screen.MAIN) garageReturnScreen = Screen.MAIN;
+        garageTab = GARAGE_TAB_SETUP;
+        changeScreen(Screen.GARAGE);
     }
-    public void closeSetup() { changeScreen(setupReturnScreen); }
+    public void closeSetup() { closeGarage(); }
     public void showSettings() {
         if (screen == Screen.PAUSE) settingsReturnScreen = Screen.PAUSE;
         else if (screen == Screen.MAIN) settingsReturnScreen = Screen.MAIN;
@@ -1198,6 +1209,25 @@ public final class HudOverlay {
         invalidate();
     }
 
+    private boolean hasAnyUpgradeInstalled() {
+        for (int level : upgradeLevels) {
+            if (level > 0) return true;
+        }
+        return false;
+    }
+
+    private void resetUpgradePartsToStock() {
+        if (!hasAnyUpgradeInstalled()) return;
+        menuClick();
+        for (int part = 0; part < upgradeLevels.length; part++) {
+            if (upgradeLevels[part] != 0) {
+                upgradeLevels[part] = 0;
+                actions.onUpgradeChanged(part, 0);
+            }
+        }
+        invalidate();
+    }
+
     public void captureBrakeInspection(BrakeModel.State brakes) {
         System.arraycopy(brakes.rotorC, 0, brakeRotorC, 0, brakeRotorC.length);
         brakeFluidC = brakes.fluidC;
@@ -1256,7 +1286,7 @@ public final class HudOverlay {
         screen = next;
         menuFocusId = defaultMenuFocusId(next);
         renderer.virtualMirrorVisible = (next == Screen.GAME || next == Screen.HUD_EDIT);
-        renderer.setSetupCameraActive(next == Screen.SETUP);
+        renderer.setSetupCameraActive(next == Screen.GARAGE);
         syncVirtualMirrorOffset();
         pointers.clear();
         wheelSteer = 0f;
@@ -1280,7 +1310,7 @@ public final class HudOverlay {
         canvasHeight = (viewHeight - safeTopPixels - safeBottomPixels) * unitsPerPixel;
         if (screen != Screen.GAME && screen != Screen.PAUSED_GAME
                 && screen != Screen.HUD_EDIT && screen != Screen.REPLAY
-                && screen != Screen.SETUP
+                && screen != Screen.GARAGE
                 && (safeLeftPixels | safeTopPixels | safeRightPixels | safeBottomPixels) != 0) {
             canvas.fillLinearGradient(0f, 0f, viewWidth, viewHeight,
                     UiCanvas.argb(242, 6, 20, 29), UiCanvas.argb(206, 10, 33, 41),
@@ -1299,17 +1329,13 @@ public final class HudOverlay {
             drawMenuFocusOverlay(canvas);
         } else if (screen == Screen.REPLAY) {
             drawReplay(canvas);
-        } else if (screen == Screen.SETUP) {
-            drawSetup(canvas);
+        } else if (screen == Screen.GARAGE) {
+            drawGarageDock(canvas);
             drawMenuFocusOverlay(canvas);
         } else {
             drawMenuBackground(canvas);
             switch (screen) {
                 case MAIN: drawMainMenu(canvas); break;
-                case GARAGE: drawGarage(canvas); break;
-                case PRESETS: drawPresets(canvas); break;
-                case SETUP: drawSetup(canvas); break;
-                case UPGRADES: drawUpgrades(canvas); break;
                 case MAP: drawMap(canvas); break;
                 case HANDLING: drawHandlingMenu(canvas); break;
                 case CHALLENGES: drawChallengeMenu(canvas); break;
@@ -1540,7 +1566,7 @@ public final class HudOverlay {
             drawMultiplayerMenuButton(canvas, 95f, top + step, 940f, top + step + btnH,
                     "MULTIPLAYER", mpCaption, multiplayerConnected);
             menuButton(canvas, 95f, top + step * 2f, 940f, top + step * 2f + btnH,
-                    "GARAGE", "VEHICLE, UPGRADES & ASSISTS", false);
+                    "GARAGE", "VEHICLES, PAINT, PARTS & SETUP", false);
             menuButton(canvas, 95f, top + step * 3f, 940f, top + step * 3f + btnH,
                     "MAP", "SWITCH MAP & STARTING POINT", false);
             menuButton(canvas, 95f, top + step * 4f, 940f, top + step * 4f + btnH,
@@ -1552,7 +1578,7 @@ public final class HudOverlay {
         } else {
             String playSub = RoadNetwork.mapName(RoadNetwork.activeMap());
             menuButton(canvas, 95f, 352f, 940f, 440f, "PLAY", playSub, true);
-            menuButton(canvas, 95f, 451f, 940f, 539f, "GARAGE", "VEHICLE, UPGRADES & ASSISTS", false);
+            menuButton(canvas, 95f, 451f, 940f, 539f, "GARAGE", "VEHICLES, PAINT, PARTS & SETUP", false);
             menuButton(canvas, 95f, 550f, 940f, 638f, "MAP", "SWITCH MAP & STARTING POINT", false);
             menuButton(canvas, 95f, 649f, 940f, 737f, "CHALLENGES", "CRASH + DRIVING TESTS", false);
             menuButton(canvas, 95f, 748f, 940f, 836f, "SETTINGS", "CONTROLS + GRAPHICS", false);
@@ -1610,168 +1636,432 @@ public final class HudOverlay {
                 live ? LIME : MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
     }
 
-    private static float garageCardLeft(int index) {
-        int col = index % 3;
-        return 120f + col * 333f;
+    private static final String[] GARAGE_TAB_NAMES = {
+            "VEHICLES", "PARTS", "SETUP", "PRESETS"
+    };
+
+    private static float dockTabWidth() {
+        return (DOCK_CONTENT_R - DOCK_CONTENT_L - 10f * (GARAGE_TAB_COUNT - 1)) / GARAGE_TAB_COUNT;
     }
 
-    private static float garageCardTop(int index) {
-        int row = index / 3;
-        return 282f + row * 254f;
+    private static float dockTabLeft(int tab) {
+        return DOCK_CONTENT_L + tab * (dockTabWidth() + 10f);
     }
 
-    private static float garageRightPanelX(float w) {
-        return Math.max(1165f, w - 1080f);
+    private static float dockVehicleCardWidth() {
+        return (DOCK_CONTENT_R - DOCK_CONTENT_L - 28f) / 3f;
     }
 
-    private float garagePaintRadius(float rightX) {
-        float spacing = (canvasWidth - 90f - rightX - 140f) * 0.25f;
-        return Math.min(44f, spacing * 0.39f);
+    private static float dockVehicleCardLeft(int index) {
+        return DOCK_CONTENT_L + (index % 3) * (dockVehicleCardWidth() + 14f);
     }
 
-    private float garagePaintX(float rightX, int index) {
-        float panelWidth = canvasWidth - 90f - rightX;
-        return rightX + 70f + index * (panelWidth - 140f) * 0.25f;
+    private static float dockVehicleCardTop(int index) {
+        return 196f + (index / 3) * (200f + 14f);
     }
 
-    private void drawGarage(UiCanvas canvas) {
-        label(canvas, "GARAGE", 92f, 206f, 64f, WHITE, faceNarrow, UiCanvas.ALIGN_LEFT);
-        round(canvas, 404f, 160f, 588f, 202f, 14f, UiCanvas.argb(190, 16, 68, 76));
-        strokeRound(canvas, 404f, 160f, 588f, 202f, 14f, UiCanvas.argb(130, 45, 216, 222), 2f);
-        label(canvas, VehicleCatalog.COUNT + " VEHICLES", 496f, 189f, 21f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+    private static float dockPaintX(int index) {
+        return 480f + index * 96f;
+    }
 
-        // Left Showroom Gallery Panel (3x2 studio thumbnail grid)
-        round(canvas, 90f, 230f, 1130f, 940f, 30f, PANEL_SOFT);
-        label(canvas, "VEHICLE GALLERY", 122f, 266f, 20f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "CLICK OR USE ARROWS / D-PAD TO SELECT", 1098f, 266f, 16f,
-                UiCanvas.argb(175, 168, 196, 204), faceBold, UiCanvas.ALIGN_RIGHT);
+    private void compactPill(UiCanvas canvas, float l, float t, float r, float b,
+                             String text, boolean primary, float fontSize) {
+        round(canvas, l, t, r, b, 18f, primary ? UiCanvas.rgb(23, 121, 128) : PANEL);
+        strokeRound(canvas, l, t, r, b, 18f, primary ? CYAN :
+                UiCanvas.argb(130, 98, 143, 153), 2f);
+        label(canvas, text, (l + r) * 0.5f, (t + b) * 0.5f + fontSize * 0.36f,
+                fontSize, WHITE, faceBold, UiCanvas.ALIGN_CENTER);
+    }
 
+    private void drawGarageDock(UiCanvas canvas) {
+        round(canvas, DOCK_PANEL_L, 24f, DOCK_PANEL_R, canvasHeight - 24f, 26f,
+                UiCanvas.argb(226, 7, 22, 31));
+        strokeRound(canvas, DOCK_PANEL_L, 24f, DOCK_PANEL_R, canvasHeight - 24f, 26f,
+                UiCanvas.argb(125, 45, 216, 222), 1.8f);
+
+        VehicleCatalog.Entry sel = VehicleCatalog.get(vehicleType);
+        label(canvas, "GARAGE & SETUP", DOCK_CONTENT_L, 74f, 46f, WHITE,
+                faceNarrow, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Live 3D preview · saved per vehicle & tune slot",
+                DOCK_CONTENT_L + 2f, 102f, 16.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
+
+        label(canvas, sel.shortName, DOCK_CONTENT_R, 64f, 21f, CYAN,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+        String paintLabel = paintName(paintIndex);
+        String metaLabel = sel.powerHp + " HP  ·  " + sel.drivetrain + "  ·  " + paintLabel;
+        label(canvas, metaLabel, DOCK_CONTENT_R, 94f, 15.5f, WHITE,
+                faceBold, UiCanvas.ALIGN_RIGHT);
+        circle(canvas, DOCK_CONTENT_R - metaLabel.length() * 8.6f - 18f, 88f, 7f,
+                palette(paintIndex));
+
+        float tabW = dockTabWidth();
+        for (int t = 0; t < GARAGE_TAB_COUNT; t++) {
+            float tl = dockTabLeft(t);
+            compactPill(canvas, tl, 120f, tl + tabW, 176f,
+                    GARAGE_TAB_NAMES[t], garageTab == t, 20f);
+        }
+
+        switch (garageTab) {
+            case GARAGE_TAB_PARTS:
+                drawGaragePartsTab(canvas);
+                break;
+            case GARAGE_TAB_SETUP:
+                drawGarageSetupTab(canvas);
+                break;
+            case GARAGE_TAB_PRESETS:
+                drawGaragePresetsTab(canvas);
+                break;
+            default:
+                drawGarageVehicleTab(canvas, sel);
+                break;
+        }
+
+        pill(canvas, DOCK_CONTENT_L, 954f, 320f, 1030f, "BACK", false);
+        if (garageTab == GARAGE_TAB_SETUP) {
+            pill(canvas, 344f, 954f, DOCK_CONTENT_R, 1030f, "RESET TO STOCK", false);
+        } else if (garageTab == GARAGE_TAB_PARTS) {
+            boolean anyParts = hasAnyUpgradeInstalled();
+            compactPill(canvas, 344f, 954f, DOCK_CONTENT_R, 1030f,
+                    "RESET PARTS TO STOCK", anyParts, 24f);
+        } else {
+            String driveLabel = garageReturnScreen == Screen.PAUSE ? "RESUME DRIVE" : "DRIVE NOW";
+            pill(canvas, 344f, 954f, DOCK_CONTENT_R, 1030f, driveLabel, true);
+        }
+
+        // Live 3D viewport camera reset pill & orbit hint in the open right area
+        round(canvas, canvasWidth - 364f, 26f, canvasWidth - 28f, 102f, 22f,
+                UiCanvas.argb(180, 6, 23, 31));
+        compactPill(canvas, canvasWidth - 344f, 38f, canvasWidth - 48f, 90f,
+                "RESET VIEW", false, 22f);
+        float viewCenter = (DOCK_PANEL_R + canvasWidth) * 0.5f;
+        round(canvas, viewCenter - 390f, canvasHeight - 74f,
+                viewCenter + 390f, canvasHeight - 28f, 16f,
+                UiCanvas.argb(170, 6, 23, 31));
+        label(canvas, "DRAG 3D VIEW TO ORBIT  •  RIGHT STICK OR [ / ] TO INSPECT",
+                viewCenter, canvasHeight - 44f, 16f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+    }
+
+    private void drawGarageVehicleTab(UiCanvas canvas, VehicleCatalog.Entry sel) {
+        float cardW = dockVehicleCardWidth();
+        float cardH = 200f;
         for (int type = 0; type < VehicleCatalog.COUNT; type++) {
             VehicleCatalog.Entry entry = VehicleCatalog.get(type);
-            float left = garageCardLeft(type);
-            float top = garageCardTop(type);
-            float right = left + 314f;
-            float bottom = top + 236f;
+            float left = dockVehicleCardLeft(type);
+            float top = dockVehicleCardTop(type);
+            float right = left + cardW;
+            float bottom = top + cardH;
             boolean selected = vehicleType == type;
 
-            round(canvas, left, top, right, bottom, 18f,
+            round(canvas, left, top, right, bottom, 16f,
                     selected ? UiCanvas.argb(232, 17, 74, 84) : UiCanvas.argb(215, 13, 21, 28));
-            strokeRound(canvas, left, top, right, bottom, 18f,
+            strokeRound(canvas, left, top, right, bottom, 16f,
                     selected ? CYAN : UiCanvas.argb(92, 91, 139, 148),
-                    selected ? 4f : 2f);
+                    selected ? 3.5f : 1.6f);
 
-            // Studio 3D car thumbnail area
-            float imgL = left + 8f, imgT = top + 8f, imgR = right - 8f, imgB = top + 162f;
-            round(canvas, imgL, imgT, imgR, imgB, 12f, UiCanvas.argb(245, 16, 24, 34));
-            boolean drawn = canvas.drawImage(entry.thumbPath, imgL, imgT, imgR, imgB, 12f);
+            float imgL = left + 7f, imgT = top + 7f, imgR = right - 7f, imgB = top + 141f;
+            round(canvas, imgL, imgT, imgR, imgB, 11f, UiCanvas.argb(245, 16, 24, 34));
+            boolean drawn = canvas.drawImage(entry.thumbPath, imgL, imgT, imgR, imgB, 11f);
             if (!drawn) {
-                // Clean vector fallback while thumbnail finishes loading
-                round(canvas, imgL + 36f, imgT + 56f, imgR - 36f, imgB - 34f, 14f,
+                round(canvas, imgL + 30f, imgT + 46f, imgR - 30f, imgB - 28f, 12f,
                         UiCanvas.argb(180, (entry.previewAccentArgb >>> 16) & 255,
                                 (entry.previewAccentArgb >>> 8) & 255, entry.previewAccentArgb & 255));
-                label(canvas, entry.shortName, (imgL + imgR) * 0.5f, (imgT + imgB) * 0.56f, 20f,
+                label(canvas, entry.shortName, (imgL + imgR) * 0.5f, (imgT + imgB) * 0.56f, 18f,
                         WHITE, faceBold, UiCanvas.ALIGN_CENTER);
             }
 
-            // Top-right drivetrain badge
-            round(canvas, imgR - 62f, imgT + 8f, imgR - 8f, imgT + 34f, 8f,
+            round(canvas, imgR - 56f, imgT + 7f, imgR - 7f, imgT + 31f, 7f,
                     UiCanvas.argb(205, 8, 16, 24));
-            strokeRound(canvas, imgR - 62f, imgT + 8f, imgR - 8f, imgT + 34f, 8f,
-                    UiCanvas.argb(130, 45, 216, 222), 1.5f);
-            label(canvas, entry.drivetrain, imgR - 35f, imgT + 27f, 15f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            strokeRound(canvas, imgR - 56f, imgT + 7f, imgR - 7f, imgT + 31f, 7f,
+                    UiCanvas.argb(130, 45, 216, 222), 1.2f);
+            label(canvas, entry.drivetrain, imgR - 31.5f, imgT + 24f, 13.5f,
+                    CYAN, faceBold, UiCanvas.ALIGN_CENTER);
 
-            // Top-left active badge on selected vehicle
             if (selected) {
-                round(canvas, imgL + 8f, imgT + 8f, imgL + 92f, imgT + 34f, 8f, CYAN);
-                label(canvas, "SELECTED", imgL + 50f, imgT + 26f, 13f,
+                round(canvas, imgL + 7f, imgT + 7f, imgL + 84f, imgT + 31f, 7f, CYAN);
+                label(canvas, "ACTIVE", imgL + 45.5f, imgT + 24f, 12.5f,
                         UiCanvas.rgb(8, 22, 26), faceBold, UiCanvas.ALIGN_CENTER);
             }
 
-            // Card footer: name & key specs
-            label(canvas, entry.shortName, left + 16f, top + 194f, 24f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, entry.powerHp + " HP  \u2022  " + entry.weightKg + " KG",
-                    left + 16f, top + 220f, 16f, selected ? CYAN : MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, VEHICLE_ROLES[type], right - 14f, top + 220f, 14f,
+            label(canvas, entry.shortName, left + 13f, top + 166f, 20f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, entry.powerHp + " HP · " + entry.weightKg + " KG",
+                    left + 13f, top + 189f, 14f, selected ? CYAN : MUTED,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, VEHICLE_ROLES[type], right - 12f, top + 189f, 12.5f,
                     UiCanvas.argb(190, 172, 198, 206), faceBold, UiCanvas.ALIGN_RIGHT);
         }
 
-        // Selected vehicle tagline + Upgrades / Setup actions under gallery
-        VehicleCatalog.Entry sel = VehicleCatalog.get(vehicleType);
-        label(canvas, sel.tagline, 122f, 814f, 21f, WHITE, face, UiCanvas.ALIGN_LEFT);
-        pill(canvas, 120f, 836f, 598f, 914f, "UPGRADE PARTS", false);
-        pill(canvas, 618f, 836f, 1100f, 914f, "VEHICLE SETUP", false);
+        // Specs & live performance bars
+        round(canvas, DOCK_CONTENT_L, 622f, DOCK_CONTENT_R, 792f, 18f, PANEL);
+        label(canvas, sel.fullName, DOCK_CONTENT_L + 22f, 654f, 22f, CYAN,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, VEHICLE_ROLES[vehicleType], DOCK_CONTENT_R - 22f, 654f, 15.5f,
+                MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+        label(canvas, sel.tagline, DOCK_CONTENT_L + 22f, 681f, 15.5f, WHITE,
+                face, UiCanvas.ALIGN_LEFT);
 
-        // Right Details, Stats, Paint & Presets Panel
-        float rightX = garageRightPanelX(canvasWidth);
-        float panelR = canvasWidth - 90f;
-        round(canvas, rightX, 230f, panelR, 940f, 30f, PANEL_SOFT);
-        label(canvas, sel.fullName, rightX + 42f, 286f, 33f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, sel.category + "  \u2022  " + sel.drivetrain + "  \u2022  "
-                        + sel.powerHp + " HP  \u2022  " + sel.weightKg + " KG",
-                rightX + 42f, 322f, 19f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Each car stores its own upgrades, tune slots, and setup.",
-                rightX + 42f, 354f, 17f, MUTED, face, UiCanvas.ALIGN_LEFT);
-
-        label(canvas, "PERFORMANCE", rightX + 42f, 394f, 17f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
         float[] stats = VEHICLE_STATS[vehicleType];
-        float barL = rightX + 195f;
-        float barR = panelR - 42f;
-        drawGarageStat(canvas, rightX + 42f, barL, barR, 434f, "ACCEL", Math.min(1f,
+        float barL = DOCK_CONTENT_L + 165f;
+        float barR = DOCK_CONTENT_R - 22f;
+        drawGarageStat(canvas, DOCK_CONTENT_L + 22f, barL, barR, 718f, "ACCEL", Math.min(1f,
                 stats[0] + 0.018f * (upgradeLevels[0] + upgradeLevels[5])
                         + 0.012f * (upgradeLevels[6] + upgradeLevels[7] + upgradeLevels[8])));
-        drawGarageStat(canvas, rightX + 42f, barL, barR, 484f, "HANDLING", Math.min(1f,
+        drawGarageStat(canvas, DOCK_CONTENT_L + 22f, barL, barR, 748f, "HANDLING", Math.min(1f,
                 stats[1] + 0.016f * (upgradeLevels[1] + upgradeLevels[2] + upgradeLevels[11])
                         + 0.012f * (upgradeLevels[8] + upgradeLevels[9])));
-        drawGarageStat(canvas, rightX + 42f, barL, barR, 534f, "STRUCTURE", Math.min(1f,
+        drawGarageStat(canvas, DOCK_CONTENT_L + 22f, barL, barR, 778f, "STRUCTURE", Math.min(1f,
                 stats[2] + 0.055f * upgradeLevels[4]));
 
-        fill(canvas, rightX + 42f, 566f, panelR - 42f, 568f, UiCanvas.argb(85, 144, 171, 181));
-        label(canvas, "EXTERIOR PAINT", rightX + 42f, 608f, 24f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, paintName(paintIndex), panelR - 42f, 608f, 22f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
-        float paintRadius = garagePaintRadius(rightX);
+        // Live Exterior Paint swatches
+        round(canvas, DOCK_CONTENT_L, 806f, DOCK_CONTENT_R, 936f, 18f, PANEL);
+        label(canvas, "EXTERIOR PAINT", DOCK_CONTENT_L + 22f, 846f, 21f, WHITE,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, paintName(paintIndex), DOCK_CONTENT_L + 22f, 878f, 20f, CYAN,
+                faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "Updates car body & bumpers live in 3D", DOCK_CONTENT_L + 22f,
+                908f, 14.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
         for (int i = 0; i < 5; i++) {
-            float cx = garagePaintX(rightX, i);
-            float cy = 684f;
-            circle(canvas, cx, cy, paintRadius, palette(i));
-            circleStroke(canvas, cx, cy, paintRadius + 7f, i == paintIndex ? CYAN :
-                    UiCanvas.argb(85, 236, 247, 249), i == paintIndex ? 5f : 2f);
+            float cx = dockPaintX(i);
+            float cy = 871f;
+            circle(canvas, cx, cy, 30f, palette(i));
+            circleStroke(canvas, cx, cy, 36f, i == paintIndex ? CYAN :
+                    UiCanvas.argb(90, 236, 247, 249), i == paintIndex ? 4.5f : 1.8f);
         }
-
-        fill(canvas, rightX + 42f, 756f, panelR - 42f, 758f, UiCanvas.argb(85, 144, 171, 181));
-        label(canvas, "TUNE PRESETS", rightX + 42f, 796f, 24f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Save up to 3 builds & compare proving-ground times.",
-                rightX + 42f, 822f, 17f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        pill(canvas, rightX + 42f, 840f, panelR - 42f, 914f, "OPEN TUNE PRESETS", false);
-        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
     }
 
     private void drawGarageStat(UiCanvas canvas, float labelX, float barL, float barR,
                                 float y, String name, float value) {
-        label(canvas, name, labelX, y, 19f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-        meter(canvas, barL, y - 19f, barR, value, CYAN);
+        label(canvas, name, labelX, y, 16.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+        slimMeter(canvas, barL, y - 13f, barR, value, CYAN);
     }
 
-    private void drawPresets(UiCanvas canvas) {
-        label(canvas, "TUNE PRESETS", 92f, 235f, 66f, WHITE, faceNarrow,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, VEHICLE_FULL_NAMES[vehicleType]
-                        + "  •  Save three setups and compare measured test results.",
-                96f, 273f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+    private void drawGaragePartsTab(UiCanvas canvas) {
+        float tabMid = (DOCK_CONTENT_L + DOCK_CONTENT_R) * 0.5f;
+        compactPill(canvas, DOCK_CONTENT_L, 192f, tabMid - 8f, 244f,
+                "POWER & CHASSIS", upgradePage == 0, 20f);
+        compactPill(canvas, tabMid + 8f, 192f, DOCK_CONTENT_R, 244f,
+                "CONTROL & AERO", upgradePage == 1, 20f);
+
+        for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
+            int part = UPGRADE_DISPLAY_ORDER[upgradePage * UPGRADES_PER_PAGE + row];
+            float top = 258f + row * 112f;
+            float height = 98f;
+            round(canvas, DOCK_CONTENT_L, top, DOCK_CONTENT_R, top + height, 15f, PANEL);
+            label(canvas, UPGRADE_NAMES[part], 78f, top + 36f, 21f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+
+            String desc = part == 1
+                    ? TireModel.compoundDescription(upgradeLevels[part])
+                    : UPGRADE_DESCRIPTIONS[part];
+            label(canvas, desc, 78f, top + 73f, 14.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
+
+            float meterX = 290f;
+            if (part == 1) {
+                int selected = TireModel.normalizeCompound(upgradeLevels[part]);
+                for (int grade = 0; grade < TireModel.COMPOUND_COUNT; grade++) {
+                    int color = grade == selected
+                            ? (grade == TireModel.COMPOUND_WET ? 0xFF38BDF8
+                            : grade == TireModel.COMPOUND_RALLY ? GREEN
+                            : grade >= TireModel.COMPOUND_SEMI_SLICK ? ORANGE : CYAN)
+                            : UiCanvas.argb(85, 144, 171, 181);
+                    round(canvas, meterX + grade * 35f, top + 22f,
+                            meterX + grade * 35f + 29f, top + 34f, 5f, color);
+                }
+                int labelColor = selected == TireModel.COMPOUND_WET ? 0xFF38BDF8
+                        : selected == TireModel.COMPOUND_RALLY ? GREEN
+                        : selected >= TireModel.COMPOUND_SEMI_SLICK ? ORANGE : CYAN;
+                label(canvas, TireModel.compoundName(selected), 694f, top + 36f,
+                        19f, labelColor, faceBold, UiCanvas.ALIGN_RIGHT);
+            } else {
+                for (int stage = 0; stage < MAX_UPGRADE_LEVEL; stage++) {
+                    int color = stage < upgradeLevels[part]
+                            ? CYAN : UiCanvas.argb(85, 144, 171, 181);
+                    round(canvas, meterX + stage * 42f, top + 23f,
+                            meterX + stage * 42f + 35f, top + 33f, 5f, color);
+                }
+                String stageLabel = upgradeLevels[part] == 0 ? "STOCK"
+                        : "STAGE " + upgradeLevels[part] + " / " + MAX_UPGRADE_LEVEL;
+                label(canvas, stageLabel, 694f, top + 36f, 19f, CYAN,
+                        faceBold, UiCanvas.ALIGN_RIGHT);
+            }
+
+            pill(canvas, 712f, top + 14f, 804f, top + height - 14f,
+                    "−", upgradeLevels[part] > 0);
+            pill(canvas, 818f, top + 14f, 910f, top + height - 14f,
+                    "+", upgradeLevels[part] < MAX_UPGRADE_LEVEL);
+        }
+    }
+
+    private void drawGarageSetupTab(UiCanvas canvas) {
+        float tabMid = (DOCK_CONTENT_L + DOCK_CONTENT_R) * 0.5f;
+        compactPill(canvas, DOCK_CONTENT_L, 192f, tabMid - 8f, 244f,
+                "STANCE & TIRES", setupTab == 0, 20f);
+        compactPill(canvas, tabMid + 8f, 192f, DOCK_CONTENT_R, 244f,
+                "CHASSIS & ASSISTS", setupTab == 1, 20f);
+
+        if (setupTab == 0) {
+            float[] live = simulation.car.tires.pressureKpa;
+            int compound = TireModel.normalizeCompound(upgradeLevels[1]);
+            drawSetupRow(canvas, 258f, 85f, "TIRE COMPOUND",
+                    TireModel.compoundDescription(compound),
+                    TireModel.compoundShortName(compound),
+                    compound > 0,
+                    compound < TireModel.COMPOUND_COUNT - 1);
+            drawSetupRow(canvas, 355f, 85f, "FRONT TIRE",
+                    "LIVE " + Math.round(live[0]) + " / " + Math.round(live[1])
+                            + " KPA · 230–250 OPTIMAL",
+                    frontColdPressureKpa + " KPA",
+                    frontColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
+                    frontColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
+            drawSetupRow(canvas, 452f, 85f, "REAR TIRE",
+                    "LIVE " + Math.round(live[2]) + " / " + Math.round(live[3])
+                            + " KPA · 230–250 OPTIMAL",
+                    rearColdPressureKpa + " KPA",
+                    rearColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
+                    rearColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
+            drawSetupRow(canvas, 549f, 85f, "FRONT WHEEL OFFSET",
+                    "Negative = tucked inward · Positive = wider track",
+                    formatSignedMm(frontWheelOffsetMm),
+                    frontWheelOffsetMm > VehicleSetup.MIN_WHEEL_OFFSET_MM,
+                    frontWheelOffsetMm < VehicleSetup.MAX_WHEEL_OFFSET_MM);
+            drawSetupRow(canvas, 646f, 85f, "REAR WHEEL OFFSET",
+                    "Negative = tucked inward · Positive = wider track",
+                    formatSignedMm(rearWheelOffsetMm),
+                    rearWheelOffsetMm > VehicleSetup.MIN_WHEEL_OFFSET_MM,
+                    rearWheelOffsetMm < VehicleSetup.MAX_WHEEL_OFFSET_MM);
+            drawSetupRow(canvas, 743f, 85f, "FRONT RIDE HEIGHT",
+                    "Negative = lowered stance · Positive = raised clearance",
+                    formatSignedMm(frontRideHeightMm),
+                    frontRideHeightMm > VehicleSetup.MIN_RIDE_HEIGHT_MM,
+                    frontRideHeightMm < VehicleSetup.MAX_RIDE_HEIGHT_MM);
+            drawSetupRow(canvas, 840f, 85f, "REAR RIDE HEIGHT",
+                    "Negative = lowered stance · Positive = raised clearance",
+                    formatSignedMm(rearRideHeightMm),
+                    rearRideHeightMm > VehicleSetup.MIN_RIDE_HEIGHT_MM,
+                    rearRideHeightMm < VehicleSetup.MAX_RIDE_HEIGHT_MM);
+        } else {
+            drawSetupRow(canvas, 256f, 66f, "BRAKE BIAS",
+                    "Higher = stable understeer · Lower = trail rotation",
+                    brakeBiasFrontPct + "% FRONT",
+                    brakeBiasFrontPct > VehicleSetup.MIN_BRAKE_BIAS_PCT,
+                    brakeBiasFrontPct < VehicleSetup.MAX_BRAKE_BIAS_PCT);
+            drawSetupRow(canvas, 330f, 66f, "BRAKE FORCE",
+                    "Lower = threshold control · Higher = sharper bite",
+                    brakeForcePct + "% FORCE",
+                    brakeForcePct > VehicleSetup.MIN_BRAKE_FORCE_PCT,
+                    brakeForcePct < VehicleSetup.MAX_BRAKE_FORCE_PCT);
+            String lsdLabel = lsdLockPct == 0 ? "0% OPEN"
+                    : lsdLockPct >= 100 ? "100% LOCKED" : lsdLockPct + "% LSD";
+            drawSetupRow(canvas, 404f, 66f, "LSD LOCK",
+                    "Open = smooth turn-in · High = drift rear lock",
+                    lsdLabel,
+                    lsdLockPct > VehicleSetup.MIN_LSD_LOCK_PCT,
+                    lsdLockPct < VehicleSetup.MAX_LSD_LOCK_PCT);
+            String arbLabel = arbBalancePct == 0 ? "NEUTRAL"
+                    : arbBalancePct > 0 ? "+" + arbBalancePct + "% FRONT"
+                    : "+" + (-arbBalancePct) + "% REAR";
+            drawSetupRow(canvas, 478f, 66f, "ARB BALANCE",
+                    "Front = stable understeer · Rear = sharper rotation",
+                    arbLabel,
+                    arbBalancePct > VehicleSetup.MIN_ARB_BALANCE_PCT,
+                    arbBalancePct < VehicleSetup.MAX_ARB_BALANCE_PCT);
+            drawSetupRow(canvas, 552f, 66f, "STEERING ANGLE",
+                    "Lower = calm control · Higher = tighter drift lock",
+                    maxSteerAngleDeg + "° LOCK",
+                    maxSteerAngleDeg > VehicleSetup.MIN_STEER_ANGLE_DEG,
+                    maxSteerAngleDeg < VehicleSetup.MAX_STEER_ANGLE_DEG);
+
+            round(canvas, DOCK_CONTENT_L, 628f, DOCK_CONTENT_R, 724f, 16f, PANEL);
+            float btnL = DOCK_CONTENT_L + 20f;
+            float btnR = DOCK_CONTENT_R - 20f;
+            float modeGap = 10f;
+            float modeW = (btnR - btnL - modeGap * 2f) / 3f;
+            label(canvas, "TRANSMISSION", btnL, 658f, 20.5f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            String modeHint = transmissionMode == GearboxModel.MODE_AUTO_SPORT
+                    ? "High revs · brake downshifts"
+                    : transmissionMode == GearboxModel.MODE_MANUAL
+                    ? "Manual sequential shifting"
+                    : "Smooth cruise · kickdown";
+            label(canvas, modeHint, btnR, 656f, 15f,
+                    transmissionMode == GearboxModel.MODE_AUTO_SPORT
+                            ? UiCanvas.argb(255, 255, 206, 68) : MUTED,
+                    face, UiCanvas.ALIGN_RIGHT);
+            compactPill(canvas, btnL, 670f, btnL + modeW, 714f, "AUTO D",
+                    transmissionMode == GearboxModel.MODE_AUTO_DRIVE, 19f);
+            compactPill(canvas, btnL + modeW + modeGap, 670f,
+                    btnL + modeW * 2f + modeGap, 714f, "SPORT S",
+                    transmissionMode == GearboxModel.MODE_AUTO_SPORT, 19f);
+            compactPill(canvas, btnL + modeW * 2f + modeGap * 2f, 670f, btnR, 714f,
+                    "SEQUENTIAL", transmissionMode == GearboxModel.MODE_MANUAL, 19f);
+
+            round(canvas, DOCK_CONTENT_L, 734f, DOCK_CONTENT_R, 932f, 16f, PANEL);
+            label(canvas, "ANTI-LOCK BRAKES", btnL, 766f, 20f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "Prevents wheel lockup under hard braking.",
+                    btnL, 790f, 14.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
+            compactPill(canvas, btnR - 184f, 744f, btnR, 794f,
+                    absEnabled ? "ABS ON" : "ABS OFF", absEnabled, 20f);
+
+            label(canvas, "TRACTION CONTROL", btnL, 830f, 20f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "Cuts engine torque when driven wheels spin.",
+                    btnL, 854f, 14.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
+            compactPill(canvas, btnR - 184f, 808f, btnR, 858f,
+                    tractionControlEnabled ? "TCS ON" : "TCS OFF", tractionControlEnabled, 20f);
+
+            label(canvas, "STABILITY CONTROL", btnL, 894f, 20f, WHITE,
+                    faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "Brakes individual wheels to calm a slide.",
+                    btnL, 918f, 14.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
+            compactPill(canvas, btnR - 184f, 872f, btnR, 922f,
+                    stabilityControlEnabled ? "ESC ON" : "ESC OFF",
+                    stabilityControlEnabled, 20f);
+        }
+    }
+
+    private void drawGaragePresetsTab(UiCanvas canvas) {
+        label(canvas, "TUNE SLOTS  ·  " + VEHICLE_FULL_NAMES[vehicleType],
+                DOCK_CONTENT_L + 4f, 224f, 19f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+        label(canvas, "3 SLOTS PER CAR", DOCK_CONTENT_R - 4f, 224f, 16f,
+                MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+
         for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
-            float top = 300f + slot * 207f;
+            float top = 252f + slot * 228f;
+            float bottom = top + 212f;
             GaragePresetCatalog.Preset preset = garagePresets == null ? null
                     : garagePresets.get(vehicleType, slot);
             boolean active = slot == activePresetSlot;
-            round(canvas, 90f, top, canvasWidth - 90f, top + 185f, 25f,
-                    active ? UiCanvas.argb(210, 16, 66, 72) : PANEL_SOFT);
-            strokeRound(canvas, 90f, top, canvasWidth - 90f, top + 185f, 25f,
-                    active ? CYAN : UiCanvas.argb(80, 91, 139, 148), active ? 3f : 1f);
-            label(canvas, "SLOT " + (slot + 1) + (active ? "  /  ACTIVE" : ""),
-                    125f, top + 45f, 28f, active ? CYAN : WHITE,
+            round(canvas, DOCK_CONTENT_L, top, DOCK_CONTENT_R, bottom, 18f,
+                    active ? UiCanvas.argb(215, 16, 66, 72) : PANEL);
+            strokeRound(canvas, DOCK_CONTENT_L, top, DOCK_CONTENT_R, bottom, 18f,
+                    active ? CYAN : UiCanvas.argb(80, 91, 139, 148), active ? 2.8f : 1.4f);
+
+            label(canvas, "SLOT " + (slot + 1) + (active ? "  •  ACTIVE" : ""),
+                    DOCK_CONTENT_L + 24f, top + 48f, 23f, active ? CYAN : WHITE,
                     faceBold, UiCanvas.ALIGN_LEFT);
+
+            if (preset != null) {
+                circle(canvas, DOCK_CONTENT_L + 296f, top + 40f, 10f, palette(preset.paint));
+                circleStroke(canvas, DOCK_CONTENT_L + 296f, top + 40f, 12f,
+                        UiCanvas.argb(140, 236, 247, 249), 1.5f);
+                label(canvas, paintName(preset.paint), DOCK_CONTENT_L + 318f, top + 47f,
+                        16f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+            }
+
+            compactPill(canvas, DOCK_CONTENT_R - 294f, top + 16f,
+                    DOCK_CONTENT_R - 156f, top + 74f, "SAVE", false, 20f);
+            compactPill(canvas, DOCK_CONTENT_R - 144f, top + 16f,
+                    DOCK_CONTENT_R - 18f, top + 74f, "LOAD", preset != null, 20f);
+
+            fill(canvas, DOCK_CONTENT_L + 22f, top + 86f,
+                    DOCK_CONTENT_R - 22f, top + 88f, UiCanvas.argb(70, 144, 171, 181));
+
             if (preset == null) {
-                label(canvas, "Empty  •  Save your current parts, tire setup and paint.",
-                        125f, top + 96f, 23f, MUTED, face, UiCanvas.ALIGN_LEFT);
+                label(canvas, "Empty slot · Save your current parts, paint, stance & setup.",
+                        DOCK_CONTENT_L + 24f, top + 132f, 18.5f, WHITE, face, UiCanvas.ALIGN_LEFT);
+                label(canvas, "Run Handling Test Area with an active slot to record benchmarks.",
+                        DOCK_CONTENT_L + 24f, top + 168f, 15.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
             } else {
                 int installedStages = 0;
                 for (int i = 0; i < preset.upgrades.length; i++) {
@@ -1779,28 +2069,418 @@ public final class HudOverlay {
                 }
                 String compoundName = preset.upgrades.length > 1
                         ? TireModel.compoundShortName(preset.upgrades[1]) : "STANDARD";
-                label(canvas, installedStages + " stages  •  "
-                                + compoundName + "  •  "
+                label(canvas, installedStages + " stages  ·  "
+                                + compoundName + "  ·  "
                                 + preset.frontPressureKpa + "/"
-                                + preset.rearPressureKpa + " kPa  •  "
+                                + preset.rearPressureKpa + " kPa  ·  "
                                 + (preset.abs ? "ABS " : "")
                                 + (preset.tractionControl ? "TC " : "")
                                 + (preset.stabilityControl ? "ESC" : ""),
-                        125f, top + 87f, 21f, WHITE, face, UiCanvas.ALIGN_LEFT);
+                        DOCK_CONTENT_L + 24f, top + 122f, 18f, WHITE, face, UiCanvas.ALIGN_LEFT);
                 label(canvas, "0–100 " + presetTime(preset.zeroTo100Seconds)
-                                + "     100–0 " + presetDistance(preset.brake100to0Meters)
-                                + "     SLALOM " + presetTime(preset.slalomSeconds)
-                                + "     SKIDPAD " + presetScore(preset.skidpadScore),
-                        125f, top + 138f, 20f, CYAN, faceBold, UiCanvas.ALIGN_LEFT);
+                                + "    ·    100–0 " + presetDistance(preset.brake100to0Meters)
+                                + "    ·    SLALOM " + presetTime(preset.slalomSeconds)
+                                + "    ·    SKIDPAD " + presetScore(preset.skidpadScore),
+                        DOCK_CONTENT_L + 24f, top + 158f, 17.5f, CYAN,
+                        faceBold, UiCanvas.ALIGN_LEFT);
+                label(canvas, "BIAS " + preset.brakeBiasFrontPct + "%  ·  LSD "
+                                + preset.lsdLockPct + "%  ·  OFFSET "
+                                + formatSignedMm(preset.frontWheelOffsetMm) + "/"
+                                + formatSignedMm(preset.rearWheelOffsetMm) + "  ·  HEIGHT "
+                                + formatSignedMm(preset.frontRideHeightMm) + "/"
+                                + formatSignedMm(preset.rearRideHeightMm),
+                        DOCK_CONTENT_L + 24f, top + 190f, 14.5f, MUTED,
+                        face, UiCanvas.ALIGN_LEFT);
             }
-            float right = canvasWidth - 120f;
-            pill(canvas, right - 540f, top + 53f, right - 295f, top + 128f,
-                    "SAVE", false);
-            pill(canvas, right - 270f, top + 53f, right, top + 128f,
-                    "LOAD", preset != null);
         }
-        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f,
-                "BACK", false);
+    }
+
+    private void stepUpgradePart(int row, int delta) {
+        if (row < 0 || row >= UPGRADES_PER_PAGE) return;
+        int part = UPGRADE_DISPLAY_ORDER[upgradePage * UPGRADES_PER_PAGE + row];
+        int next = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, upgradeLevels[part] + delta));
+        if (next != upgradeLevels[part]) {
+            menuClick();
+            upgradeLevels[part] = next;
+            actions.onUpgradeChanged(part, next);
+            invalidate();
+        }
+    }
+
+    private void stepSetupRow(int row, int delta) {
+        if (setupTab == 0) {
+            switch (row) {
+                case 0: changeTireCompound(delta); break;
+                case 1: changePressure(0, delta); break;
+                case 2: changePressure(1, delta); break;
+                case 3: changeWheelOffset(0, delta); break;
+                case 4: changeWheelOffset(1, delta); break;
+                case 5: changeRideHeight(0, delta); break;
+                case 6: changeRideHeight(1, delta); break;
+                default: break;
+            }
+        } else {
+            switch (row) {
+                case 0: changeBrakeBias(delta); break;
+                case 1: changeBrakeForce(delta); break;
+                case 2: changeLsdLock(delta); break;
+                case 3: changeArbBalance(delta); break;
+                case 4: changeMaxSteerAngle(delta); break;
+                default: break;
+            }
+        }
+    }
+
+    private void triggerGarageFooterAction() {
+        if (garageTab == GARAGE_TAB_SETUP) {
+            resetSetupHandling();
+        } else if (garageTab == GARAGE_TAB_PARTS) {
+            resetUpgradePartsToStock();
+        } else {
+            menuClick();
+            if (garageReturnScreen == Screen.PAUSE) actions.onResumeRequested();
+            else actions.onPlay();
+        }
+    }
+
+    private void touchGarageDockDown(int id, float x, float y, float w) {
+        if (in(x, y, w - 344f, 38f, w - 48f, 90f)) {
+            menuClick();
+            renderer.resetSetupCamera();
+            return;
+        }
+        if (x > DOCK_PANEL_R) {
+            if (!hasRole(ROLE_ORBIT)) {
+                pointers.put(id, ROLE_ORBIT);
+                lastOrbitX = x;
+                lastOrbitY = y;
+            }
+            return;
+        }
+        if (in(x, y, DOCK_CONTENT_L, 954f, 320f, 1030f)) {
+            menuClick();
+            closeGarage();
+            return;
+        }
+        if (in(x, y, 344f, 954f, DOCK_CONTENT_R, 1030f)) {
+            triggerGarageFooterAction();
+            return;
+        }
+        float tabW = dockTabWidth();
+        for (int t = 0; t < GARAGE_TAB_COUNT; t++) {
+            float tl = dockTabLeft(t);
+            if (in(x, y, tl, 120f, tl + tabW, 176f)) {
+                if (garageTab != t) {
+                    menuClick();
+                    garageTab = t;
+                    menuFocusId = 1000 + t;
+                }
+                return;
+            }
+        }
+        if (garageTab == GARAGE_TAB_VEHICLE) {
+            float cardW = dockVehicleCardWidth();
+            for (int type = 0; type < VehicleCatalog.COUNT; type++) {
+                float left = dockVehicleCardLeft(type);
+                float top = dockVehicleCardTop(type);
+                if (in(x, y, left, top, left + cardW, top + 200f)) {
+                    if (type != vehicleType) {
+                        menuClick();
+                        vehicleType = type;
+                        actions.onVehicleChanged(type);
+                    }
+                    return;
+                }
+            }
+            if (y >= 806f && y <= 936f) {
+                for (int i = 0; i < 5; i++) {
+                    if (distance(x, y, dockPaintX(i), 871f) <= 44f) {
+                        menuClick();
+                        paintIndex = i;
+                        actions.onPaintChanged(i);
+                        return;
+                    }
+                }
+            }
+        } else if (garageTab == GARAGE_TAB_PARTS) {
+            float tabMid = (DOCK_CONTENT_L + DOCK_CONTENT_R) * 0.5f;
+            if (in(x, y, DOCK_CONTENT_L, 192f, tabMid - 8f, 244f)) {
+                if (upgradePage != 0) {
+                    menuClick();
+                    upgradePage = 0;
+                    menuFocusId = 200;
+                }
+                return;
+            }
+            if (in(x, y, tabMid + 8f, 192f, DOCK_CONTENT_R, 244f)) {
+                if (upgradePage != 1) {
+                    menuClick();
+                    upgradePage = 1;
+                    menuFocusId = 201;
+                }
+                return;
+            }
+            for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
+                float top = 258f + row * 112f;
+                if (in(x, y, 712f, top + 14f, 804f, top + 84f)) {
+                    stepUpgradePart(row, -1);
+                    return;
+                }
+                if (in(x, y, 818f, top + 14f, 910f, top + 84f)) {
+                    stepUpgradePart(row, 1);
+                    return;
+                }
+            }
+        } else if (garageTab == GARAGE_TAB_SETUP) {
+            float tabMid = (DOCK_CONTENT_L + DOCK_CONTENT_R) * 0.5f;
+            if (in(x, y, DOCK_CONTENT_L, 192f, tabMid - 8f, 244f)) {
+                if (setupTab != 0) {
+                    menuClick();
+                    setupTab = 0;
+                    menuFocusId = 300;
+                }
+                return;
+            }
+            if (in(x, y, tabMid + 8f, 192f, DOCK_CONTENT_R, 244f)) {
+                if (setupTab != 1) {
+                    menuClick();
+                    setupTab = 1;
+                    menuFocusId = 301;
+                }
+                return;
+            }
+            if (setupTab == 0) {
+                for (int row = 0; row < 7; row++) {
+                    float top = 258f + row * 97f;
+                    if (in(x, y, 712f, top + 12f, 804f, top + 73f)) {
+                        stepSetupRow(row, -1);
+                        return;
+                    }
+                    if (in(x, y, 818f, top + 12f, 910f, top + 73f)) {
+                        stepSetupRow(row, 1);
+                        return;
+                    }
+                }
+            } else {
+                for (int row = 0; row < 5; row++) {
+                    float top = 256f + row * 74f;
+                    if (in(x, y, 712f, top + 9f, 804f, top + 57f)) {
+                        stepSetupRow(row, -1);
+                        return;
+                    }
+                    if (in(x, y, 818f, top + 9f, 910f, top + 57f)) {
+                        stepSetupRow(row, 1);
+                        return;
+                    }
+                }
+                float btnL = DOCK_CONTENT_L + 20f;
+                float btnR = DOCK_CONTENT_R - 20f;
+                float modeGap = 10f;
+                float modeW = (btnR - btnL - modeGap * 2f) / 3f;
+                if (in(x, y, btnL, 670f, btnL + modeW, 714f)) {
+                    selectTransmissionMode(GearboxModel.MODE_AUTO_DRIVE);
+                } else if (in(x, y, btnL + modeW + modeGap, 670f,
+                        btnL + modeW * 2f + modeGap, 714f)) {
+                    selectTransmissionMode(GearboxModel.MODE_AUTO_SPORT);
+                } else if (in(x, y, btnL + modeW * 2f + modeGap * 2f, 670f, btnR, 714f)) {
+                    selectTransmissionMode(GearboxModel.MODE_MANUAL);
+                } else if (in(x, y, btnR - 184f, 744f, btnR, 794f)) {
+                    menuClick();
+                    absEnabled = !absEnabled;
+                    actions.onAbsChanged(absEnabled);
+                    invalidate();
+                } else if (in(x, y, btnR - 184f, 808f, btnR, 858f)) {
+                    menuClick();
+                    tractionControlEnabled = !tractionControlEnabled;
+                    actions.onTractionControlChanged(tractionControlEnabled);
+                    invalidate();
+                } else if (in(x, y, btnR - 184f, 872f, btnR, 922f)) {
+                    menuClick();
+                    stabilityControlEnabled = !stabilityControlEnabled;
+                    actions.onStabilityControlChanged(stabilityControlEnabled);
+                    invalidate();
+                }
+            }
+        } else if (garageTab == GARAGE_TAB_PRESETS) {
+            for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
+                float top = 252f + slot * 228f;
+                if (in(x, y, DOCK_CONTENT_R - 294f, top + 16f,
+                        DOCK_CONTENT_R - 156f, top + 74f)) {
+                    menuClick();
+                    actions.onPresetSave(slot);
+                    return;
+                }
+                if (in(x, y, DOCK_CONTENT_R - 144f, top + 16f,
+                        DOCK_CONTENT_R - 18f, top + 74f)
+                        && garagePresets != null
+                        && garagePresets.get(vehicleType, slot) != null) {
+                    menuClick();
+                    actions.onPresetLoad(slot);
+                    return;
+                }
+            }
+        }
+    }
+
+    private void addGarageDockMenuTargets(float w) {
+        float tabW = dockTabWidth();
+        for (int t = 0; t < GARAGE_TAB_COUNT; t++) {
+            float tl = dockTabLeft(t);
+            addMenuTarget(1000 + t, tl, 120f, tl + tabW, 176f, 18f, false, false);
+        }
+        if (garageTab == GARAGE_TAB_VEHICLE) {
+            float cardW = dockVehicleCardWidth();
+            for (int type = 0; type < VehicleCatalog.COUNT; type++) {
+                float left = dockVehicleCardLeft(type);
+                float top = dockVehicleCardTop(type);
+                addMenuTarget(type, left, top, left + cardW, top + 200f, 16f, false, false);
+            }
+            for (int i = 0; i < 5; i++) {
+                float cx = dockPaintX(i);
+                addMenuTarget(10 + i, cx - 30f, 871f - 30f,
+                        cx + 30f, 871f + 30f, 30f, true, false);
+            }
+        } else if (garageTab == GARAGE_TAB_PARTS) {
+            float tabMid = (DOCK_CONTENT_L + DOCK_CONTENT_R) * 0.5f;
+            addMenuTarget(200, DOCK_CONTENT_L, 192f, tabMid - 8f, 244f, 18f, false, false);
+            addMenuTarget(201, tabMid + 8f, 192f, DOCK_CONTENT_R, 244f, 18f, false, false);
+            for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
+                float top = 258f + row * 112f;
+                addMenuTarget(row * 2, 712f, top + 14f, 804f, top + 84f, 18f, false, false);
+                addMenuTarget(row * 2 + 1, 818f, top + 14f, 910f, top + 84f, 18f, false, false);
+            }
+        } else if (garageTab == GARAGE_TAB_SETUP) {
+            float tabMid = (DOCK_CONTENT_L + DOCK_CONTENT_R) * 0.5f;
+            addMenuTarget(300, DOCK_CONTENT_L, 192f, tabMid - 8f, 244f, 18f, false, false);
+            addMenuTarget(301, tabMid + 8f, 192f, DOCK_CONTENT_R, 244f, 18f, false, false);
+            if (setupTab == 0) {
+                for (int row = 0; row < 7; row++) {
+                    float top = 258f + row * 97f;
+                    addMenuTarget(row * 2, 712f, top + 12f, 804f, top + 73f, 14f, false, false);
+                    addMenuTarget(row * 2 + 1, 818f, top + 12f, 910f, top + 73f, 14f, false, false);
+                }
+            } else {
+                for (int row = 0; row < 5; row++) {
+                    float top = 256f + row * 74f;
+                    addMenuTarget(20 + row * 2, 712f, top + 9f, 804f, top + 57f, 14f, false, false);
+                    addMenuTarget(20 + row * 2 + 1, 818f, top + 9f, 910f, top + 57f, 14f, false, false);
+                }
+                float btnL = DOCK_CONTENT_L + 20f;
+                float btnR = DOCK_CONTENT_R - 20f;
+                float modeGap = 10f;
+                float modeW = (btnR - btnL - modeGap * 2f) / 3f;
+                addMenuTarget(30, btnL, 670f, btnL + modeW, 714f, 18f, false, false);
+                addMenuTarget(31, btnL + modeW + modeGap, 670f,
+                        btnL + modeW * 2f + modeGap, 714f, 18f, false, false);
+                addMenuTarget(32, btnL + modeW * 2f + modeGap * 2f, 670f, btnR, 714f, 18f, false, false);
+                addMenuTarget(40, btnR - 184f, 744f, btnR, 794f, 18f, false, false);
+                addMenuTarget(41, btnR - 184f, 808f, btnR, 858f, 18f, false, false);
+                addMenuTarget(42, btnR - 184f, 872f, btnR, 922f, 18f, false, false);
+            }
+        } else if (garageTab == GARAGE_TAB_PRESETS) {
+            for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
+                float top = 252f + slot * 228f;
+                addMenuTarget(400 + slot * 2, DOCK_CONTENT_R - 294f, top + 16f,
+                        DOCK_CONTENT_R - 156f, top + 74f, 18f, false, false);
+                if (garagePresets != null && garagePresets.get(vehicleType, slot) != null) {
+                    addMenuTarget(400 + slot * 2 + 1, DOCK_CONTENT_R - 144f, top + 16f,
+                            DOCK_CONTENT_R - 18f, top + 74f, 18f, false, false);
+                }
+            }
+        }
+        addMenuTarget(99, DOCK_CONTENT_L, 954f, 320f, 1030f, 21f, false, false);
+        addMenuTarget(90, 344f, 954f, DOCK_CONTENT_R, 1030f, 21f, false, false);
+        addMenuTarget(91, w - 344f, 38f, w - 48f, 90f, 18f, false, false);
+    }
+
+    private boolean activateGarageDockTarget(int id) {
+        if (id >= 1000 && id < 1000 + GARAGE_TAB_COUNT) {
+            int nextTab = id - 1000;
+            if (garageTab != nextTab) {
+                garageTab = nextTab;
+                menuClick();
+            }
+            invalidate();
+            return true;
+        }
+        if (id == 99) {
+            menuClick();
+            closeGarage();
+            invalidate();
+            return true;
+        }
+        if (id == 90) {
+            triggerGarageFooterAction();
+            invalidate();
+            return true;
+        }
+        if (id == 91) {
+            menuClick();
+            renderer.resetSetupCamera();
+            invalidate();
+            return true;
+        }
+        if (garageTab == GARAGE_TAB_VEHICLE) {
+            if (id >= 0 && id < VehicleCatalog.COUNT && id != vehicleType) {
+                menuClick();
+                vehicleType = id;
+                actions.onVehicleChanged(id);
+            } else if (id >= 10 && id < 15) {
+                menuClick();
+                paintIndex = id - 10;
+                actions.onPaintChanged(paintIndex);
+            }
+        } else if (garageTab == GARAGE_TAB_PARTS) {
+            if (id == 200 || id == 201) {
+                upgradePage = id - 200;
+                menuClick();
+            } else if (id >= 0 && id < UPGRADES_PER_PAGE * 2) {
+                stepUpgradePart(id / 2, (id & 1) == 0 ? -1 : 1);
+            }
+        } else if (garageTab == GARAGE_TAB_SETUP) {
+            if (id == 300 || id == 301) {
+                setupTab = id - 300;
+                menuClick();
+            } else if (id >= 0 && id <= 13) {
+                stepSetupRow(id / 2, (id & 1) == 0 ? -1 : 1);
+            } else if (id >= 20 && id <= 29) {
+                stepSetupRow((id - 20) / 2, (id & 1) == 0 ? -1 : 1);
+            } else if (id >= 30 && id <= 32) {
+                int nextMode = id == 30 ? GearboxModel.MODE_AUTO_DRIVE
+                        : id == 31 ? GearboxModel.MODE_AUTO_SPORT
+                        : GearboxModel.MODE_MANUAL;
+                selectTransmissionMode(nextMode);
+            } else if (id == 40) {
+                menuClick();
+                absEnabled = !absEnabled;
+                actions.onAbsChanged(absEnabled);
+            } else if (id == 41) {
+                menuClick();
+                tractionControlEnabled = !tractionControlEnabled;
+                actions.onTractionControlChanged(tractionControlEnabled);
+            } else if (id == 42) {
+                menuClick();
+                stabilityControlEnabled = !stabilityControlEnabled;
+                actions.onStabilityControlChanged(stabilityControlEnabled);
+            }
+        } else if (garageTab == GARAGE_TAB_PRESETS) {
+            if (id >= 400 && id < 400 + GaragePresetCatalog.SLOTS_PER_VEHICLE * 2) {
+                int rel = id - 400;
+                int slot = rel / 2;
+                boolean isLoad = (rel & 1) == 1;
+                if (isLoad) {
+                    if (garagePresets != null && garagePresets.get(vehicleType, slot) != null) {
+                        menuClick();
+                        actions.onPresetLoad(slot);
+                    }
+                } else {
+                    menuClick();
+                    actions.onPresetSave(slot);
+                }
+            }
+        }
+        invalidate();
+        return true;
     }
 
     private static String presetTime(float value) {
@@ -1857,165 +2537,10 @@ public final class HudOverlay {
                 "BACK", false);
     }
 
-    private void drawSetup(UiCanvas canvas) {
-        float panelL = 28f;
-        float panelR = 948f;
-        float contentL = 56f;
-        float contentR = 920f;
-        round(canvas, panelL, 24f, panelR, canvasHeight - 24f, 26f,
-                UiCanvas.argb(224, 7, 22, 31));
-        strokeRound(canvas, panelL, 24f, panelR, canvasHeight - 24f, 26f,
-                UiCanvas.argb(125, 45, 216, 222), 1.8f);
-        label(canvas, "VEHICLE SETUP", contentL, 82f, 46f, WHITE,
-                faceNarrow, UiCanvas.ALIGN_LEFT);
-        label(canvas, "Live 3D stance preview · persists across resets & presets",
-                contentL + 2f, 112f, 17.5f, MUTED, face, UiCanvas.ALIGN_LEFT);
-
-        float tabMid = (contentL + contentR) * 0.5f;
-        pill(canvas, contentL, 134f, tabMid - 8f, 192f,
-                "STANCE & TIRES", setupTab == 0);
-        pill(canvas, tabMid + 8f, 134f, contentR, 192f,
-                "CHASSIS & ASSISTS", setupTab == 1);
-
-        if (setupTab == 0) {
-            float[] live = simulation.car.tires.pressureKpa;
-            int compound = TireModel.normalizeCompound(upgradeLevels[1]);
-            drawSetupRow(canvas, 214f, 88f, "TIRE COMPOUND",
-                    TireModel.compoundDescription(compound),
-                    TireModel.compoundShortName(compound),
-                    compound > 0,
-                    compound < TireModel.COMPOUND_COUNT - 1);
-            drawSetupRow(canvas, 312f, 88f, "FRONT TIRE",
-                    "LIVE " + Math.round(live[0]) + " / " + Math.round(live[1])
-                            + " KPA · 230–250 OPTIMAL",
-                    frontColdPressureKpa + " KPA",
-                    frontColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
-                    frontColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
-            drawSetupRow(canvas, 410f, 88f, "REAR TIRE",
-                    "LIVE " + Math.round(live[2]) + " / " + Math.round(live[3])
-                            + " KPA · 230–250 OPTIMAL",
-                    rearColdPressureKpa + " KPA",
-                    rearColdPressureKpa > VehicleSetup.MIN_PRESSURE_KPA,
-                    rearColdPressureKpa < VehicleSetup.MAX_PRESSURE_KPA);
-            drawSetupRow(canvas, 508f, 88f, "FRONT WHEEL OFFSET",
-                    "Negative = tucked inward · Positive = wider track",
-                    formatSignedMm(frontWheelOffsetMm),
-                    frontWheelOffsetMm > VehicleSetup.MIN_WHEEL_OFFSET_MM,
-                    frontWheelOffsetMm < VehicleSetup.MAX_WHEEL_OFFSET_MM);
-            drawSetupRow(canvas, 606f, 88f, "REAR WHEEL OFFSET",
-                    "Negative = tucked inward · Positive = wider track",
-                    formatSignedMm(rearWheelOffsetMm),
-                    rearWheelOffsetMm > VehicleSetup.MIN_WHEEL_OFFSET_MM,
-                    rearWheelOffsetMm < VehicleSetup.MAX_WHEEL_OFFSET_MM);
-            drawSetupRow(canvas, 704f, 88f, "FRONT RIDE HEIGHT",
-                    "Negative = lowered stance · Positive = raised clearance",
-                    formatSignedMm(frontRideHeightMm),
-                    frontRideHeightMm > VehicleSetup.MIN_RIDE_HEIGHT_MM,
-                    frontRideHeightMm < VehicleSetup.MAX_RIDE_HEIGHT_MM);
-            drawSetupRow(canvas, 802f, 88f, "REAR RIDE HEIGHT",
-                    "Negative = lowered stance · Positive = raised clearance",
-                    formatSignedMm(rearRideHeightMm),
-                    rearRideHeightMm > VehicleSetup.MIN_RIDE_HEIGHT_MM,
-                    rearRideHeightMm < VehicleSetup.MAX_RIDE_HEIGHT_MM);
-        } else {
-            drawSetupRow(canvas, 206f, 70f, "BRAKE BIAS",
-                    "Higher = stable understeer · Lower = trail rotation",
-                    brakeBiasFrontPct + "% FRONT",
-                    brakeBiasFrontPct > VehicleSetup.MIN_BRAKE_BIAS_PCT,
-                    brakeBiasFrontPct < VehicleSetup.MAX_BRAKE_BIAS_PCT);
-            drawSetupRow(canvas, 283f, 70f, "BRAKE FORCE",
-                    "Lower = threshold control · Higher = sharper bite",
-                    brakeForcePct + "% FORCE",
-                    brakeForcePct > VehicleSetup.MIN_BRAKE_FORCE_PCT,
-                    brakeForcePct < VehicleSetup.MAX_BRAKE_FORCE_PCT);
-            String lsdLabel = lsdLockPct == 0 ? "0% OPEN"
-                    : lsdLockPct >= 100 ? "100% LOCKED" : lsdLockPct + "% LSD";
-            drawSetupRow(canvas, 360f, 70f, "LSD LOCK",
-                    "Open = smooth turn-in · High = drift rear lock",
-                    lsdLabel,
-                    lsdLockPct > VehicleSetup.MIN_LSD_LOCK_PCT,
-                    lsdLockPct < VehicleSetup.MAX_LSD_LOCK_PCT);
-            String arbLabel = arbBalancePct == 0 ? "NEUTRAL"
-                    : arbBalancePct > 0 ? "+" + arbBalancePct + "% FRONT"
-                    : "+" + (-arbBalancePct) + "% REAR";
-            drawSetupRow(canvas, 437f, 70f, "ARB BALANCE",
-                    "Front = stable understeer · Rear = sharper rotation",
-                    arbLabel,
-                    arbBalancePct > VehicleSetup.MIN_ARB_BALANCE_PCT,
-                    arbBalancePct < VehicleSetup.MAX_ARB_BALANCE_PCT);
-            drawSetupRow(canvas, 514f, 70f, "STEERING ANGLE",
-                    "Lower = calm control · Higher = tighter drift lock",
-                    maxSteerAngleDeg + "° LOCK",
-                    maxSteerAngleDeg > VehicleSetup.MIN_STEER_ANGLE_DEG,
-                    maxSteerAngleDeg < VehicleSetup.MAX_STEER_ANGLE_DEG);
-
-            round(canvas, contentL, 594f, contentR, 700f, 18f, PANEL);
-            float btnL = contentL + 20f;
-            float btnR = contentR - 20f;
-            float modeGap = 10f;
-            float modeW = (btnR - btnL - modeGap * 2f) / 3f;
-            label(canvas, "TRANSMISSION", btnL, 628f, 22f, WHITE,
-                    faceBold, UiCanvas.ALIGN_LEFT);
-            String modeHint = transmissionMode == GearboxModel.MODE_AUTO_SPORT
-                    ? "High revs · brake downshifts"
-                    : transmissionMode == GearboxModel.MODE_MANUAL
-                    ? "Manual sequential shifting"
-                    : "Smooth cruise · kickdown";
-            label(canvas, modeHint, btnR, 626f, 15.5f,
-                    transmissionMode == GearboxModel.MODE_AUTO_SPORT
-                            ? UiCanvas.argb(255, 255, 206, 68) : MUTED,
-                    face, UiCanvas.ALIGN_RIGHT);
-            pill(canvas, btnL, 642f, btnL + modeW, 688f, "AUTO D",
-                    transmissionMode == GearboxModel.MODE_AUTO_DRIVE);
-            pill(canvas, btnL + modeW + modeGap, 642f, btnL + modeW * 2f + modeGap, 688f,
-                    "SPORT S", transmissionMode == GearboxModel.MODE_AUTO_SPORT);
-            pill(canvas, btnL + modeW * 2f + modeGap * 2f, 642f, btnR, 688f,
-                    "SEQUENTIAL", transmissionMode == GearboxModel.MODE_MANUAL);
-
-            round(canvas, contentL, 714f, contentR, 930f, 18f, PANEL);
-            label(canvas, "ANTI-LOCK BRAKES", btnL, 748f, 21f, WHITE,
-                    faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, "Prevents wheel lockup under hard braking.",
-                    btnL, 773f, 15f, MUTED, face, UiCanvas.ALIGN_LEFT);
-            pill(canvas, btnR - 184f, 725f, btnR, 777f,
-                    absEnabled ? "ABS ON" : "ABS OFF", absEnabled);
-
-            label(canvas, "TRACTION CONTROL", btnL, 818f, 21f, WHITE,
-                    faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, "Cuts engine torque when driven wheels spin.",
-                    btnL, 843f, 15f, MUTED, face, UiCanvas.ALIGN_LEFT);
-            pill(canvas, btnR - 184f, 795f, btnR, 847f,
-                    tractionControlEnabled ? "TCS ON" : "TCS OFF", tractionControlEnabled);
-
-            label(canvas, "STABILITY CONTROL", btnL, 888f, 21f, WHITE,
-                    faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, "Brakes individual wheels to calm a slide.",
-                    btnL, 913f, 15f, MUTED, face, UiCanvas.ALIGN_LEFT);
-            pill(canvas, btnR - 184f, 865f, btnR, 917f,
-                    stabilityControlEnabled ? "ESC ON" : "ESC OFF",
-                    stabilityControlEnabled);
-        }
-
-        pill(canvas, contentL, 952f, 320f, 1028f, "BACK", false);
-        pill(canvas, 344f, 952f, contentR, 1028f, "RESET TO STOCK", false);
-
-        // Live 3D viewport camera reset pill & orbit hint in the open right area
-        round(canvas, canvasWidth - 364f, 26f, canvasWidth - 28f, 102f, 22f,
-                UiCanvas.argb(180, 6, 23, 31));
-        pill(canvas, canvasWidth - 344f, 38f, canvasWidth - 48f, 90f,
-                "RESET VIEW", false);
-        float viewCenter = (panelR + canvasWidth) * 0.5f;
-        round(canvas, viewCenter - 390f, canvasHeight - 74f,
-                viewCenter + 390f, canvasHeight - 28f, 16f,
-                UiCanvas.argb(170, 6, 23, 31));
-        label(canvas, "DRAG 3D VIEW TO ORBIT  •  RIGHT STICK OR [ / ] TO INSPECT",
-                viewCenter, canvasHeight - 44f, 16f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
-    }
-
     private void drawSetupRow(UiCanvas canvas, float top, float height, String title,
                               String subtitle, String value,
                               boolean canDecrease, boolean canIncrease) {
-        round(canvas, 56f, top, 920f, top + height, 15f, PANEL);
+        round(canvas, DOCK_CONTENT_L, top, DOCK_CONTENT_R, top + height, 15f, PANEL);
         label(canvas, title, 78f, top + height * 0.38f, 20.5f, WHITE,
                 faceBold, UiCanvas.ALIGN_LEFT);
         label(canvas, subtitle, 78f, top + height * 0.72f, 14.5f, MUTED,
@@ -2025,68 +2550,6 @@ public final class HudOverlay {
         float pad = height >= 86f ? 14f : height >= 78f ? 12f : 9f;
         pill(canvas, 712f, top + pad, 804f, top + height - pad, "−", canDecrease);
         pill(canvas, 818f, top + pad, 910f, top + height - pad, "+", canIncrease);
-    }
-
-    private void drawUpgrades(UiCanvas canvas) {
-        label(canvas, "VEHICLE UPGRADES", 92f, 242f, 67f, WHITE, faceNarrow,
-                UiCanvas.ALIGN_LEFT);
-        label(canvas, "Twelve systems · stages & tire compounds · saved per vehicle",
-                95f, 282f, 24f, MUTED, face, UiCanvas.ALIGN_LEFT);
-        label(canvas, upgradePage == 0 ? "POWER + CHASSIS" : "CONTROL + ENDURANCE",
-                canvasWidth - 95f, 281f, 22f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
-        for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
-            int part = UPGRADE_DISPLAY_ORDER[upgradePage * UPGRADES_PER_PAGE + row];
-            float top = 315f + row * 100f;
-            round(canvas, 90f, top, canvasWidth - 90f, top + 88f, 20f, PANEL_SOFT);
-            label(canvas, UPGRADE_NAMES[part], 140f, top + 37f, 29f, WHITE,
-                    faceBold, UiCanvas.ALIGN_LEFT);
-            String desc = part == 1
-                    ? TireModel.compoundDescription(upgradeLevels[part])
-                    : UPGRADE_DESCRIPTIONS[part];
-            label(canvas, desc, 142f, top + 69f, 19f,
-                    MUTED, face, UiCanvas.ALIGN_LEFT);
-            float meterX = canvasWidth - 1270f;
-            if (part == 1) {
-                int selected = TireModel.normalizeCompound(upgradeLevels[part]);
-                for (int grade = 0; grade < TireModel.COMPOUND_COUNT; grade++) {
-                    int color = grade == selected
-                            ? (grade == TireModel.COMPOUND_WET ? 0xFF38BDF8
-                            : grade == TireModel.COMPOUND_RALLY ? GREEN
-                            : grade >= TireModel.COMPOUND_SEMI_SLICK ? ORANGE : CYAN)
-                            : UiCanvas.argb(85, 144, 171, 181);
-                    round(canvas, meterX + grade * 86f, top + 40f,
-                            meterX + grade * 86f + 72f, top + 56f, 6f, color);
-                }
-                int labelColor = selected == TireModel.COMPOUND_WET ? 0xFF38BDF8
-                        : selected == TireModel.COMPOUND_RALLY ? GREEN
-                        : selected >= TireModel.COMPOUND_SEMI_SLICK ? ORANGE : CYAN;
-                label(canvas, TireModel.compoundName(selected), canvasWidth - 535f, top + 55f,
-                        25f, labelColor, faceBold, UiCanvas.ALIGN_RIGHT);
-            } else {
-                for (int stage = 0; stage < MAX_UPGRADE_LEVEL; stage++) {
-                    int color = stage < upgradeLevels[part] ? CYAN : UiCanvas.argb(85, 144, 171, 181);
-                    round(canvas, meterX + stage * 104f, top + 42f,
-                            meterX + stage * 104f + 88f, top + 54f, 6f, color);
-                }
-                String stageLabel = upgradeLevels[part] == 0 ? "STOCK" :
-                        "STAGE " + upgradeLevels[part] + " / " + MAX_UPGRADE_LEVEL;
-                label(canvas, stageLabel, canvasWidth - 535f, top + 55f,
-                        25f, CYAN, faceBold, UiCanvas.ALIGN_RIGHT);
-            }
-            upgradeStep(canvas, canvasWidth - 480f, top + 10f,
-                    canvasWidth - 335f, top + 79f, "−", upgradeLevels[part] > 0);
-            upgradeStep(canvas, canvasWidth - 285f, top + 10f,
-                    canvasWidth - 140f, top + 79f, "+",
-                    upgradeLevels[part] < MAX_UPGRADE_LEVEL);
-        }
-        pill(canvas, 90f, canvasHeight - 130f, 355f, canvasHeight - 49f, "BACK", false);
-        label(canvas, "PAGE " + (upgradePage + 1) + " / 2",
-                canvasWidth - 705f, canvasHeight - 79f, 22f, MUTED,
-                faceBold, UiCanvas.ALIGN_RIGHT);
-        upgradeStep(canvas, canvasWidth - 650f, canvasHeight - 130f,
-                canvasWidth - 400f, canvasHeight - 49f, "PREV", upgradePage > 0);
-        upgradeStep(canvas, canvasWidth - 365f, canvasHeight - 130f,
-                canvasWidth - 90f, canvasHeight - 49f, "NEXT", upgradePage < 1);
     }
 
     private void drawMap(UiCanvas canvas) {
@@ -3110,9 +3573,9 @@ public final class HudOverlay {
         menuButton(canvas, btnL, 600f, btnR, 676f,
                 "HUD", "SHOW OR HIDE DRIVING PANELS", false);
         menuButton(canvas, btnL, 688f, btnR, 764f,
-                "GARAGE", "VEHICLE, PAINT & UPGRADES", false);
+                "GARAGE", "VEHICLES, PAINT, PARTS & PRESETS", false);
         menuButton(canvas, btnL, 776f, btnR, 852f,
-                "VEHICLE SETUP", "TRANSMISSION, ASSISTS & TIRES", false);
+                "VEHICLE SETUP", "STANCE, TIRES, CHASSIS & ASSISTS", false);
         menuButton(canvas, btnL, 864f, btnR, 940f,
                 "DAMAGE INSPECTION", "STRUCTURE, TIRES & BRAKES", false);
 
@@ -3767,7 +4230,8 @@ public final class HudOverlay {
         if (showSpeedometer && renderer.cameraMode != 2) {
             drawGauge(canvas, gaugeCx, gaugeCy, Math.abs(speed), rpm, gear,
                     selectedVehicle, ecuStage, transmissionMode,
-                    ignitionOn, engineRunning, starterSeconds, engine);
+                    ignitionOn, engineRunning, starterSeconds, engine,
+                    simulation.car.launchControlActive);
         }
         if (editing) {
             hudActiveRect(HUD_SPEEDOMETER, tmpHudRect);
@@ -5069,7 +5533,7 @@ public final class HudOverlay {
                            float rpm, int gear, int vehicleType, int ecuStage,
                            int transMode, boolean ignitionOn,
                            boolean engineRunning, float starterSeconds,
-                           float engineHealth) {
+                           float engineHealth, boolean launchControlActive) {
         float redline = (vehicleType == 1 ? 6200f :
                 vehicleType == 2 ? 7600f : 7200f) + ecuStage * 100f;
         float rpmFraction = clamp(rpm / redline, 0f, 1f);
@@ -5131,10 +5595,12 @@ public final class HudOverlay {
         String rpmLabel = !ignitionOn ? "IGN OFF"
                 : starterSeconds > 0f ? "STARTING"
                 : !engineRunning ? (engineHealth < 0.07f ? "STALLED" : "HOLD START")
+                : launchControlActive ? "LAUNCH CTRL"
                 : Math.round(rpm) + " RPM";
         int rpmColor = !ignitionOn ? RED
                 : starterSeconds > 0f ? ORANGE
                 : !engineRunning ? (engineHealth < 0.07f ? RED : ORANGE)
+                : launchControlActive ? UiCanvas.argb(255, 255, 206, 68)
                 : MUTED;
         label(canvas, rpmLabel, cx + 28f, cy + 94f, 18.5f, rpmColor,
                 faceBold, UiCanvas.ALIGN_CENTER);
@@ -5315,6 +5781,9 @@ public final class HudOverlay {
         } else if (manualGearbox) {
             label(canvas, "A / X SHIFT", right - 22f, top + 35f, 18f,
                     MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
+        } else {
+            label(canvas, "A / X  D·N·R", right - 22f, top + 35f, 18f,
+                    MUTED, faceBold, UiCanvas.ALIGN_RIGHT);
         }
         // Steer bar centered
         float barLeft = left + 108f;
@@ -5339,7 +5808,8 @@ public final class HudOverlay {
                 gamepadThrottlePreview, LIME);
         meter(canvas, midX + halfGap * 0.5f, top + 101f, barRight,
                 gamepadBrakePreview, RED);
-        if (manualGearbox && shiftWarningSeconds > 0f && shiftWarning != null) {
+        if ((manualGearbox || controlMode == CONTROLS_GAMEPAD)
+                && shiftWarningSeconds > 0f && shiftWarning != null) {
             label(canvas, shiftWarning, (left + right) * 0.5f, top - 16f,
                     20f, ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
         }
@@ -5640,7 +6110,7 @@ public final class HudOverlay {
             int next = pedalRoleAt(x, y);
             pointers.put(id, next == 0 ? ROLE_PEDAL_FLOAT : next);
         } else if (role == ROLE_ORBIT) {
-            if (screen == Screen.SETUP) {
+            if (screen == Screen.GARAGE) {
                 renderer.adjustSetupCameraOrbit((x - lastOrbitX) * 0.0065f,
                         -(y - lastOrbitY) * 0.0045f);
             } else if (renderer.isFreeCameraActive()) {
@@ -6174,55 +6644,7 @@ public final class HudOverlay {
                 actions.onDamageRequested();
             }
         } else if (screen == Screen.GARAGE) {
-            float rightX = garageRightPanelX(w);
-            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
-                menuClick(); closeGarage();
-            } else if (in(x, y, 120f, 836f, 598f, 914f)) {
-                menuClick(); changeScreen(Screen.UPGRADES);
-            } else if (in(x, y, 618f, 836f, 1100f, 914f)) {
-                menuClick(); showSetup();
-            } else if (in(x, y, rightX + 42f, 840f, w - 132f, 914f)) {
-                menuClick(); changeScreen(Screen.PRESETS);
-            } else if (x <= 1130f && y >= 275f && y <= 780f) {
-                for (int type = 0; type < VehicleCatalog.COUNT; type++) {
-                    float left = garageCardLeft(type);
-                    float top = garageCardTop(type);
-                    if (in(x, y, left, top, left + 314f, top + 236f) && type != vehicleType) {
-                        menuClick();
-                        vehicleType = type;
-                        actions.onVehicleChanged(type);
-                        break;
-                    }
-                }
-            } else if (x >= rightX && y > 620f && y < 748f) {
-                float pr = garagePaintRadius(rightX);
-                for (int i = 0; i < 5; i++) {
-                    if (distance(x, y, garagePaintX(rightX, i), 684f) <= pr + 16f) {
-                        menuClick();
-                        paintIndex = i;
-                        actions.onPaintChanged(i);
-                        break;
-                    }
-                }
-            }
-        } else if (screen == Screen.PRESETS) {
-            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
-                menuClick(); changeScreen(Screen.GARAGE);
-            } else {
-                float right = w - 120f;
-                for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
-                    float top = 300f + slot * 207f;
-                    if (in(x, y, right - 540f, top + 53f,
-                            right - 295f, top + 128f)) {
-                        menuClick(); actions.onPresetSave(slot); break;
-                    }
-                    if (in(x, y, right - 270f, top + 53f, right, top + 128f)
-                            && garagePresets != null
-                            && garagePresets.get(vehicleType, slot) != null) {
-                        menuClick(); actions.onPresetLoad(slot); break;
-                    }
-                }
-            }
+            touchGarageDockDown(id, x, y, w);
         } else if (screen == Screen.HANDLING) {
             if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
                 menuClick(); changeScreen(Screen.MAIN);
@@ -6234,117 +6656,6 @@ public final class HudOverlay {
                     float top = 315f + mode * 188f;
                     if (in(x, y, 95f, top, 1130f, top + 165f)) {
                         menuClick(); selectedHandlingMode = mode; break;
-                    }
-                }
-            }
-        } else if (screen == Screen.SETUP) {
-            float contentL = 56f;
-            float contentR = 920f;
-            float tabMid = (contentL + contentR) * 0.5f;
-            if (in(x, y, contentL, 952f, 320f, 1028f)) {
-                menuClick();
-                closeSetup();
-            } else if (in(x, y, 344f, 952f, contentR, 1028f)) {
-                resetSetupHandling();
-            } else if (in(x, y, contentL, 134f, tabMid - 8f, 192f)) {
-                if (setupTab != 0) {
-                    menuClick();
-                    setupTab = 0;
-                    menuFocusId = 100;
-                }
-            } else if (in(x, y, tabMid + 8f, 134f, contentR, 192f)) {
-                if (setupTab != 1) {
-                    menuClick();
-                    setupTab = 1;
-                    menuFocusId = 101;
-                }
-            } else if (in(x, y, w - 344f, 38f, w - 48f, 90f)) {
-                menuClick();
-                renderer.resetSetupCamera();
-            } else if (x > 948f) {
-                if (!hasRole(ROLE_ORBIT)) {
-                    pointers.put(id, ROLE_ORBIT);
-                    lastOrbitX = x;
-                    lastOrbitY = y;
-                }
-            } else if (setupTab == 0) {
-                if (in(x, y, 712f, 228f, 804f, 288f)) changeTireCompound(-1);
-                else if (in(x, y, 818f, 228f, 910f, 288f)) changeTireCompound(1);
-                else if (in(x, y, 712f, 326f, 804f, 386f)) changePressure(0, -1);
-                else if (in(x, y, 818f, 326f, 910f, 386f)) changePressure(0, 1);
-                else if (in(x, y, 712f, 424f, 804f, 484f)) changePressure(1, -1);
-                else if (in(x, y, 818f, 424f, 910f, 484f)) changePressure(1, 1);
-                else if (in(x, y, 712f, 522f, 804f, 582f)) changeWheelOffset(0, -1);
-                else if (in(x, y, 818f, 522f, 910f, 582f)) changeWheelOffset(0, 1);
-                else if (in(x, y, 712f, 620f, 804f, 680f)) changeWheelOffset(1, -1);
-                else if (in(x, y, 818f, 620f, 910f, 680f)) changeWheelOffset(1, 1);
-                else if (in(x, y, 712f, 718f, 804f, 778f)) changeRideHeight(0, -1);
-                else if (in(x, y, 818f, 718f, 910f, 778f)) changeRideHeight(0, 1);
-                else if (in(x, y, 712f, 816f, 804f, 876f)) changeRideHeight(1, -1);
-                else if (in(x, y, 818f, 816f, 910f, 876f)) changeRideHeight(1, 1);
-            } else {
-                float btnL = contentL + 20f;
-                float btnR = contentR - 20f;
-                float modeGap = 10f;
-                float modeW = (btnR - btnL - modeGap * 2f) / 3f;
-                if (in(x, y, 712f, 215f, 804f, 267f)) changeBrakeBias(-1);
-                else if (in(x, y, 818f, 215f, 910f, 267f)) changeBrakeBias(1);
-                else if (in(x, y, 712f, 292f, 804f, 344f)) changeBrakeForce(-1);
-                else if (in(x, y, 818f, 292f, 910f, 344f)) changeBrakeForce(1);
-                else if (in(x, y, 712f, 369f, 804f, 421f)) changeLsdLock(-1);
-                else if (in(x, y, 818f, 369f, 910f, 421f)) changeLsdLock(1);
-                else if (in(x, y, 712f, 446f, 804f, 498f)) changeArbBalance(-1);
-                else if (in(x, y, 818f, 446f, 910f, 498f)) changeArbBalance(1);
-                else if (in(x, y, 712f, 523f, 804f, 575f)) changeMaxSteerAngle(-1);
-                else if (in(x, y, 818f, 523f, 910f, 575f)) changeMaxSteerAngle(1);
-                else if (in(x, y, btnL, 642f, btnL + modeW, 688f)) {
-                    selectTransmissionMode(GearboxModel.MODE_AUTO_DRIVE);
-                } else if (in(x, y, btnL + modeW + modeGap, 642f,
-                        btnL + modeW * 2f + modeGap, 688f)) {
-                    selectTransmissionMode(GearboxModel.MODE_AUTO_SPORT);
-                } else if (in(x, y, btnL + modeW * 2f + modeGap * 2f, 642f, btnR, 688f)) {
-                    selectTransmissionMode(GearboxModel.MODE_MANUAL);
-                } else if (in(x, y, btnR - 184f, 725f, btnR, 777f)) {
-                    menuClick();
-                    absEnabled = !absEnabled;
-                    actions.onAbsChanged(absEnabled);
-                    invalidate();
-                } else if (in(x, y, btnR - 184f, 795f, btnR, 847f)) {
-                    menuClick();
-                    tractionControlEnabled = !tractionControlEnabled;
-                    actions.onTractionControlChanged(tractionControlEnabled);
-                    invalidate();
-                } else if (in(x, y, btnR - 184f, 865f, btnR, 917f)) {
-                    menuClick();
-                    stabilityControlEnabled = !stabilityControlEnabled;
-                    actions.onStabilityControlChanged(stabilityControlEnabled);
-                    invalidate();
-                }
-            }
-        } else if (screen == Screen.UPGRADES) {
-            if (in(x, y, 90f, h - 130f, 355f, h - 49f)) {
-                menuClick();
-                changeScreen(Screen.GARAGE);
-            } else if (in(x, y, w - 650f, h - 130f, w - 400f, h - 49f)
-                    && upgradePage > 0) {
-                menuClick();
-                upgradePage--;
-            } else if (in(x, y, w - 365f, h - 130f, w - 90f, h - 49f)
-                    && upgradePage < 1) {
-                menuClick();
-                upgradePage++;
-            } else {
-                for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
-                    int part = UPGRADE_DISPLAY_ORDER[upgradePage * UPGRADES_PER_PAGE + row];
-                    float top = 315f + row * 100f;
-                    int next = upgradeLevels[part];
-                    if (in(x, y, w - 480f, top + 10f, w - 335f, top + 79f)) next--;
-                    else if (in(x, y, w - 285f, top + 10f, w - 140f, top + 79f)) next++;
-                    next = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, next));
-                    if (next != upgradeLevels[part]) {
-                        menuClick();
-                        upgradeLevels[part] = next;
-                        actions.onUpgradeChanged(part, next);
                     }
                 }
             }
@@ -6894,10 +7205,7 @@ public final class HudOverlay {
             case HUD_EDIT: return 0; // first HUD panel checkbox
             case MAIN: return 0; // PLAY
             case PAUSE: return 0; // RESUME DRIVE
-            case GARAGE: return vehicleType;
-            case PRESETS: return 0;
-            case SETUP: return 100 + setupTab;
-            case UPGRADES: return 1; // first part '+'
+            case GARAGE: return 1000 + garageTab;
             case MAP: return selectedMapSpawn;
             case HANDLING: return selectedHandlingMode;
             case CHALLENGES: return selectedChallenge;
@@ -7014,80 +7322,7 @@ public final class HudOverlay {
             }
             addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
         } else if (screen == Screen.GARAGE) {
-            for (int type = 0; type < VehicleCatalog.COUNT; type++) {
-                float left = garageCardLeft(type);
-                float top = garageCardTop(type);
-                addMenuTarget(type, left, top, left + 314f, top + 236f, 18f, false, false);
-            }
-            addMenuTarget(20, 120f, 836f, 598f, 914f, 21f, false, false);
-            addMenuTarget(21, 618f, 836f, 1100f, 914f, 21f, false, false);
-            float rightX = garageRightPanelX(w);
-            float paintRadius = garagePaintRadius(rightX);
-            for (int i = 0; i < 5; i++) {
-                float cx = garagePaintX(rightX, i);
-                addMenuTarget(10 + i, cx - paintRadius, 684f - paintRadius,
-                        cx + paintRadius, 684f + paintRadius, paintRadius, true, false);
-            }
-            addMenuTarget(22, rightX + 42f, 840f, w - 132f, 914f, 21f, false, false);
-            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
-        } else if (screen == Screen.PRESETS) {
-            float right = w - 120f;
-            for (int slot = 0; slot < GaragePresetCatalog.SLOTS_PER_VEHICLE; slot++) {
-                float top = 300f + slot * 207f;
-                addMenuTarget(slot * 2, right - 540f, top + 53f,
-                        right - 295f, top + 128f, 21f, false, false);
-                if (garagePresets != null && garagePresets.get(vehicleType, slot) != null) {
-                    addMenuTarget(slot * 2 + 1, right - 270f, top + 53f,
-                            right, top + 128f, 21f, false, false);
-                }
-            }
-            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
-        } else if (screen == Screen.SETUP) {
-            float contentL = 56f;
-            float contentR = 920f;
-            float tabMid = (contentL + contentR) * 0.5f;
-            addMenuTarget(100, contentL, 134f, tabMid - 8f, 192f, 18f, false, false);
-            addMenuTarget(101, tabMid + 8f, 134f, contentR, 192f, 18f, false, false);
-            if (setupTab == 0) {
-                for (int row = 0; row < 7; row++) {
-                    float top = 214f + row * 98f;
-                    addMenuTarget(row * 2, 712f, top + 14f, 804f, top + 74f, 14f, false, false);
-                    addMenuTarget(row * 2 + 1, 818f, top + 14f, 910f, top + 74f, 14f, false, false);
-                }
-            } else {
-                for (int row = 0; row < 5; row++) {
-                    float top = 206f + row * 77f;
-                    addMenuTarget(20 + row * 2, 712f, top + 9f, 804f, top + 61f, 14f, false, false);
-                    addMenuTarget(20 + row * 2 + 1, 818f, top + 9f, 910f, top + 61f, 14f, false, false);
-                }
-                float btnL = contentL + 20f;
-                float btnR = contentR - 20f;
-                float modeGap = 10f;
-                float modeW = (btnR - btnL - modeGap * 2f) / 3f;
-                addMenuTarget(30, btnL, 642f, btnL + modeW, 688f, 16f, false, false);
-                addMenuTarget(31, btnL + modeW + modeGap, 642f,
-                        btnL + modeW * 2f + modeGap, 688f, 16f, false, false);
-                addMenuTarget(32, btnL + modeW * 2f + modeGap * 2f, 642f, btnR, 688f, 16f, false, false);
-                addMenuTarget(40, btnR - 184f, 725f, btnR, 777f, 16f, false, false);
-                addMenuTarget(41, btnR - 184f, 795f, btnR, 847f, 16f, false, false);
-                addMenuTarget(42, btnR - 184f, 865f, btnR, 917f, 16f, false, false);
-            }
-            addMenuTarget(99, contentL, 952f, 320f, 1028f, 18f, false, false);
-            addMenuTarget(90, 344f, 952f, contentR, 1028f, 18f, false, false);
-            addMenuTarget(91, w - 344f, 38f, w - 48f, 90f, 16f, false, false);
-        } else if (screen == Screen.UPGRADES) {
-            for (int row = 0; row < UPGRADES_PER_PAGE; row++) {
-                float top = 315f + row * 100f;
-                addMenuTarget(row * 2, w - 480f, top + 10f, w - 335f, top + 79f, 21f, false, false);
-                addMenuTarget(row * 2 + 1, w - 285f, top + 10f, w - 140f, top + 79f, 21f, false, false);
-            }
-            addMenuTarget(99, 90f, h - 130f, 355f, h - 49f, 21f, false, false);
-            if (upgradePage > 0) {
-                addMenuTarget(97, w - 650f, h - 130f, w - 400f, h - 49f, 21f, false, false);
-            }
-            if (upgradePage < 1) {
-                addMenuTarget(98, w - 365f, h - 130f, w - 90f, h - 49f, 21f, false, false);
-            }
+            addGarageDockMenuTargets(w);
         } else if (screen == Screen.MAP) {
             boolean inDrive = mapReturnScreen != Screen.MAIN;
             boolean circuit = RoadNetwork.isCircuitMap();
@@ -7249,8 +7484,12 @@ public final class HudOverlay {
             selectedHandlingMode = focusId;
         } else if (screen == Screen.CHALLENGES && focusId >= 0 && focusId < CrashChallenges.count()) {
             selectedChallenge = focusId;
-        } else if (screen == Screen.SETUP && (focusId == 100 || focusId == 101)) {
-            setupTab = focusId - 100;
+        } else if (screen == Screen.GARAGE && focusId >= 1000 && focusId < 1000 + GARAGE_TAB_COUNT) {
+            garageTab = focusId - 1000;
+        } else if (screen == Screen.GARAGE && garageTab == GARAGE_TAB_PARTS && (focusId == 200 || focusId == 201)) {
+            upgradePage = focusId - 200;
+        } else if (screen == Screen.GARAGE && garageTab == GARAGE_TAB_SETUP && (focusId == 300 || focusId == 301)) {
+            setupTab = focusId - 300;
         } else if (screen == Screen.SETTINGS && focusId >= 100 && focusId < 100 + SETTINGS_TAB_COUNT) {
             int nextTab = focusId - 100;
             if (settingsCategory != nextTab) {
@@ -7426,12 +7665,12 @@ public final class HudOverlay {
         return false;
     }
 
-    /** Switches category tabs (Settings) or pages (Upgrades) with LB / RB. */
+    /** Switches category tabs (Garage or Settings) with LB / RB. */
     public boolean onMenuGamepadShoulder(int dir) {
-        if (screen == Screen.SETUP) {
+        if (screen == Screen.GARAGE) {
             menuFocusVisible = true;
-            setupTab = 1 - setupTab;
-            menuFocusId = 100 + setupTab;
+            garageTab = (garageTab + (dir > 0 ? 1 : GARAGE_TAB_COUNT - 1)) % GARAGE_TAB_COUNT;
+            menuFocusId = 1000 + garageTab;
             menuClick();
             invalidate();
             return true;
@@ -7443,16 +7682,6 @@ public final class HudOverlay {
                 cancelBindingCapture();
                 settingsCategory = next;
                 menuFocusId = 100 + settingsCategory;
-                menuClick();
-                invalidate();
-            }
-            return true;
-        }
-        if (screen == Screen.UPGRADES) {
-            menuFocusVisible = true;
-            int next = Math.max(0, Math.min(1, upgradePage + (dir > 0 ? 1 : -1)));
-            if (next != upgradePage) {
-                upgradePage = next;
                 menuClick();
                 invalidate();
             }
@@ -7576,117 +7805,7 @@ public final class HudOverlay {
             return true;
         }
         if (screen == Screen.GARAGE) {
-            if (id >= 0 && id < VEHICLE_NAMES.length) {
-                if (id != vehicleType) {
-                    menuClick();
-                    vehicleType = id;
-                    actions.onVehicleChanged(id);
-                }
-            } else if (id >= 10 && id < 15) {
-                menuClick();
-                paintIndex = id - 10;
-                actions.onPaintChanged(paintIndex);
-            } else if (id == 20) { menuClick(); changeScreen(Screen.UPGRADES); }
-            else if (id == 21) { menuClick(); showSetup(); }
-            else if (id == 22) { menuClick(); changeScreen(Screen.PRESETS); }
-            else if (id == 99) { menuClick(); closeGarage(); }
-            invalidate();
-            return true;
-        }
-        if (screen == Screen.PRESETS) {
-            if (id == 99) {
-                menuClick();
-                changeScreen(Screen.GARAGE);
-            } else {
-                int slot = id / 2;
-                boolean isLoad = (id & 1) == 1;
-                if (isLoad) {
-                    if (garagePresets != null && garagePresets.get(vehicleType, slot) != null) {
-                        menuClick();
-                        actions.onPresetLoad(slot);
-                    }
-                } else {
-                    menuClick();
-                    actions.onPresetSave(slot);
-                }
-            }
-            invalidate();
-            return true;
-        }
-        if (screen == Screen.SETUP) {
-            if (id == 100 || id == 101) {
-                setupTab = id - 100;
-                menuClick();
-            } else if (id == 0) changeTireCompound(-1);
-            else if (id == 1) changeTireCompound(1);
-            else if (id == 2) changePressure(0, -1);
-            else if (id == 3) changePressure(0, 1);
-            else if (id == 4) changePressure(1, -1);
-            else if (id == 5) changePressure(1, 1);
-            else if (id == 6) changeWheelOffset(0, -1);
-            else if (id == 7) changeWheelOffset(0, 1);
-            else if (id == 8) changeWheelOffset(1, -1);
-            else if (id == 9) changeWheelOffset(1, 1);
-            else if (id == 10) changeRideHeight(0, -1);
-            else if (id == 11) changeRideHeight(0, 1);
-            else if (id == 12) changeRideHeight(1, -1);
-            else if (id == 13) changeRideHeight(1, 1);
-            else if (id == 20) changeBrakeBias(-1);
-            else if (id == 21) changeBrakeBias(1);
-            else if (id == 22) changeBrakeForce(-1);
-            else if (id == 23) changeBrakeForce(1);
-            else if (id == 24) changeLsdLock(-1);
-            else if (id == 25) changeLsdLock(1);
-            else if (id == 26) changeArbBalance(-1);
-            else if (id == 27) changeArbBalance(1);
-            else if (id == 28) changeMaxSteerAngle(-1);
-            else if (id == 29) changeMaxSteerAngle(1);
-            else if (id >= 30 && id <= 32) {
-                int nextMode = id == 30 ? GearboxModel.MODE_AUTO_DRIVE
-                        : id == 31 ? GearboxModel.MODE_AUTO_SPORT
-                        : GearboxModel.MODE_MANUAL;
-                selectTransmissionMode(nextMode);
-            } else if (id == 40) {
-                menuClick();
-                absEnabled = !absEnabled;
-                actions.onAbsChanged(absEnabled);
-            } else if (id == 41) {
-                menuClick();
-                tractionControlEnabled = !tractionControlEnabled;
-                actions.onTractionControlChanged(tractionControlEnabled);
-            } else if (id == 42) {
-                menuClick();
-                stabilityControlEnabled = !stabilityControlEnabled;
-                actions.onStabilityControlChanged(stabilityControlEnabled);
-            } else if (id == 90) {
-                resetSetupHandling();
-            } else if (id == 91) {
-                menuClick();
-                renderer.resetSetupCamera();
-            } else if (id == 99) {
-                menuClick();
-                closeSetup();
-            }
-            invalidate();
-            return true;
-        }
-        if (screen == Screen.UPGRADES) {
-            if (id == 99) { menuClick(); changeScreen(Screen.GARAGE); }
-            else if (id == 97 && upgradePage > 0) { menuClick(); upgradePage--; }
-            else if (id == 98 && upgradePage < 1) { menuClick(); upgradePage++; }
-            else if (id >= 0 && id < UPGRADES_PER_PAGE * 2) {
-                int row = id / 2;
-                int delta = (id & 1) == 0 ? -1 : 1;
-                int part = UPGRADE_DISPLAY_ORDER[upgradePage * UPGRADES_PER_PAGE + row];
-                int next = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, upgradeLevels[part] + delta));
-                if (next != upgradeLevels[part]) {
-                    menuClick();
-                    upgradeLevels[part] = next;
-                    actions.onUpgradeChanged(part, next);
-                }
-            }
-            invalidate();
-            return true;
+            return activateGarageDockTarget(id);
         }
         if (screen == Screen.MAP) {
             menuClick();
@@ -7885,12 +8004,15 @@ public final class HudOverlay {
         if (screen != Screen.PAUSED_GAME) {
             String hint = cur.slider
                     ? "D-PAD L/R: ADJUST  \u2022  D-PAD U/D: MOVE  \u2022  B: BACK"
-                    : screen == Screen.SETTINGS
+                    : (screen == Screen.SETTINGS || screen == Screen.GARAGE)
                     ? "D-PAD: NAVIGATE  \u2022  LB/RB: TAB  \u2022  A: SELECT  \u2022  B: BACK"
                     : screen == Screen.MAIN
                     ? "D-PAD: NAVIGATE  \u2022  A: SELECT"
                     : "D-PAD: NAVIGATE  \u2022  A: SELECT  \u2022  B: BACK";
-            label(canvas, hint, canvasWidth * 0.5f, canvasHeight - 16f, 16.5f,
+            float hintX = screen == Screen.GARAGE
+                    ? (DOCK_PANEL_L + DOCK_PANEL_R) * 0.5f : canvasWidth * 0.5f;
+            float hintY = screen == Screen.GARAGE ? canvasHeight - 8f : canvasHeight - 16f;
+            label(canvas, hint, hintX, hintY, 16.5f,
                     ORANGE, faceBold, UiCanvas.ALIGN_CENTER);
         }
     }

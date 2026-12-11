@@ -95,6 +95,17 @@ final class PowertrainModel {
                             float finalDrive, float efficiency, float roadSpeed,
                             float engineInertia, boolean shifting, boolean downshiftBlip,
                             boolean ignitionOn, boolean cranking) {
+        return stepEngine(state, dt, throttle, availableTorque, engineHealth,
+                redlineRpm, ratio, finalDrive, efficiency, roadSpeed,
+                engineInertia, shifting, downshiftBlip, 0f, ignitionOn, cranking);
+    }
+
+    /** Returns signed torque for the rear axle with optional 2-step launch-control RPM hold. */
+    static float stepEngine(State state, float dt, float throttle, float availableTorque,
+                            float engineHealth, float redlineRpm, float ratio,
+                            float finalDrive, float efficiency, float roadSpeed,
+                            float engineInertia, boolean shifting, boolean downshiftBlip,
+                            float launchControlRpm, boolean ignitionOn, boolean cranking) {
         float signedRatio = ratio * finalDrive;
         float turbineRadians = .5f * (state.wheelRadians[2] + state.wheelRadians[3])
                 * signedRatio;
@@ -107,6 +118,8 @@ final class PowertrainModel {
         float lockup = clamp((roadSpeedAbs - 18f) / 16f, 0f, 1f);
         coupling *= 1f + 3f * lockup * lockup * (3f - 2f * lockup);
         if (shifting) coupling *= .25f;
+        boolean launchHold = launchControlRpm > 0f && ignitionOn && !cranking && engineHealth >= .07f;
+        if (launchHold) coupling *= .10f;
         if (ratio == 0f) coupling = 0f;
         // The previous fixed 650 Nm cap was lower than the full upgrade's
         // combustion torque. Once saturated, its excess torque could only rev
@@ -126,9 +139,10 @@ final class PowertrainModel {
                 -negativeCapacity, converterCapacity);
 
         float rpm = engineRpm(state);
-        float limiter = redlineRpm + 130f;
+        float limiter = launchHold ? launchControlRpm : (redlineRpm + 130f);
+        float limiterWindow = launchHold ? 150f : 240f;
         float combustion = availableTorque * throttle
-                * clamp((limiter - rpm) / 240f, 0f, 1f);
+                * clamp((limiter - rpm) / limiterWindow, 0f, 1f);
         if (shifting) {
             if (downshiftBlip && ratio > 0f && turbineRadians > state.engineRadians) {
                 // Crisp rev-match throttle blip during a downshift so engine speed
