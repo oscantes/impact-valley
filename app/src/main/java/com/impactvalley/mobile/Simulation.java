@@ -1578,10 +1578,11 @@ public final class Simulation {
         }
 
         int turboLevel = upgradeLevel(car.upgradeTurbo);
-        float spoolTarget = (turboLevel > 0 && car.engineRunning ? throttle : 0f)
+        int effectiveTurbo = effectiveTurboLevel(car.vehicleType, car.upgradeTurbo);
+        float spoolTarget = (effectiveTurbo > 0 && car.engineRunning ? throttle : 0f)
                 * smoothstep(1700f, 4200f, car.rpm)
                 * car.engineHealth;
-        float spoolRate = spoolTarget > car.turboSpool ? 2.0f + turboLevel * 0.20f : 5.0f;
+        float spoolRate = spoolTarget > car.turboSpool ? 2.0f + effectiveTurbo * 0.20f : 5.0f;
         car.turboSpool = clamp(car.turboSpool + (spoolTarget - car.turboSpool)
                 * Math.min(1f, dt * spoolRate), 0f, 1f);
         stepExhaustAfterfire(dt, car.engineRunning ? throttle : 0f,
@@ -1660,11 +1661,14 @@ public final class Simulation {
         if (car.smoothedSteerLimit <= 0.001f || counterBlend > 0.15f) {
             car.smoothedSteerLimit = rawSteerLimit;
         } else {
-            // When braking while already steering, open up speed-sensitive lock
-            // gradually instead of hooking the front wheels inward as speed falls.
-            boolean brakingInTurn = brake > 0.10f && Math.abs(steerInput) > 0.02f
+            // When braking or decelerating off-throttle while already steering,
+            // open up speed-sensitive lock gradually instead of over-cranking the
+            // front wheels past peak slip angle as speed falls.
+            boolean openingInTurn = Math.abs(steerInput) > 0.02f
                     && rawSteerLimit > car.smoothedSteerLimit;
-            float limitRate = brakingInTurn ? 1.35f : 9.0f;
+            boolean brakingInTurn = brake > 0.10f && openingInTurn;
+            boolean coastingInTurn = throttle < 0.08f && speed > 5.5f && openingInTurn;
+            float limitRate = brakingInTurn ? 1.35f : coastingInTurn ? 2.40f : 9.0f;
             car.smoothedSteerLimit += (rawSteerLimit - car.smoothedSteerLimit)
                     * Math.min(1f, dt * limitRate);
         }
@@ -1961,9 +1965,9 @@ public final class Simulation {
                 float slipAngle = (float) Math.atan2(lateralSpeed, slipDenom);
                 float absSlipAngle = Math.abs(slipAngle);
                 float compoundStiff = TireModel.corneringStiffnessScale(car.upgradeTires);
-                float pacejkaB = (i < 2 ? 15.0f : 17.2f) * compoundStiff;
-                float pacejkaC = i < 2 ? 1.46f : 1.42f;
-                float pacejkaE = TireModel.pacejkaCurvatureE(car.upgradeTires) + (i < 2 ? -0.02f : 0.02f);
+                float pacejkaB = (i < 2 ? 15.8f : 17.1f) * compoundStiff;
+                float pacejkaC = i < 2 ? 1.38f : 1.42f;
+                float pacejkaE = TireModel.pacejkaCurvatureE(car.upgradeTires) + (i < 2 ? -0.14f : 0.02f);
                 float bx = pacejkaB * absSlipAngle;
                 float latNorm = (float) Math.sin(pacejkaC
                         * Math.atan(bx - pacejkaE * (bx - Math.atan(bx))));
@@ -1971,10 +1975,13 @@ public final class Simulation {
                 // peak lateral mu while lighter tires retain higher mu.
                 float refWheelLoad = spec.mass * GRAVITY * 0.25f;
                 float loadRatio = normal / Math.max(500f, refWheelLoad);
-                float lateralLoadSensitivity = clamp(1f - 0.16f * (loadRatio - 1f), 0.76f, 1.12f);
+                float lateralLoadSensitivity = clamp(1f - 0.13f * (loadRatio - 1f), 0.78f, 1.10f);
                 float arbDelta = arbBalance - 0.10f;
-                float baseAxleCap = i < 2 ? 0.90f - arbDelta * 0.12f : 0.99f + arbDelta * 0.10f;
-                float axleLatCap = clamp(baseAxleCap, 0.80f, 1.02f) * lateralLoadSensitivity;
+                float frontBaseCap = rollStyle == VehicleCatalog.STYLE_COUPE || car.vehicleType == 4
+                        ? 0.955f
+                        : rollStyle == VehicleCatalog.STYLE_UTILITY ? 0.935f : 0.945f;
+                float baseAxleCap = i < 2 ? frontBaseCap - arbDelta * 0.12f : 0.985f + arbDelta * 0.10f;
+                float axleLatCap = clamp(baseAxleCap, 0.82f, 1.02f) * lateralLoadSensitivity;
                 float lowSpeedLatFade = Math.min(1f, Math.abs(lateralSpeed) / 0.14f);
                 float desiredLateralForce = -Math.signum(lateralSpeed)
                         * maxTireForce * axleLatCap * latNorm * lowSpeedLatFade;
@@ -2146,7 +2153,12 @@ public final class Simulation {
                     if (traffic.route == 1 || traffic.route >= 3) updateLocalTraffic(traffic, dt);
                 }
             }
-            for (TrafficCar traffic : trafficCars) collideTraffic(traffic);
+            for (TrafficCar traffic : trafficCars) {
+                collideTraffic(traffic);
+                for (RemotePlayer remote : remotePlayers) {
+                    if (remote.active) collideTrafficRemote(traffic, remote);
+                }
+            }
             for (int i = 0; i < trafficCars.length; i++) {
                 for (int j = i + 1; j < trafficCars.length; j++) {
                     collideTrafficPair(trafficCars[i], trafficCars[j]);
@@ -2160,6 +2172,17 @@ public final class Simulation {
         }
         simulateStructure(dt);
         simulateDetachedParts(dt, previousCarX, previousCarY, previousCarZ);
+    }
+
+    /** Vehicles that come factory-equipped with forced induction even at stock stage 0. */
+    public static boolean hasFactoryTurbo(int vehicleType) {
+        return VehicleCatalog.clampId(vehicleType) == 2;
+    }
+
+    /** Effective turbo level for boost spool, audio, and HUD (factory twin-turbo starts at 1). */
+    public static int effectiveTurboLevel(int vehicleType, int upgradeTurbo) {
+        int stage = upgradeLevel(upgradeTurbo);
+        return hasFactoryTurbo(vehicleType) ? Math.max(1, stage) : stage;
     }
 
     /**
@@ -3516,50 +3539,122 @@ public final class Simulation {
             float lineWeight = racePace ? 0.85f : 0.62f;
             float desiredOff = racingOff * lineWeight + traffic.circuitTargetLane * (1f - lineWeight);
 
-            // Check ahead for slower cars or the player to overtake smoothly or brake
+            // Multi-horizon braking envelope: look ahead along real stopping distance so AI
+            // brakes smoothly at true braking markers for hairpins and chicanes.
+            float usableBrake = brakeCap * 0.78f;
+            float brakeDist1 = clamp(lookahead + 16f, 28f, 90f);
+            float brakeDist2 = clamp(curSpeed * curSpeed / Math.max(4f, 2f * usableBrake) + 12f,
+                    brakeDist1 + 14f, 165f);
+            NurburgringGpTrack.sampleAlong(NurburgringGpTrack.wrapDistance(traffic.circuitS + brakeDist1),
+                    0f, circuitSample);
+            float futureSpeed1 = circuitSample[4] * traffic.circuitPace * wetFactor;
+            float brakeEnv1 = (float) Math.sqrt(futureSpeed1 * futureSpeed1
+                    + 2f * usableBrake * Math.max(4f, brakeDist1 - 8f));
+            NurburgringGpTrack.sampleAlong(NurburgringGpTrack.wrapDistance(traffic.circuitS + brakeDist2),
+                    0f, circuitSample);
+            float futureSpeed2 = circuitSample[4] * traffic.circuitPace * wetFactor;
+            float brakeEnv2 = (float) Math.sqrt(futureSpeed2 * futureSpeed2
+                    + 2f * usableBrake * Math.max(8f, brakeDist2 - 12f));
+            float approachingCorner = Math.max(0f, curSpeed - Math.min(futureSpeed1, futureSpeed2));
+
+            // 360-degree racecraft surround awareness: player, remote MP peers, and AI cars.
             float speedLimit = 999f;
-            float aheadLimit = clamp(24f + curSpeed * 1.4f, 24f, 72f);
+            float aheadLimit = clamp(28f + curSpeed * 1.55f, 28f, 84f);
             float passBias = 0f;
-            for (int j = -1; j < trafficCars.length; j++) {
+            boolean leftSideBusy = false;
+            boolean rightSideBusy = false;
+            float minSafeOff = -(halfW - 2.0f);
+            float maxSafeOff = halfW - 2.0f;
+            boolean drafting = false;
+            boolean defendingInside = false;
+            float fX = (float) Math.sin(traffic.yaw), fZ = -(float) Math.cos(traffic.yaw);
+            float rX = -fZ, rZ = fX;
+
+            int totalActors = 1 + remotePlayers.length + trafficCars.length;
+            for (int j = 0; j < totalActors; j++) {
                 float ox, oz, ovx, ovz;
-                if (j < 0) {
+                if (j == 0) {
                     ox = car.x; oz = car.z; ovx = car.vx; ovz = car.vz;
+                } else if (j <= remotePlayers.length) {
+                    RemotePlayer rp = remotePlayers[j - 1];
+                    if (!rp.active) continue;
+                    ox = rp.x; oz = rp.z; ovx = rp.vx; ovz = rp.vz;
                 } else {
-                    if (j == i || !trafficCars[j].active) continue;
-                    ox = trafficCars[j].x; oz = trafficCars[j].z;
-                    ovx = trafficCars[j].vx; ovz = trafficCars[j].vz;
+                    int aiIdx = j - 1 - remotePlayers.length;
+                    if (aiIdx == i || !trafficCars[aiIdx].active) continue;
+                    ox = trafficCars[aiIdx].x; oz = trafficCars[aiIdx].z;
+                    ovx = trafficCars[aiIdx].vx; ovz = trafficCars[aiIdx].vz;
                 }
                 float dx = ox - traffic.x, dz = oz - traffic.z;
                 if (dx * dx + dz * dz > aheadLimit * aheadLimit) continue;
-                float fX = (float) Math.sin(traffic.yaw), fZ = -(float) Math.cos(traffic.yaw);
-                float rX = -fZ, rZ = fX;
                 float ahead = dx * fX + dz * fZ;
                 float side = dx * rX + dz * rZ;
-                if (ahead > 2.5f && ahead < aheadLimit && Math.abs(side) < 3.6f) {
-                    float otherFwd = Math.max(0f, ovx * fX + ovz * fZ);
-                    if (Math.abs(side) < 2.35f) {
-                        // Overtake to whichever side has more room on track
+                float otherFwd = Math.max(0f, ovx * fX + ovz * fZ);
+
+                // Side-by-side wheel-to-wheel awareness: always leave a car's width!
+                if (ahead > -5.8f && ahead < 5.4f && Math.abs(side) < 4.2f) {
+                    if (side < 0f) {
+                        leftSideBusy = true;
+                        float otherOff = traffic.circuitLaneOffset + side;
+                        minSafeOff = Math.max(minSafeOff, otherOff + 2.85f);
+                    } else {
+                        rightSideBusy = true;
+                        float otherOff = traffic.circuitLaneOffset + side;
+                        maxSafeOff = Math.min(maxSafeOff, otherOff - 2.85f);
+                    }
+                }
+
+                // Rear-mirror awareness: defend inside approaching a corner in race mode.
+                if (racePace && ahead < -5.2f && ahead > -22f && Math.abs(side) < 3.2f
+                        && otherFwd > curSpeed + 1.8f && approachingCorner > 4.5f) {
+                    defendingInside = true;
+                }
+
+                // Forward traffic: drafting, smart side selection, and collision-safe braking.
+                if (ahead > 2.5f && ahead < aheadLimit && Math.abs(side) < 3.8f) {
+                    if (ahead > 6f && ahead < 28f && Math.abs(side) < 2.0f && otherFwd > 22f) {
+                        drafting = true;
+                    }
+                    if (Math.abs(side) < 2.45f) {
                         float leftRoom = (halfW - 2.0f) + traffic.circuitLaneOffset;
                         float rightRoom = (halfW - 2.0f) - traffic.circuitLaneOffset;
-                        if (side >= 0f && leftRoom > 2.8f) passBias = -3.0f;
-                        else if (side < 0f && rightRoom > 2.8f) passBias = 3.0f;
-                        else passBias = leftRoom > rightRoom ? -3.0f : 3.0f;
-                        if (ahead < 18f) {
-                            float follow = Math.max(0f, otherFwd + (ahead - 8.5f) * 1.4f);
-                            speedLimit = Math.min(speedLimit, follow);
+                        boolean canLeft = !leftSideBusy && leftRoom > 2.8f;
+                        boolean canRight = !rightSideBusy && rightRoom > 2.8f;
+                        if (side >= 0f && canLeft) passBias = -3.1f;
+                        else if (side < 0f && canRight) passBias = 3.1f;
+                        else if (canLeft && !canRight) passBias = -3.1f;
+                        else if (canRight && !canLeft) passBias = 3.1f;
+                        else if (canLeft || canRight) passBias = leftRoom > rightRoom ? -3.1f : 3.1f;
+
+                        // Stopping-distance speed cap when closing on a slower or stopped car.
+                        float closing = curSpeed - otherFwd;
+                        if (ahead < 22f || (closing > 4f && ahead < 42f)) {
+                            float clearance = Math.max(0.5f, ahead - 7.5f);
+                            float stopCap = (float) Math.sqrt(otherFwd * otherFwd
+                                    + 2f * usableBrake * clearance);
+                            float follow = Math.max(0f, otherFwd + (ahead - 8.5f) * 1.25f);
+                            speedLimit = Math.min(speedLimit, Math.min(follow, stopCap));
                         }
                     }
                 }
             }
+
             if (passBias != 0f) {
-                desiredOff = clamp(traffic.circuitLaneOffset + passBias,
-                        -(halfW - 2.0f), halfW - 2.0f);
-                traffic.circuitPassTimer = 1.4f;
+                desiredOff = traffic.circuitLaneOffset + passBias;
+                traffic.circuitPassTimer = 1.45f;
+            } else if (defendingInside && !leftSideBusy && !rightSideBusy) {
+                float insideOff = racingOff >= 0f
+                        ? Math.min(halfW - 2.4f, racingOff + 1.8f)
+                        : Math.max(-(halfW - 2.4f), racingOff - 1.8f);
+                desiredOff = desiredOff * 0.45f + insideOff * 0.55f;
             } else if (traffic.circuitPassTimer > 0f) {
                 traffic.circuitPassTimer = Math.max(0f, traffic.circuitPassTimer - dt);
-                desiredOff = clamp(traffic.circuitLaneOffset, -(halfW - 2.0f), halfW - 2.0f);
+                desiredOff = traffic.circuitLaneOffset;
+            }
+            if (minSafeOff <= maxSafeOff) {
+                desiredOff = clamp(desiredOff, minSafeOff, maxSafeOff);
             } else {
-                desiredOff = clamp(desiredOff, -(halfW - 2.0f), halfW - 2.0f);
+                desiredOff = clamp((minSafeOff + maxSafeOff) * 0.5f, -(halfW - 2.0f), halfW - 2.0f);
             }
 
             NurburgringGpTrack.sampleAlong(sampleS, desiredOff, circuitSample);
@@ -3567,20 +3662,23 @@ public final class Simulation {
             float tz = circuitSample[1] - traffic.z;
             float wantedYaw = (float) Math.atan2(tx, -tz);
             float yawErr = wrapAngle(wantedYaw - traffic.yaw);
-            traffic.yaw = wrapAngle(traffic.yaw + clamp(yawErr * 4.2f, -2.6f, 2.6f) * dt);
+            traffic.yaw = wrapAngle(traffic.yaw + clamp(yawErr * 4.4f, -2.8f, 2.8f) * dt);
 
             float fwdX = (float) Math.sin(traffic.yaw);
             float fwdZ = -(float) Math.cos(traffic.yaw);
 
-            // Corner target speed (check both current segment and lookahead segment)
+            // Corner target speed combining current segment, lookahead, and braking envelope.
             float cornerTarget = Math.min(
                     simTrackQuery.nearTrack ? simTrackQuery.targetSpeed : 32f,
                     circuitSample[4]);
-            float desiredSpeed = cornerTarget * traffic.circuitPace * wetFactor
+            float draftMul = drafting ? 1.055f : 1f;
+            float offLinePenalty = (leftSideBusy || rightSideBusy) && approachingCorner > 3f ? 0.93f : 1f;
+            float desiredSpeed = cornerTarget * traffic.circuitPace * wetFactor * draftMul * offLinePenalty
                     * (1f - 0.52f * traffic.damage);
+            desiredSpeed = Math.min(desiredSpeed, Math.min(brakeEnv1, brakeEnv2));
             if (Math.abs(yawErr) > 0.35f) desiredSpeed *= 0.72f;
             desiredSpeed = Math.min(desiredSpeed, speedLimit);
-            desiredSpeed = clamp(desiredSpeed, 5f, racePace ? 68f : 56f);
+            desiredSpeed = clamp(desiredSpeed, 4f, racePace ? 69f : 56f);
 
             float fwdSpeed = traffic.vx * fwdX + traffic.vz * fwdZ;
             float stepV = clamp(desiredSpeed - fwdSpeed, -brakeCap * dt, accelCap * dt);
@@ -3609,11 +3707,11 @@ public final class Simulation {
             float hBehind = NurburgringGpTrack.terrainHeight(
                     traffic.x - fwdX * 1.8f, traffic.z - fwdZ * 1.8f, simTrackQuery);
             float targetPitch = clamp((float) Math.atan2(hAhead - hBehind, 3.6f), -0.25f, 0.25f);
-            float rX = -fwdZ, rZ = fwdX;
+            float bankRX = -fwdZ, bankRZ = fwdX;
             float hRight = NurburgringGpTrack.terrainHeight(
-                    traffic.x + rX * 0.9f, traffic.z + rZ * 0.9f, simTrackQuery);
+                    traffic.x + bankRX * 0.9f, traffic.z + bankRZ * 0.9f, simTrackQuery);
             float hLeft = NurburgringGpTrack.terrainHeight(
-                    traffic.x - rX * 0.9f, traffic.z - rZ * 0.9f, simTrackQuery);
+                    traffic.x - bankRX * 0.9f, traffic.z - bankRZ * 0.9f, simTrackQuery);
             float targetRoll = clamp((float) Math.atan2(hLeft - hRight, 1.8f), -0.22f, 0.22f);
             traffic.pitch += (targetPitch - traffic.pitch) * Math.min(1f, dt * 12f);
             traffic.roll += (targetRoll - traffic.roll) * Math.min(1f, dt * 12f);
@@ -4082,6 +4180,16 @@ public final class Simulation {
                     ahead, forwardSpeed,
                     car.vx * forwardX + car.vz * forwardZ, wetness);
         }
+        for (RemotePlayer remote : remotePlayers) {
+            if (!remote.active) continue;
+            ahead = (remote.x - traffic.x) * forwardX + (remote.z - traffic.z) * forwardZ;
+            side = (remote.x - traffic.x) * rightX + (remote.z - traffic.z) * rightZ;
+            if (ahead > 0f && ahead < 50f && Math.abs(side) < 2.3f) {
+                speedLimit = TrafficPlanner.localRoadFollowingSpeed(speedLimit,
+                        ahead, forwardSpeed,
+                        remote.vx * forwardX + remote.vz * forwardZ, wetness);
+            }
+        }
         for (TrafficCar other : trafficCars) {
             if (other == traffic || !other.active) continue;
             ahead = (other.x - traffic.x) * forwardX + (other.z - traffic.z) * forwardZ;
@@ -4126,6 +4234,26 @@ public final class Simulation {
             float predictedZ = other.z + other.vz * arrival;
             if (Math.abs(predictedZ - traffic.z) < 10f) return true;
         }
+        // Also yield to the local player or multiplayer peers speeding through the highway crossing.
+        if (Math.abs(car.x) < 12f && Math.abs(car.vz) > 4f) {
+            float distance = (car.x - traffic.x) * travelSign;
+            if (distance > 0f && distance <= 36f) {
+                float arrival = localCrossingTime(distance, forwardSpeed,
+                        crossingSpeed, TrafficPlanner.localRoadAcceleration(wetness));
+                float predictedZ = car.z + car.vz * arrival;
+                if (Math.abs(predictedZ - traffic.z) < 12f) return true;
+            }
+        }
+        for (RemotePlayer remote : remotePlayers) {
+            if (!remote.active || Math.abs(remote.x) >= 12f || Math.abs(remote.vz) <= 4f) continue;
+            float distance = (remote.x - traffic.x) * travelSign;
+            if (distance > 0f && distance <= 36f) {
+                float arrival = localCrossingTime(distance, forwardSpeed,
+                        crossingSpeed, TrafficPlanner.localRoadAcceleration(wetness));
+                float predictedZ = remote.z + remote.vz * arrival;
+                if (Math.abs(predictedZ - traffic.z) < 12f) return true;
+            }
+        }
         return false;
     }
 
@@ -4148,6 +4276,12 @@ public final class Simulation {
             if (traffic.route == 1 || traffic.route >= 3) continue;
             trafficPlanner.synchronize(i, traffic.x, traffic.z,
                     traffic.vx, traffic.vz, traffic.damage, traffic.active);
+        }
+        trafficPlanner.clearExternalActors();
+        for (RemotePlayer remote : remotePlayers) {
+            if (remote.active) {
+                trafficPlanner.addExternalActor(remote.x, remote.z, remote.vx, remote.vz);
+            }
         }
         trafficPlanner.setWetAsphalt(weather.asphaltWetness());
         trafficPlanner.step(dt, car.x, car.z, car.vx, car.vz);
@@ -4401,6 +4535,55 @@ public final class Simulation {
         if (impact > 2.1f) traffic.damage = clamp(traffic.damage + (impact - 2.1f) * 0.038f, 0f, 1f);
         float lateralContact = hitX * localNZ - hitZ * localNX;
         car.yawRate += clamp(lateralContact * impulse / spec.yawInertia * 0.42f, -1.4f, 1.4f);
+        traffic.speedKmh = (traffic.vx * ts - traffic.vz * tc) * 3.6f;
+    }
+
+    /**
+     * Resolves host-side physical impact & damage when a remote multiplayer peer
+     * hits an AI traffic car, so AI damage and deflection sync back to all guests.
+     */
+    private void collideTrafficRemote(TrafficCar traffic, RemotePlayer remote) {
+        if (!traffic.active || !remote.active || Math.abs(remote.y - traffic.y) > 1.65f) return;
+        VehicleSpec remoteSpec = VEHICLES[Math.max(0, Math.min(VEHICLES.length - 1, remote.vehicleType))];
+        float dx = remote.x - traffic.x, dz = remote.z - traffic.z;
+        if (dx * dx + dz * dz > 30f) return;
+        float rc = (float) Math.cos(remote.yaw), rs = (float) Math.sin(remote.yaw);
+        float tc = (float) Math.cos(traffic.yaw), ts = (float) Math.sin(traffic.yaw);
+        float bestOverlap = Float.MAX_VALUE, nx = 0f, nz = 0f;
+        for (int axis = 0; axis < 4; axis++) {
+            float ax = axis == 0 ? rc : axis == 1 ? rs : axis == 2 ? tc : ts;
+            float az = axis == 0 ? rs : axis == 1 ? -rc : axis == 2 ? ts : -tc;
+            float center = (dx - rs * remoteSpec.bodyCenterZ) * ax
+                    + (dz + rc * remoteSpec.bodyCenterZ) * az;
+            float remoteRadius = 0.96f * Math.abs(rc * ax + rs * az)
+                    + remoteSpec.bodyHalfLength * Math.abs(rs * ax - rc * az);
+            float npcRadius = 0.96f * Math.abs(tc * ax + ts * az)
+                    + 2.12f * Math.abs(ts * ax - tc * az);
+            float overlap = remoteRadius + npcRadius - Math.abs(center);
+            if (overlap <= 0f) return;
+            if (overlap < bestOverlap) {
+                bestOverlap = overlap;
+                float sign = center >= 0f ? 1f : -1f;
+                nx = ax * sign;
+                nz = az * sign;
+            }
+        }
+        float remoteMass = remoteSpec.mass;
+        float npcShare = remoteMass / (remoteMass + TRAFFIC_MASS);
+        traffic.x -= nx * (bestOverlap + 0.003f) * Math.max(0.55f, npcShare);
+        traffic.z -= nz * (bestOverlap + 0.003f) * Math.max(0.55f, npcShare);
+
+        float relativeSpeed = (remote.vx - traffic.vx) * nx + (remote.vz - traffic.vz) * nz;
+        if (relativeSpeed >= -0.15f) return;
+        float impulse = -1.17f * relativeSpeed * remoteMass * TRAFFIC_MASS
+                / (remoteMass + TRAFFIC_MASS);
+        traffic.vx -= nx * impulse / TRAFFIC_MASS;
+        traffic.vz -= nz * impulse / TRAFFIC_MASS;
+
+        float impact = -relativeSpeed;
+        if (impact > 2.1f) {
+            traffic.damage = clamp(traffic.damage + (impact - 2.1f) * 0.038f, 0f, 1f);
+        }
         traffic.speedKmh = (traffic.vx * ts - traffic.vz * tc) * 3.6f;
     }
 

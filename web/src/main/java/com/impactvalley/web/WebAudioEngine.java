@@ -14,10 +14,19 @@ public final class WebAudioEngine implements AudioOutput {
     private static final int TARGET_BUFFERED_FRAMES = 2560;
     private static final float PCM_SCALE = 1f / 32768f;
 
+    private static final int MAX_SAMPLED_TRAFFIC = 8;
+    private static final int TRAFFIC_STRIDE = 5;
+    private static final int MAX_SAMPLED_PEERS = 6;
+    private static final int PEER_STRIDE = 9;
+
     private final VehicleSoundSynth synthesizer = new VehicleSoundSynth();
     private final VehicleSoundSynth.Frame frame = new VehicleSoundSynth.Frame();
     private final short[] pcmShort = new short[CHUNK_FRAMES * 2];
     private final float[] pcmFloat = new float[CHUNK_FRAMES * 2];
+    private final float[] trafficPayload = new float[MAX_SAMPLED_TRAFFIC * TRAFFIC_STRIDE];
+    private final float[] trafficBestDist = new float[MAX_SAMPLED_TRAFFIC];
+    private final float[] peerPayload = new float[MAX_SAMPLED_PEERS * PEER_STRIDE];
+    private final float[] peerBestDist = new float[MAX_SAMPLED_PEERS];
 
     private boolean playing;
     private boolean released;
@@ -186,7 +195,7 @@ public final class WebAudioEngine implements AudioOutput {
             frame.peerTurboSpool[count] = unit(p.turboSpool);
             frame.peerTireSlip[count] = unit(p.tireSlip);
             frame.peerType[count] = com.impactvalley.mobile.VehicleCatalog.soundArchetypeOf(p.vehicleType);
-            frame.peerTurboLevel[count] = Math.max(0, Math.min(5, p.turboLevel));
+            frame.peerTurboLevel[count] = Simulation.effectiveTurboLevel(p.vehicleType, p.turboLevel);
             frame.peerHorn[count] = p.hornActive;
             frame.peerEngineRunning[count] = p.engineRunning;
             count++;
@@ -199,6 +208,7 @@ public final class WebAudioEngine implements AudioOutput {
         if (released || !jsIsReady()) return;
         jsUpdateSampleEngine(rpm, throttle, volume, vehicleType, cockpit, gear, !playing,
                 turboLevel, turboSpool, speedKmh, tireSlip, handbrake, brake, offroad, roadWetness);
+        pushSpatialVehicleSamples();
         jsUpdateMenuMusic(!playing && menuMusicAllowed, volume * menuMusicVolume);
         if (!playing && (!uiClicksEnabled || (!pendingUiClick && clickTailBuffers == 0))) {
             return;
@@ -252,6 +262,123 @@ public final class WebAudioEngine implements AudioOutput {
         }
     }
 
+    private void pushSpatialVehicleSamples() {
+        boolean uiOnly = !playing;
+        if (uiOnly || volume <= 0.001f) {
+            jsUpdateTrafficSamples(Float32Array.fromJavaArray(trafficPayload), 0, volume, cockpit, true);
+            jsUpdatePeerSamples(Float32Array.fromJavaArray(peerPayload), 0, volume, cockpit, true);
+            return;
+        }
+        float listenerYaw = finiteOrZero(frame.listenerYaw);
+        float rightX = (float) Math.cos(listenerYaw);
+        float rightZ = (float) Math.sin(listenerYaw);
+        float forwardX = (float) Math.sin(listenerYaw);
+        float forwardZ = -(float) Math.cos(listenerYaw);
+        float listenerSpeed = clampFinite(frame.listenerSpeedKmh / 3.6f, 0f, 95f);
+        float listenerX = finiteOrZero(frame.listenerX);
+        float listenerZ = finiteOrZero(frame.listenerZ);
+
+        // Select up to MAX_SAMPLED_TRAFFIC nearest traffic cars within 135m
+        int tCount = 0;
+        int totalTraffic = Math.min(frame.trafficCount, VehicleSoundSynth.MAX_TRAFFIC);
+        for (int i = 0; i < totalTraffic; i++) {
+            float dx = frame.trafficX[i] - listenerX;
+            float dz = frame.trafficZ[i] - listenerZ;
+            float distSq = dx * dx + dz * dz;
+            if (!Float.isFinite(distSq) || distSq > 135f * 135f) continue;
+            int slot = tCount;
+            if (slot < MAX_SAMPLED_TRAFFIC) {
+                tCount++;
+            } else {
+                int worst = 0;
+                for (int k = 1; k < MAX_SAMPLED_TRAFFIC; k++) {
+                    if (trafficBestDist[k] > trafficBestDist[worst]) worst = k;
+                }
+                if (distSq >= trafficBestDist[worst]) continue;
+                slot = worst;
+            }
+            trafficBestDist[slot] = distSq;
+            float dist = (float) Math.sqrt(Math.max(0.25f, distSq));
+            float bx = dx / dist;
+            float bz = dz / dist;
+            float spdKmh = clampFinite(Math.abs(frame.trafficSpeedKmh[i]), 0f, 300f);
+            float srcYaw = finiteOrZero(frame.trafficYaw[i]);
+            float srcRadial = (spdKmh / 3.6f) * ((float) Math.sin(srcYaw) * bx - (float) Math.cos(srcYaw) * bz);
+            float lstRadial = listenerSpeed * (forwardX * bx + forwardZ * bz);
+            float doppler = clampFinite(343f / (343f - (lstRadial - srcRadial)), 0.78f, 1.24f);
+            int type = Math.max(0, Math.min(2, frame.trafficType[i]));
+            // Natural multi-gear RPM curve for cruising & accelerating traffic cars
+            float estRpm = estimateTrafficRpm(spdKmh, type, i);
+            float spread = dist / 10f;
+            float atten = 1f / (1f + spread * spread);
+            float speedLevel = 0.55f + 0.45f * clampFinite(spdKmh / 130f, 0f, 1f);
+            float pan = clampFinite((dx * rightX + dz * rightZ) / dist, -1f, 1f);
+            int off = slot * TRAFFIC_STRIDE;
+            trafficPayload[off] = atten * speedLevel;
+            trafficPayload[off + 1] = pan;
+            trafficPayload[off + 2] = estRpm;
+            trafficPayload[off + 3] = doppler;
+            trafficPayload[off + 4] = type;
+        }
+        jsUpdateTrafficSamples(Float32Array.fromJavaArray(trafficPayload), tCount, volume, cockpit, false);
+
+        // Select up to MAX_SAMPLED_PEERS nearest multiplayer peers within 175m
+        int pCount = 0;
+        int totalPeers = Math.min(frame.peerCount, VehicleSoundSynth.MAX_PEERS);
+        for (int i = 0; i < totalPeers; i++) {
+            float dx = frame.peerX[i] - listenerX;
+            float dz = frame.peerZ[i] - listenerZ;
+            float distSq = dx * dx + dz * dz;
+            if (!Float.isFinite(distSq) || distSq > 175f * 175f) continue;
+            int slot = pCount;
+            if (slot < MAX_SAMPLED_PEERS) {
+                pCount++;
+            } else {
+                int worst = 0;
+                for (int k = 1; k < MAX_SAMPLED_PEERS; k++) {
+                    if (peerBestDist[k] > peerBestDist[worst]) worst = k;
+                }
+                if (distSq >= peerBestDist[worst]) continue;
+                slot = worst;
+            }
+            peerBestDist[slot] = distSq;
+            float dist = (float) Math.sqrt(Math.max(0.35f, distSq));
+            float bx = dx / dist;
+            float bz = dz / dist;
+            float spdKmh = clampFinite(Math.abs(frame.peerSpeedKmh[i]), 0f, 340f);
+            float srcYaw = finiteOrZero(frame.peerYaw[i]);
+            float srcRadial = (spdKmh / 3.6f) * ((float) Math.sin(srcYaw) * bx - (float) Math.cos(srcYaw) * bz);
+            float lstRadial = listenerSpeed * (forwardX * bx + forwardZ * bz);
+            float doppler = clampFinite(343f / (343f - (lstRadial - srcRadial)), 0.76f, 1.26f);
+            float spread = dist / 12f;
+            float atten = 1f / (1f + spread * spread);
+            float pan = clampFinite((dx * rightX + dz * rightZ) / dist, -1f, 1f);
+            boolean running = frame.peerEngineRunning[i] && frame.peerRpm[i] > 220f;
+            int off = slot * PEER_STRIDE;
+            peerPayload[off] = atten;
+            peerPayload[off + 1] = pan;
+            peerPayload[off + 2] = running ? frame.peerRpm[i] : 0f;
+            peerPayload[off + 3] = running ? frame.peerThrottle[i] : 0f;
+            peerPayload[off + 4] = doppler;
+            peerPayload[off + 5] = frame.peerType[i];
+            peerPayload[off + 6] = running ? frame.peerTurboLevel[i] : 0f;
+            peerPayload[off + 7] = running ? frame.peerTurboSpool[i] : 0f;
+            peerPayload[off + 8] = frame.peerTireSlip[i];
+        }
+        jsUpdatePeerSamples(Float32Array.fromJavaArray(peerPayload), pCount, volume, cockpit, false);
+    }
+
+    private static float estimateTrafficRpm(float speedKmh, int type, int seed) {
+        // Realistic stepped gear ratios so passing traffic sounds like real shifting cars
+        float gearSpeed = speedKmh < 32f ? speedKmh / 32f
+                : speedKmh < 64f ? (speedKmh - 20f) / 44f
+                : speedKmh < 105f ? (speedKmh - 42f) / 63f
+                : (speedKmh - 65f) / 95f;
+        float base = type == 1 ? 1050f : type == 2 ? 1350f : 1150f;
+        float span = type == 1 ? 2350f : type == 2 ? 3200f : 2650f;
+        return clampFinite(base + clampFinite(gearSpeed, 0f, 1.35f) * span + (seed % 5) * 85f, 850f, 6800f);
+    }
+
     private static float unit(float v) { return clampFinite(v, 0f, 1f); }
     private static float clampFinite(float v, float lo, float hi) {
         if (Float.isNaN(v)) return lo;
@@ -295,6 +422,18 @@ public final class WebAudioEngine implements AudioOutput {
     @JSBody(params = {"inMenu", "volume"},
             script = "if (window.__ivmMenuMusicUpdate) window.__ivmMenuMusicUpdate(inMenu, volume);")
     private static native void jsUpdateMenuMusic(boolean inMenu, float volume);
+
+    @JSBody(params = {"data", "count", "volume", "cockpit", "uiOnly"},
+            script = "if (window.__ivmTrafficSampleUpdate) "
+                    + "window.__ivmTrafficSampleUpdate(data, count, volume, cockpit, uiOnly);")
+    private static native void jsUpdateTrafficSamples(Float32Array data, int count,
+                                                      float volume, boolean cockpit, boolean uiOnly);
+
+    @JSBody(params = {"data", "count", "volume", "cockpit", "uiOnly"},
+            script = "if (window.__ivmPeersSampleUpdate) "
+                    + "window.__ivmPeersSampleUpdate(data, count, volume, cockpit, uiOnly);")
+    private static native void jsUpdatePeerSamples(Float32Array data, int count,
+                                                   float volume, boolean cockpit, boolean uiOnly);
 
     @JSBody(params = {"rpm", "throttle", "volume", "vehicleType", "cockpit", "gear", "uiOnly",
             "turboLevel", "turboSpool", "speedKmh", "tireSlip", "handbrake", "brake",

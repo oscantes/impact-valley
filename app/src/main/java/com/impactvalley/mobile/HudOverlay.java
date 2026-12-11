@@ -3689,7 +3689,7 @@ public final class HudOverlay {
             canvas.save();
             canvas.translate(activeHudOffsetX(HUD_TELEMETRY), activeHudOffsetY(HUD_TELEMETRY));
             drawVehicleTelemetryCard(canvas, structure, engine,
-                    turboStage, turboSpool, coolingStage, engineTemperature);
+                    selectedVehicle, turboStage, turboSpool, coolingStage, engineTemperature);
             canvas.restore();
         }
         if (editing) {
@@ -4152,7 +4152,7 @@ public final class HudOverlay {
     }
 
     private void drawVehicleTelemetryCard(UiCanvas canvas, float structure, float engine,
-                                          int turboStage, float turboSpool,
+                                          int vehicleType, int turboStage, float turboSpool,
                                           int coolingStage, float engineTemperature) {
         float l = 14f, r = 434f;
         int accent = (structure < 0.35f || engine < 0.35f || engineTemperature >= 135f)
@@ -4173,15 +4173,18 @@ public final class HudOverlay {
 
         fill(canvas, l + 20f, 204f, r - 18f, 205.5f, UiCanvas.argb(65, 144, 171, 181));
 
+        boolean hasTurbo = Simulation.effectiveTurboLevel(vehicleType, turboStage) > 0;
+        String turboLabel = turboStage > 0 ? "STAGE " + turboStage
+                : (hasTurbo ? "TWIN-TURBO" : "STOCK");
         label(canvas, "TURBO", l + 20f, 234f, 17f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-        label(canvas, turboStage > 0 ? "STAGE " + turboStage : "STOCK",
-                r - 18f, 234f, 16.5f, turboStage > 0 ? ORANGE : MUTED,
+        label(canvas, turboLabel,
+                r - 18f, 234f, 16.5f, hasTurbo ? ORANGE : MUTED,
                 faceBold, UiCanvas.ALIGN_RIGHT);
         slimMeter(canvas, l + 20f, 248f, r - 96f,
-                turboStage > 0 ? clamp(turboSpool, 0f, 1f) : 0f, ORANGE);
-        label(canvas, turboStage > 0
+                hasTurbo ? clamp(turboSpool, 0f, 1f) : 0f, ORANGE);
+        label(canvas, hasTurbo
                         ? Math.round(clamp(turboSpool, 0f, 1f) * 100f) + "%" : "N/A",
-                r - 18f, 260f, 16.5f, turboStage > 0 ? WHITE : MUTED,
+                r - 18f, 260f, 16.5f, hasTurbo ? WHITE : MUTED,
                 faceBold, UiCanvas.ALIGN_RIGHT);
 
         fill(canvas, l + 20f, 276f, r - 18f, 277.5f, UiCanvas.argb(65, 144, 171, 181));

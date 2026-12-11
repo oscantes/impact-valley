@@ -987,6 +987,8 @@ public final class VehicleSoundSynth {
             // Spatial 3D multiplayer peer voices: engine + turbo + blow-off + tire screech + horn
             float peerLeft = 0f;
             float peerRight = 0f;
+            float peerHornLeft = 0f;
+            float peerHornRight = 0f;
             for (int p = 0; p < peerActiveCount; p++) {
                 peerGainLeft[p] += (peerTargetLeft[p] - peerGainLeft[p]) * 0.0018f;
                 peerGainRight[p] += (peerTargetRight[p] - peerGainRight[p]) * 0.0018f;
@@ -1055,8 +1057,8 @@ public final class VehicleSoundSynth {
                             + 0.16f * trafficSine(peerHornPhaseB[p] * 2f)
                             + 0.12f * trafficSine(peerHornPhaseA[p] * 3f);
                     float hSat = hRaw / (1f + 0.52f * Math.abs(hRaw));
-                    peerLeft += peerHornGainLeft[p] * hSat;
-                    peerRight += peerHornGainRight[p] * hSat;
+                    peerHornLeft += peerHornGainLeft[p] * hSat;
+                    peerHornRight += peerHornGainRight[p] * hSat;
                 }
             }
             float peerLvlL = Math.abs(peerLeft);
@@ -1068,6 +1070,10 @@ public final class VehicleSoundSynth {
 
             float engineMixScale = 1f - smoothExternalEngine;
             float turboMixScale = 1f - smoothExternalTurbo;
+            trafficLeft *= engineMixScale;
+            trafficRight *= engineMixScale;
+            peerLeft = peerLeft * engineMixScale + peerHornLeft;
+            peerRight = peerRight * engineMixScale + peerHornRight;
             float playerMotor = motor * engineMixScale;
             float activeTurbo = turbo * turboMixScale;
             float activeBlowOff = blowOff * turboMixScale;

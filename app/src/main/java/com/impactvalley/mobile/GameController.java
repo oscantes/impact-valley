@@ -1036,7 +1036,8 @@ public final class GameController implements HudOverlay.Actions {
                         audio.setKerbRumble(car.kerbRumble);
                         audio.setWeather(simulation.weather.rainIntensity(),
                                 simulation.weather.asphaltWetness());
-                        audio.setTurboLevel(car.upgradeTurbo);
+                        audio.setTurboLevel(Simulation.effectiveTurboLevel(
+                                car.vehicleType, car.upgradeTurbo));
                         audio.setDynamics(controls.brake,
                                 Math.max(Math.max(car.tireSlip[0], car.tireSlip[1]),
                                         Math.max(car.tireSlip[2], car.tireSlip[3])));

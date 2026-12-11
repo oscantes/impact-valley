@@ -42,6 +42,7 @@
 
   // Turbo & BOV graph
   var turboSpoolSrc = null;
+  var turboSpoolLoopBuf = null;
   var turboSpoolFilter = null;
   var turboSpoolHp = null;
   var turboSpoolPresence = null;
@@ -49,6 +50,14 @@
   var turboBovBuf = null;
   var lastBovTime = 0;
   var peakSpoolRecent = 0;
+
+  // Spatial sampled pools for traffic cars & multiplayer peers (exact same real engine/exhaust/turbo/tire samples)
+  var TRAFFIC_POOL_SIZE = 8;
+  var PEER_POOL_SIZE = 6;
+  var spatialBusGain = null;
+  var trafficVoices = [];
+  var peerVoices = [];
+  var tireSquealLoopBuf = null;
 
   // Backfire samples (8 real antilag pops + 4 deep flame bangs) & exhaust-pipe bus
   var backfirePopBufs = [];
@@ -132,7 +141,7 @@
   }
 
   /** Extracts [startSec, endSec] and crossfades tail->head into a seamless loop buffer. */
-  function sliceSeamlessLoop(audioCtx, srcBuf, startSec, endSec, xfadeSec, targetRms) {
+  function sliceSeamlessLoop(audioCtx, srcBuf, startSec, endSec, xfadeSec, targetRms, maxGain) {
     var sr = srcBuf.sampleRate;
     var chCount = srcBuf.numberOfChannels;
     var i0 = Math.max(0, Math.min(srcBuf.length - 512, Math.floor(startSec * sr)));
@@ -153,7 +162,8 @@
       }
     }
     var rms = Math.sqrt(sumSq / Math.max(1, n));
-    var scale = rms > 0.0005 ? Math.min(4.0, targetRms / rms) : 1.0;
+    var cap = maxGain || 4.0;
+    var scale = rms > 0.0002 ? Math.min(cap, targetRms / rms) : 1.0;
 
     for (var ch = 0; ch < chCount; ch++) {
       var src = srcBuf.getChannelData(ch);
@@ -162,17 +172,17 @@
         var t = j / fade;
         var wIn = Math.sin(t * Math.PI * 0.5);
         var wOut = Math.cos(t * Math.PI * 0.5);
-        dst[j] = (src[i0 + j] * wIn + src[i0 + outLen + j] * wOut) * scale;
+        dst[j] = clamp((src[i0 + j] * wIn + src[i0 + outLen + j] * wOut) * scale, -0.98, 0.98);
       }
       for (var k = fade; k < outLen; k++) {
-        dst[k] = src[i0 + k] * scale;
+        dst[k] = clamp(src[i0 + k] * scale, -0.98, 0.98);
       }
     }
     return outBuf;
   }
 
   /** Extracts a tight one-shot starting just before the peak inside [winStart, winEnd]. */
-  function sliceTightTransient(audioCtx, srcBuf, winStartSec, winEndSec, durSec, peakNorm) {
+  function sliceTightTransient(audioCtx, srcBuf, winStartSec, winEndSec, durSec, peakNorm, maxGain) {
     var sr = srcBuf.sampleRate;
     var chCount = srcBuf.numberOfChannels;
     var s0 = Math.max(0, Math.min(srcBuf.length - 256, Math.floor(winStartSec * sr)));
@@ -189,9 +199,10 @@
     var onset = Math.max(0, peakIdx - Math.floor(0.008 * sr));
     var outLen = Math.max(256, Math.min(Math.floor(durSec * sr), srcBuf.length - onset));
     var outBuf = audioCtx.createBuffer(chCount, outLen, sr);
-    var scale = peakVal > 0.002 ? Math.min(3.0, peakNorm / peakVal) : 1.0;
+    var cap = maxGain || 3.0;
+    var scale = peakVal > 0.001 ? Math.min(cap, peakNorm / peakVal) : 1.0;
     var attack = Math.min(Math.floor(0.003 * sr), outLen >> 2);
-    var tailStart = Math.floor(outLen * 0.30);
+    var tailStart = Math.floor(outLen * 0.35);
 
     for (var ch = 0; ch < chCount; ch++) {
       var src = srcBuf.getChannelData(ch);
@@ -204,7 +215,7 @@
           var u = (k - tailStart) / Math.max(1, outLen - tailStart);
           env = (1 - u) * (1 - u);
         }
-        dst[k] = src[onset + k] * scale * env;
+        dst[k] = clamp(src[onset + k] * scale * env, -0.98, 0.98);
       }
     }
     return outBuf;
@@ -312,30 +323,191 @@
 
     engSlots = createLayerSlots(audioCtx, ENG_RPMS, engRaw, engFilter, 0.27);
     exhSlots = createLayerSlots(audioCtx, EXH_RPMS, exhRaw, exhFilter, 0.27);
+    initSpatialVehiclePools(audioCtx);
     active = true;
+  }
+
+  function makePanner(audioCtx) {
+    if (audioCtx.createStereoPanner) return audioCtx.createStereoPanner();
+    var fallback = audioCtx.createGain();
+    fallback.pan = { setTargetAtTime: function () {} };
+    return fallback;
+  }
+
+  function initSpatialVehiclePools(audioCtx) {
+    if (!exhSlots.length || !engSlots.length) return;
+    var exhLowBuf = exhSlots[1].src.buffer;   // 2258 RPM real exhaust loop
+    var exhHighBuf = exhSlots[5].src.buffer;  // 4498 RPM real exhaust loop
+    var engMidBuf = engSlots[3].src.buffer;   // 2632 RPM real engine-bay loop
+
+    spatialBusGain = audioCtx.createGain();
+    spatialBusGain.gain.value = 1.0;
+    var comp = audioCtx.createDynamicsCompressor();
+    comp.threshold.value = -10;
+    comp.knee.value = 12;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.005;
+    comp.release.value = 0.14;
+    spatialBusGain.connect(comp);
+    comp.connect(audioCtx.destination);
+
+    trafficVoices = [];
+    for (var i = 0; i < TRAFFIC_POOL_SIZE; i++) {
+      var tLow = audioCtx.createBufferSource();
+      tLow.buffer = exhLowBuf;
+      tLow.loop = true;
+      var tLowG = audioCtx.createGain();
+      tLowG.gain.value = 1.0;
+
+      var tHigh = audioCtx.createBufferSource();
+      tHigh.buffer = exhHighBuf;
+      tHigh.loop = true;
+      var tHighG = audioCtx.createGain();
+      tHighG.gain.value = 0.0;
+
+      var tFilt = audioCtx.createBiquadFilter();
+      tFilt.type = 'lowpass';
+      tFilt.frequency.value = 2600;
+      tFilt.Q.value = 0.65;
+
+      var tPan = makePanner(audioCtx);
+      var tGain = audioCtx.createGain();
+      tGain.gain.value = 0.0;
+
+      tLow.connect(tLowG);
+      tHigh.connect(tHighG);
+      tLowG.connect(tFilt);
+      tHighG.connect(tFilt);
+      tFilt.connect(tPan);
+      tPan.connect(tGain);
+      tGain.connect(spatialBusGain);
+
+      tLow.start(0, (i * 0.37) % exhLowBuf.duration);
+      tHigh.start(0, (i * 0.29) % exhHighBuf.duration);
+      trafficVoices.push({
+        lowSrc: tLow, lowGain: tLowG,
+        highSrc: tHigh, highGain: tHighG,
+        filter: tFilt, panner: tPan, gain: tGain
+      });
+    }
+
+    peerVoices = [];
+    for (var p = 0; p < PEER_POOL_SIZE; p++) {
+      var pExhLow = audioCtx.createBufferSource();
+      pExhLow.buffer = exhLowBuf;
+      pExhLow.loop = true;
+      var pExhLowG = audioCtx.createGain();
+      pExhLowG.gain.value = 1.0;
+
+      var pExhHigh = audioCtx.createBufferSource();
+      pExhHigh.buffer = exhHighBuf;
+      pExhHigh.loop = true;
+      var pExhHighG = audioCtx.createGain();
+      pExhHighG.gain.value = 0.0;
+
+      var pEng = audioCtx.createBufferSource();
+      pEng.buffer = engMidBuf;
+      pEng.loop = true;
+      var pEngG = audioCtx.createGain();
+      pEngG.gain.value = 0.35;
+
+      var pFilt = audioCtx.createBiquadFilter();
+      pFilt.type = 'lowpass';
+      pFilt.frequency.value = 3400;
+      pFilt.Q.value = 0.7;
+
+      var pPan = makePanner(audioCtx);
+      var pGain = audioCtx.createGain();
+      pGain.gain.value = 0.0;
+
+      pExhLow.connect(pExhLowG);
+      pExhHigh.connect(pExhHighG);
+      pEng.connect(pEngG);
+      pExhLowG.connect(pFilt);
+      pExhHighG.connect(pFilt);
+      pEngG.connect(pFilt);
+      pFilt.connect(pGain);
+      pGain.connect(pPan);
+      pPan.connect(spatialBusGain);
+
+      pExhLow.start(0, (p * 0.41) % exhLowBuf.duration);
+      pExhHigh.start(0, (p * 0.33) % exhHighBuf.duration);
+      pEng.start(0, (p * 0.23) % engMidBuf.duration);
+
+      var pv = {
+        exhLowSrc: pExhLow, exhLowGain: pExhLowG,
+        exhHighSrc: pExhHigh, exhHighGain: pExhHighG,
+        engSrc: pEng, engGain: pEngG,
+        filter: pFilt, panner: pPan, gain: pGain,
+        turboSrc: null, turboGain: null,
+        tireSrc: null, tireGain: null,
+        prevThrottle: 0, lastBovTime: 0
+      };
+      peerVoices.push(pv);
+    }
+    attachPeerExtraLoops(audioCtx);
+  }
+
+  function attachPeerExtraLoops(audioCtx) {
+    if (!peerVoices.length) return;
+    for (var i = 0; i < peerVoices.length; i++) {
+      var pv = peerVoices[i];
+      if (turboSpoolLoopBuf && !pv.turboSrc) {
+        var ts = audioCtx.createBufferSource();
+        ts.buffer = turboSpoolLoopBuf;
+        ts.loop = true;
+        var thp = audioCtx.createBiquadFilter();
+        thp.type = 'highpass';
+        thp.frequency.value = 1100;
+        var tg = audioCtx.createGain();
+        tg.gain.value = 0.0;
+        ts.connect(thp);
+        thp.connect(tg);
+        tg.connect(pv.panner);
+        ts.start(0, (i * 0.17) % turboSpoolLoopBuf.duration);
+        pv.turboSrc = ts;
+        pv.turboGain = tg;
+      }
+      if (tireSquealLoopBuf && !pv.tireSrc) {
+        var sq = audioCtx.createBufferSource();
+        sq.buffer = tireSquealLoopBuf;
+        sq.loop = true;
+        var sqLp = audioCtx.createBiquadFilter();
+        sqLp.type = 'lowpass';
+        sqLp.frequency.value = 4600;
+        var sqG = audioCtx.createGain();
+        sqG.gain.value = 0.0;
+        sq.connect(sqLp);
+        sqLp.connect(sqG);
+        sqG.connect(pv.panner);
+        sq.start(0, (i * 0.21) % tireSquealLoopBuf.duration);
+        pv.tireSrc = sq;
+        pv.tireGain = sqG;
+      }
+    }
   }
 
   function startTurboGraph(audioCtx, turboRaw) {
     if (!turboRaw) return;
-    // In turbo_bov.mp3 (5.27s): 1.55s-2.40s is the active turbo spool whine,
-    // and ~2.45s-3.35s is the real crisp blow-off valve vent!
-    var spoolLoop = sliceSeamlessLoop(audioCtx, turboRaw, 1.62, 2.38, 0.14, 0.34);
-    turboBovBuf = sliceTightTransient(audioCtx, turboRaw, 2.32, 3.18, 0.80, 0.96);
+    // turbo_bov.mp3 is recorded quietly (~-32 dBFS); normalize cleanly with highpass to remove road rumble
+    var spoolLoop = sliceSeamlessLoop(audioCtx, turboRaw, 1.62, 2.38, 0.14, 0.22, 110.0);
+    turboSpoolLoopBuf = spoolLoop;
+    turboBovBuf = sliceTightTransient(audioCtx, turboRaw, 2.32, 3.22, 0.78, 0.92, 65.0);
 
     turboSpoolHp = audioCtx.createBiquadFilter();
     turboSpoolHp.type = 'highpass';
-    turboSpoolHp.frequency.value = 380;
-    turboSpoolHp.Q.value = 0.7;
+    turboSpoolHp.frequency.value = 1050;
+    turboSpoolHp.Q.value = 0.75;
 
     turboSpoolPresence = audioCtx.createBiquadFilter();
     turboSpoolPresence.type = 'peaking';
-    turboSpoolPresence.frequency.value = 2400;
-    turboSpoolPresence.Q.value = 1.0;
-    turboSpoolPresence.gain.value = 6.5;
+    turboSpoolPresence.frequency.value = 2800;
+    turboSpoolPresence.Q.value = 1.1;
+    turboSpoolPresence.gain.value = 5.5;
 
     turboSpoolFilter = audioCtx.createBiquadFilter();
     turboSpoolFilter.type = 'lowpass';
-    turboSpoolFilter.frequency.value = 7200;
+    turboSpoolFilter.frequency.value = 7600;
     turboSpoolFilter.Q.value = 0.75;
 
     turboSpoolGain = audioCtx.createGain();
@@ -351,6 +523,7 @@
     turboSpoolGain.connect(audioCtx.destination);
     turboSpoolSrc.start(0);
     turboActive = true;
+    attachPeerExtraLoops(audioCtx);
   }
 
   /** Extracts a pre-aligned fixed-stride slot [slotIndex * slotSec, +activeSec] with edge de-click. */
@@ -436,6 +609,7 @@
   function startTireGraph(audioCtx, squealRaw, gravelRaw) {
     if (!squealRaw) return;
     var squealLoop = prepareLoopBuffer(audioCtx, squealRaw, 0.25);
+    tireSquealLoopBuf = squealLoop;
 
     tireSquealHp = audioCtx.createBiquadFilter();
     tireSquealHp.type = 'highpass';
@@ -476,6 +650,7 @@
       tireGravelSrc.start(0);
     }
     tireActive = true;
+    attachPeerExtraLoops(audioCtx);
   }
 
   function updateBank(slots, targetRpm, now) {
@@ -545,17 +720,30 @@
         var baseRate = 0.88 + 0.055 * turboLevel + 0.18 * spool + rateOffset;
         src.playbackRate.value = clamp(baseRate, 0.72, 1.58);
 
+        var hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 950;
+        hp.Q.value = 0.7;
+
+        var pres = ctx.createBiquadFilter();
+        pres.type = 'peaking';
+        pres.frequency.value = 2600;
+        pres.Q.value = 1.0;
+        pres.gain.value = 4.0;
+
         var lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.value = cockpit ? 5800 : 12000;
+        lp.frequency.value = cockpit ? 5200 : 11500;
         lp.Q.value = 0.7;
 
         var g = ctx.createGain();
-        var level = volume * (0.48 + 0.085 * turboLevel) * clamp(spool, 0.35, 1.0)
-          * (cockpit ? 0.86 : 1.0) * gainScale;
+        var level = volume * (0.44 + 0.075 * turboLevel) * clamp(spool, 0.35, 1.0)
+          * (cockpit ? 0.80 : 1.0) * gainScale;
         g.gain.value = level;
 
-        src.connect(lp);
+        src.connect(hp);
+        hp.connect(pres);
+        pres.connect(lp);
         lp.connect(g);
         g.connect(ctx.destination);
         src.start(now + delay);
@@ -715,6 +903,7 @@
     if (tireSquealGain) tireSquealGain.gain.setTargetAtTime(0.0, now, 0.025);
     if (tireGravelGain) tireGravelGain.gain.setTargetAtTime(0.0, now, 0.025);
     if (backfireMasterGain) backfireMasterGain.gain.setTargetAtTime(0.0, now, 0.02);
+    if (spatialBusGain) spatialBusGain.gain.setTargetAtTime(0.0, now, 0.025);
   };
 
   window.__ivmEngineSampleClose = function () {
@@ -724,11 +913,27 @@
     loading = false;
     for (var i = 0; i < engSlots.length; i++) { try { engSlots[i].src.stop(); } catch (_) {} }
     for (var j = 0; j < exhSlots.length; j++) { try { exhSlots[j].src.stop(); } catch (_) {} }
+    for (var t = 0; t < trafficVoices.length; t++) {
+      try { trafficVoices[t].lowSrc.stop(); } catch (_) {}
+      try { trafficVoices[t].highSrc.stop(); } catch (_) {}
+    }
+    for (var p = 0; p < peerVoices.length; p++) {
+      try { peerVoices[p].exhLowSrc.stop(); } catch (_) {}
+      try { peerVoices[p].exhHighSrc.stop(); } catch (_) {}
+      try { peerVoices[p].engSrc.stop(); } catch (_) {}
+      try { if (peerVoices[p].turboSrc) peerVoices[p].turboSrc.stop(); } catch (_) {}
+      try { if (peerVoices[p].tireSrc) peerVoices[p].tireSrc.stop(); } catch (_) {}
+    }
     try { if (turboSpoolSrc) turboSpoolSrc.stop(); } catch (_) {}
     try { if (tireSquealSrc) tireSquealSrc.stop(); } catch (_) {}
     try { if (tireGravelSrc) tireGravelSrc.stop(); } catch (_) {}
     engSlots = [];
     exhSlots = [];
+    trafficVoices = [];
+    peerVoices = [];
+    spatialBusGain = null;
+    turboSpoolLoopBuf = null;
+    tireSquealLoopBuf = null;
     backfirePopBufs = [];
     backfireBangBufs = [];
     backfireBusIn = null;
@@ -874,8 +1079,8 @@
         var spoolCut = (1 - smoothCabin) * (6200 + 4200 * smoothSpool)
           + smoothCabin * (3600 + 2600 * smoothSpool);
         turboSpoolFilter.frequency.setTargetAtTime(spoolCut, now, 0.035);
-        var spoolGain = volume * Math.pow(smoothSpool, 0.85)
-          * (0.42 + 0.085 * turboLevel) * (1 - 0.14 * smoothCabin);
+        var spoolGain = volume * Math.pow(smoothSpool, 0.90)
+          * (0.20 + 0.045 * turboLevel) * (1 - 0.16 * smoothCabin);
         turboSpoolGain.gain.setTargetAtTime(spoolGain, now, 0.03);
       } else {
         turboSpoolGain.gain.setTargetAtTime(0.0, now, 0.04);
@@ -913,6 +1118,151 @@
           tireGravelGain.gain.setTargetAtTime(grGain, now, 0.035);
         } else {
           tireGravelGain.gain.setTargetAtTime(0.0, now, 0.05);
+        }
+      }
+    }
+  };
+
+  window.__ivmTrafficSampleUpdate = function (data, count, volume, cockpit, uiOnly) {
+    if (!ctx || ctx.state !== 'running' || !trafficVoices.length) return;
+    var now = ctx.currentTime;
+    var silent = uiOnly || volume <= 0.001 || !data;
+    if (spatialBusGain) {
+      spatialBusGain.gain.setTargetAtTime(silent ? 0.0 : 1.0, now, 0.025);
+    }
+    var activeCount = silent ? 0 : Math.min(count || 0, trafficVoices.length);
+    for (var i = 0; i < trafficVoices.length; i++) {
+      var v = trafficVoices[i];
+      if (i >= activeCount) {
+        v.gain.gain.setTargetAtTime(0.0, now, 0.04);
+        continue;
+      }
+      var off = i * 5;
+      var atten = clamp(data[off] || 0, 0, 1);
+      var pan = clamp(data[off + 1] || 0, -1, 1);
+      var rpm = clamp(data[off + 2] || 1200, 750, 7500);
+      var doppler = clamp(data[off + 3] || 1, 0.72, 1.32);
+      var type = Math.max(0, Math.min(2, Math.round(data[off + 4] || 0)));
+      var profile = VEHICLE_PROFILES[type] || VEHICLE_PROFILES[0];
+      var targetRpm = rpm * profile.rpmScale;
+
+      var hiBlend = smoothstep(2350, 4300, targetRpm);
+      v.lowGain.gain.setTargetAtTime(Math.cos(hiBlend * Math.PI * 0.5), now, 0.03);
+      v.highGain.gain.setTargetAtTime(Math.sin(hiBlend * Math.PI * 0.5), now, 0.03);
+      v.lowSrc.playbackRate.setTargetAtTime(clamp((targetRpm / 2258) * doppler, 0.35, 1.95), now, 0.025);
+      v.highSrc.playbackRate.setTargetAtTime(clamp((targetRpm / 4498) * doppler, 0.35, 1.95), now, 0.025);
+
+      var distBright = Math.sqrt(atten);
+      var cutHz = cockpit
+        ? (520 + 680 * distBright)
+        : (1050 + 4400 * distBright);
+      v.filter.frequency.setTargetAtTime(cutHz, now, 0.035);
+      v.panner.pan.setTargetAtTime(pan, now, 0.025);
+
+      var gainVal = volume * atten * (cockpit ? 0.24 : 0.42) * profile.gain;
+      v.gain.gain.setTargetAtTime(gainVal, now, 0.03);
+    }
+  };
+
+  function spawnPeerBov(pv, now, spool, turboLevel, atten, volume, cockpit) {
+    if (!turboBovBuf || !ctx || !pv || !pv.panner) return;
+    if (now - pv.lastBovTime < 0.28) return;
+    pv.lastBovTime = now;
+    try {
+      var src = ctx.createBufferSource();
+      src.buffer = turboBovBuf;
+      src.playbackRate.value = clamp(0.90 + 0.05 * turboLevel + 0.16 * spool, 0.75, 1.55);
+      var hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 950;
+      var lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = cockpit ? 3800 : 8800;
+      var g = ctx.createGain();
+      g.gain.value = volume * atten * (0.42 + 0.07 * turboLevel) * clamp(spool, 0.35, 1.0)
+        * (cockpit ? 0.55 : 0.92);
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(g);
+      g.connect(pv.panner);
+      src.start(now);
+    } catch (_) {}
+  }
+
+  window.__ivmPeersSampleUpdate = function (data, count, volume, cockpit, uiOnly) {
+    if (!ctx || ctx.state !== 'running' || !peerVoices.length) return;
+    var now = ctx.currentTime;
+    var silent = uiOnly || volume <= 0.001 || !data;
+    var activeCount = silent ? 0 : Math.min(count || 0, peerVoices.length);
+    for (var i = 0; i < peerVoices.length; i++) {
+      var pv = peerVoices[i];
+      if (i >= activeCount) {
+        pv.gain.gain.setTargetAtTime(0.0, now, 0.04);
+        if (pv.turboGain) pv.turboGain.gain.setTargetAtTime(0.0, now, 0.04);
+        if (pv.tireGain) pv.tireGain.gain.setTargetAtTime(0.0, now, 0.04);
+        pv.prevThrottle = 0;
+        continue;
+      }
+      var off = i * 9;
+      var atten = clamp(data[off] || 0, 0, 1);
+      var pan = clamp(data[off + 1] || 0, -1, 1);
+      var rpm = clamp(data[off + 2] || 0, 0, 8800);
+      var thr = clamp(data[off + 3] || 0, 0, 1);
+      var doppler = clamp(data[off + 4] || 1, 0.72, 1.32);
+      var type = Math.max(0, Math.min(2, Math.round(data[off + 5] || 0)));
+      var tLvl = Math.max(0, Math.min(5, Math.round(data[off + 6] || 0)));
+      var tSpool = tLvl > 0 ? clamp(data[off + 7] || 0, 0, 1) : 0;
+      var slip = clamp(data[off + 8] || 0, 0, 1);
+
+      pv.panner.pan.setTargetAtTime(pan, now, 0.025);
+      var running = rpm > 220;
+      if (running) {
+        var profile = VEHICLE_PROFILES[type] || VEHICLE_PROFILES[0];
+        var targetRpm = rpm * profile.rpmScale;
+        var hiBlend = smoothstep(2350, 4400, targetRpm);
+        pv.exhLowGain.gain.setTargetAtTime(Math.cos(hiBlend * Math.PI * 0.5), now, 0.025);
+        pv.exhHighGain.gain.setTargetAtTime(Math.sin(hiBlend * Math.PI * 0.5), now, 0.025);
+        pv.engGain.gain.setTargetAtTime(0.28 + 0.42 * thr, now, 0.03);
+        pv.exhLowSrc.playbackRate.setTargetAtTime(clamp((targetRpm / 2258) * doppler, 0.35, 2.05), now, 0.022);
+        pv.exhHighSrc.playbackRate.setTargetAtTime(clamp((targetRpm / 4498) * doppler, 0.35, 2.05), now, 0.022);
+        pv.engSrc.playbackRate.setTargetAtTime(clamp((targetRpm / 2632) * doppler, 0.35, 2.05), now, 0.022);
+
+        var distBright = Math.sqrt(atten);
+        var cutHz = cockpit
+          ? (620 + 1100 * distBright)
+          : (1400 + 6800 * distBright * (0.55 + 0.45 * thr));
+        pv.filter.frequency.setTargetAtTime(cutHz, now, 0.03);
+        var rpmLevel = 0.62 + 0.42 * clamp((rpm - 900) / 6200, 0, 1);
+        var gainVal = volume * atten * rpmLevel * (0.72 + 0.32 * thr)
+          * (cockpit ? 0.32 : 0.56) * profile.gain;
+        pv.gain.gain.setTargetAtTime(gainVal, now, 0.025);
+
+        if (pv.turboSrc && pv.turboGain) {
+          if (tLvl > 0 && tSpool > 0.03) {
+            pv.turboSrc.playbackRate.setTargetAtTime(
+              clamp((0.72 + 0.55 * tSpool + 0.04 * tLvl) * doppler, 0.60, 1.75), now, 0.03);
+            pv.turboGain.gain.setTargetAtTime(
+              volume * atten * tSpool * (0.18 + 0.04 * tLvl) * (cockpit ? 0.45 : 0.85), now, 0.03);
+          } else {
+            pv.turboGain.gain.setTargetAtTime(0.0, now, 0.04);
+          }
+        }
+        if (tLvl > 0 && tSpool > 0.20 && pv.prevThrottle - thr > 0.22) {
+          spawnPeerBov(pv, now, tSpool, tLvl, atten, volume, cockpit);
+        }
+      } else {
+        pv.gain.gain.setTargetAtTime(0.0, now, 0.04);
+        if (pv.turboGain) pv.turboGain.gain.setTargetAtTime(0.0, now, 0.04);
+      }
+      pv.prevThrottle = thr;
+
+      if (pv.tireSrc && pv.tireGain) {
+        var skid = smoothstep(0.22, 0.85, slip);
+        if (skid > 0.01) {
+          pv.tireSrc.playbackRate.setTargetAtTime(clamp((0.88 + 0.22 * skid) * doppler, 0.70, 1.30), now, 0.035);
+          pv.tireGain.gain.setTargetAtTime(volume * atten * skid * (cockpit ? 0.26 : 0.48), now, 0.03);
+        } else {
+          pv.tireGain.gain.setTargetAtTime(0.0, now, 0.04);
         }
       }
     }
