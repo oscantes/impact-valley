@@ -488,7 +488,7 @@ public final class NurburgringGpTrack {
 
         // Build named spawns from actual track coordinates
         int arenaSeg = segmentAtDistance(LAP_LENGTH * 0.145f);
-        int dunlopSeg = segmentAtDistance(LAP_LENGTH * 0.435f);
+        int dunlopSeg = segmentAtDistance(LAP_LENGTH * 0.402f);
         int schumacherSeg = segmentAtDistance(LAP_LENGTH * 0.545f);
         int ngkSeg = segmentAtDistance(LAP_LENGTH * 0.855f);
         SPAWNS = new SpawnPoint[] {

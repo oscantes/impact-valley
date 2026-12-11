@@ -199,6 +199,21 @@ public final class NurburgringGpCircuitTest {
         if (!timer.isLapInvalid()) {
             throw new AssertionError("Expected off-track excursion to invalidate current lap");
         }
+
+        // Verify mid-lap spawn enters clean out-lap mode rather than showing OFF-TRACK immediately
+        LapTimer outLapTimer = new LapTimer();
+        outLapTimer.setActive(true, 2);
+        outLapTimer.step(0.1f, lapLen * 0.402f, true, false, 0f);
+        if (!outLapTimer.isTimingStarted() || !outLapTimer.isOutLap() || !outLapTimer.isLapInvalid()) {
+            throw new AssertionError("Expected mid-lap spawn to flag out-lap safely");
+        }
+        // Driving off-track on an out-lap flips it from out-lap to invalid off-track
+        for (int i = 0; i < 6; i++) {
+            outLapTimer.step(0.2f, lapLen * 0.41f + i * 4f, false, false, 22f);
+        }
+        if (outLapTimer.isOutLap() || !outLapTimer.isLapInvalid()) {
+            throw new AssertionError("Expected off-track driving to clear outLap flag and mark invalid");
+        }
     }
 
     private static void verifyTrackDayTrafficControls() {

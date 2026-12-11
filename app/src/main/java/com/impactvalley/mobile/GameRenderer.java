@@ -329,18 +329,21 @@ public final class GameRenderer {
         outNormXY[1] = (1f - ndcY) * 0.5f;
         return true;
     }
-    private static final int MAX_SKIDS = 896, MAX_PARTICLES = 256;
-    private static final int MAX_RAIN_STREAKS = 96, MAX_WEATHER_QUADS = 128;
+    private static final int MAX_SKIDS = 896, MAX_PARTICLES = 384;
+    private static final int MAX_RAIN_STREAKS = 96, MAX_SPRAY_PARTICLES = 360;
     private final SkidSegment[] skidSegments = new SkidSegment[MAX_SKIDS];
     private final Particle[] particles = new Particle[MAX_PARTICLES];
+    private final SprayParticle[] sprayParticles = new SprayParticle[MAX_SPRAY_PARTICLES];
     private final float[] wheelPreviousX = new float[4], wheelPreviousZ = new float[4];
     private final float[] wheelPreviousGroundY = new float[4];
     private final float[] smokeAccumulator = new float[4];
+    private final float[] sprayMistAcc = new float[4], sprayDropAcc = new float[4];
     private final boolean[] wheelPreviousValid = new boolean[4];
     private final float[] effectImpactWorld = new float[3];
-    private int skidCursor, particleCursor, effectRandom = 0x25C6B5D1;
+    private int skidCursor, particleCursor, sprayCursor, effectRandom = 0x25C6B5D1;
     private float effectTime, previousEffectCarX, previousEffectCarZ;
-    private boolean previousEffectCarValid;
+    private float smoothCarVx, smoothCarVz, trafficSprayAcc;
+    private boolean previousEffectCarValid, smoothCarVelValid;
     private int lastRenderedAfterfireCounter = -1;
     private float pendingAfterfireIntensity;
     private final float[] exhaustTipWorld = new float[3];
@@ -378,6 +381,7 @@ public final class GameRenderer {
         this.simulation = simulation;
         for (int i = 0; i < skidSegments.length; i++) skidSegments[i] = new SkidSegment();
         for (int i = 0; i < particles.length; i++) particles[i] = new Particle();
+        for (int i = 0; i < sprayParticles.length; i++) sprayParticles[i] = new SprayParticle();
     }
 
     /** Assign once before the surface starts. The playback frame belongs to the GL thread. */
@@ -729,8 +733,8 @@ public final class GameRenderer {
         surfaceReady = true;
         applyPendingFlexbodyPacks();
         skidMesh = new EffectMesh(gl, MAX_SKIDS * 6);
-        particleMesh = new EffectMesh(gl, MAX_PARTICLES * 6);
-        weatherMesh = new EffectMesh(gl, MAX_WEATHER_QUADS * 6);
+        particleMesh = new EffectMesh(gl, MAX_PARTICLES * 18);
+        weatherMesh = new EffectMesh(gl, MAX_RAIN_STREAKS * 6 + MAX_SPRAY_PARTICLES * 18);
         windshieldMesh = new EffectMesh(gl, 96 * 3 * 6);
         navMesh = new EffectMesh(gl, 2048 * 6);
         clearEffects();
@@ -3089,17 +3093,23 @@ public final class GameRenderer {
     }
 
     private void clearEffects() {
-        skidCursor = particleCursor = 0;
+        skidCursor = particleCursor = sprayCursor = 0;
         effectTime = 0f;
         previousEffectCarValid = false;
+        smoothCarVelValid = false;
+        smoothCarVx = smoothCarVz = 0f;
+        trafficSprayAcc = 0f;
         pendingEffectImpact = null;
         lastEffectDamageEvent = null;
         for (int i = 0; i < 4; i++) {
             wheelPreviousValid[i] = false;
             smokeAccumulator[i] = 0f;
+            sprayMistAcc[i] = 0f;
+            sprayDropAcc[i] = 0f;
         }
         for (SkidSegment skid : skidSegments) skid.born = -1000f;
         for (Particle particle : particles) particle.life = 0f;
+        for (SprayParticle spray : sprayParticles) spray.life = 0f;
     }
 
     private float effectRandom() {
@@ -3115,19 +3125,39 @@ public final class GameRenderer {
         return particle;
     }
 
-    private void spawnTireParticle(float x,float groundY,float z,
-                                   boolean onPavement,float slip) {
+    private SprayParticle nextSprayParticle() {
+        SprayParticle spray = sprayParticles[sprayCursor];
+        sprayCursor = (sprayCursor + 1) % sprayParticles.length;
+        return spray;
+    }
+
+    private void spawnTireParticle(float x, float groundY, float z,
+                                   float carVx, float carVz,
+                                   float rearX, float rearZ,
+                                   boolean onPavement, float slip, float wetness) {
         Particle p = nextParticle();
-        p.type = onPavement ? 0 : 1;
-        p.x = x + (effectRandom()-.5f)*.18f;
-        p.y = groundY + .10f;
-        p.z = z + (effectRandom()-.5f)*.18f;
-        p.vx = (effectRandom()-.5f) * (onPavement ? .75f : 1.6f);
-        p.vy = .34f + effectRandom()*.55f;
-        p.vz = (effectRandom()-.5f) * (onPavement ? .75f : 1.6f);
-        p.maxLife = onPavement ? 1.10f : 1.55f;
+        float wetFactor = onPavement
+                ? clamp((wetness - 0.12f) / 0.65f, 0f, 1f)
+                : clamp((wetness - 0.22f) / 0.65f, 0f, 1f);
+        p.type = onPavement ? (wetFactor > 0.45f ? 8 : 0) : (wetFactor > 0.35f ? 9 : 1);
+        float rearOffset = 0.12f + effectRandom() * 0.18f;
+        p.x = x + rearX * rearOffset + (effectRandom() - 0.5f) * 0.22f;
+        p.y = groundY + 0.08f + effectRandom() * 0.06f;
+        p.z = z + rearZ * rearOffset + (effectRandom() - 0.5f) * 0.22f;
+        float speedSq = carVx * carVx + carVz * carVz;
+        float spinFling = speedSq < 9f ? (0.85f + 1.45f * slip) : (0.25f + 0.55f * slip);
+        float spread = onPavement ? (0.85f + 0.75f * slip) : (1.35f + 0.90f * slip);
+        p.vx = carVx * 0.20f + rearX * spinFling + (effectRandom() - 0.5f) * spread;
+        p.vy = (onPavement ? 0.26f : 0.38f) + slip * 0.42f + effectRandom() * 0.38f;
+        p.vz = carVz * 0.20f + rearZ * spinFling + (effectRandom() - 0.5f) * spread;
+        p.maxLife = (onPavement ? (0.95f + 0.40f * slip) : (1.20f + 0.45f * slip))
+                * (0.85f + effectRandom() * 0.30f);
         p.life = p.maxLife;
-        p.size = (.23f + slip*.20f) * (.8f + effectRandom()*.4f);
+        p.size = (0.19f + slip * 0.20f) * (0.84f + effectRandom() * 0.32f);
+        p.intensity = onPavement
+                ? clamp((slip - 0.12f) / 0.88f, 0.08f, 1f) * (1f - 0.32f * wetFactor)
+                : clamp(slip, 0.15f, 1f);
+        p.bounces = 0;
     }
 
     private void spawnCrashParticles(Impact impact) {
@@ -3253,99 +3283,143 @@ public final class GameRenderer {
             spawnExhaustBackfireParticles(pendingAfterfireIntensity);
             pendingAfterfireIntensity = 0f;
         }
-        if(previousEffectCarValid) {
-            float dx=carX-previousEffectCarX,dz=carZ-previousEffectCarZ;
-            if(dx*dx+dz*dz>625f)
-                for(int i=0;i<4;i++) wheelPreviousValid[i]=false;
+        if (previousEffectCarValid) {
+            float dx = carX - previousEffectCarX, dz = carZ - previousEffectCarZ;
+            if (dx * dx + dz * dz > 625f) {
+                for (int i = 0; i < 4; i++) wheelPreviousValid[i] = false;
+                smoothCarVelValid = false;
+                for (SprayParticle s : sprayParticles) s.life = 0f;
+            } else {
+                float invDt = dt > 0.002f ? 1f / dt : 60f;
+                float rawVx = clamp(dx * invDt, -130f, 130f);
+                float rawVz = clamp(dz * invDt, -130f, 130f);
+                float blend = smoothCarVelValid ? clamp(1f - (float) Math.exp(-dt * 20f), 0f, 1f) : 1f;
+                smoothCarVx += (rawVx - smoothCarVx) * blend;
+                smoothCarVz += (rawVz - smoothCarVz) * blend;
+                smoothCarVelValid = true;
+            }
         }
-        previousEffectCarX=carX;
-        previousEffectCarZ=carZ;
-        previousEffectCarValid=true;
-        for(Particle p:particles) {
-            if(p.life<=0f) continue;
-            p.life-=dt;
-            if(p.life<=0f) continue;
-            p.x+=p.vx*dt;
-            p.y+=p.vy*dt;
-            p.z+=p.vz*dt;
-            if(p.type==2 || p.type==3) {
-                p.vy-=9.8f*dt;
-                float ground=RoadNetwork.drivingSurfaceHeight(p.x,p.z,p.y)+.045f;
-                if(p.y<ground) {
-                    if(p.type==3 && p.bounces>0) {
-                        p.y=ground;
-                        p.vy=Math.abs(p.vy)*.28f;
-                        p.vx*=.63f;
-                        p.vz*=.63f;
+        if (!smoothCarVelValid) {
+            float speedMps = speed * (1f / 3.6f);
+            smoothCarVx = -carModel[8] * speedMps;
+            smoothCarVz = -carModel[10] * speedMps;
+        }
+        previousEffectCarX = carX;
+        previousEffectCarZ = carZ;
+        previousEffectCarValid = true;
+        for (Particle p : particles) {
+            if (p.life <= 0f) continue;
+            p.life -= dt;
+            if (p.life <= 0f) continue;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.z += p.vz * dt;
+            if (p.type == 2 || p.type == 3) {
+                p.vy -= 9.8f * dt;
+                float ground = RoadNetwork.drivingSurfaceHeight(p.x, p.z, p.y) + .045f;
+                if (p.y < ground) {
+                    if (p.type == 3 && p.bounces > 0) {
+                        p.y = ground;
+                        p.vy = Math.abs(p.vy) * .28f;
+                        p.vx *= .63f;
+                        p.vz *= .63f;
                         p.bounces--;
-                    } else p.life=0f;
+                    } else p.life = 0f;
                 }
             } else if (p.type == 6 || p.type == 7) {
                 p.vy += 0.85f * dt;
-                p.vx *= 1f - 0.65f * dt;
-                p.vz *= 1f - 0.65f * dt;
-            } else if (p.type >= 4) {
-                p.vx *= 1f - 3.2f * dt;
-                p.vz *= 1f - 3.2f * dt;
+                float drag = Math.max(0f, 1f - 0.65f * dt);
+                p.vx *= drag;
+                p.vz *= drag;
+            } else if (p.type == 4 || p.type == 5) {
+                float drag = Math.max(0f, 1f - 3.2f * dt);
+                p.vx *= drag;
+                p.vz *= drag;
+            } else if (p.type == 0 || p.type == 8) {
+                p.vy = Math.min(1.65f, p.vy + 0.24f * dt);
+                float drag = Math.max(0f, 1f - 1.25f * dt);
+                p.vx *= drag;
+                p.vz *= drag;
             } else {
-                p.vx*=1f-.32f*dt;
-                p.vz*=1f-.32f*dt;
+                p.vy = Math.max(-0.6f, p.vy - 0.22f * dt);
+                float drag = Math.max(0f, 1f - 1.10f * dt);
+                p.vx *= drag;
+                p.vz *= drag;
             }
         }
         updateRemotePeerEffects(dt);
-        float absoluteSpeed=Math.abs(speed);
-        for(int i=0;i<4;i++) {
-            float side=(i&1)==0?-1f:1f;
-            float localX=side*playerWheelTrackX(i);
-            float localZ=hasFlexbody[vehicleType]
-                    ?(i<2?flexbodyFrontWheelZ[vehicleType]:flexbodyRearWheelZ[vehicleType])
-                    :(i<2?-1.47f:1.43f);
+        float absoluteSpeed = Math.abs(speed);
+        float backX = carModel[8], backZ = carModel[10];
+        float backLen = (float) Math.sqrt(backX * backX + backZ * backZ) + 1e-5f;
+        float rearDirX = backX / backLen, rearDirZ = backZ / backLen;
+        for (int i = 0; i < 4; i++) {
+            if (detachedPartActive[i + 2]) {
+                wheelPreviousValid[i] = false;
+                smokeAccumulator[i] = 0f;
+                continue;
+            }
+            float side = (i & 1) == 0 ? -1f : 1f;
+            float localX = side * playerWheelTrackX(i);
+            float localZ = hasFlexbody[vehicleType]
+                    ? (i < 2 ? flexbodyFrontWheelZ[vehicleType] : flexbodyRearWheelZ[vehicleType])
+                    : (i < 2 ? -1.47f : 1.43f);
             float comp = clamp(suspension[i], 0f, 1f);
             float localY = hasFlexbody[vehicleType]
                     ? Math.min(0.50f, 0.125f + 0.58f * comp)
                     : Math.min(0.57f, 0.195f + 0.58f * comp);
-            float wx=carModel[0]*localX+carModel[4]*localY
-                    +carModel[8]*localZ+carModel[12];
-            float wz=carModel[2]*localX+carModel[6]*localY
-                    +carModel[10]*localZ+carModel[14];
-            float severity=clamp(tireSlip[i],0f,1f);
-            boolean onPavement=RoadNetwork.asphaltBlend(wx,wz,carY)>.52f;
-            float groundY=RoadNetwork.drivingSurfaceHeight(wx,wz,carY);
-            if(wheelPreviousValid[i]) {
-                float dx=wx-wheelPreviousX[i],dz=wz-wheelPreviousZ[i];
-                float travel2=dx*dx+dz*dz;
-                if(severity>.36f && absoluteSpeed>9f && travel2>.018f && travel2<16f) {
-                    SkidSegment mark=skidSegments[skidCursor];
-                    skidCursor=(skidCursor+1)%skidSegments.length;
-                    mark.x0=wheelPreviousX[i];mark.z0=wheelPreviousZ[i];
-                    mark.x1=wx;mark.z1=wz;
-                    mark.y0=wheelPreviousGroundY[i]+.054f;
-                    mark.y1=groundY+.054f;
-                    mark.born=effectTime;
-                    mark.pavement=onPavement;
-                    wheelPreviousX[i]=wx;wheelPreviousZ[i]=wz;
-                    wheelPreviousGroundY[i]=groundY;
-                } else if(severity<=.36f || travel2>=16f) {
-                    wheelPreviousX[i]=wx;wheelPreviousZ[i]=wz;
-                    wheelPreviousGroundY[i]=groundY;
+            float wx = carModel[0] * localX + carModel[4] * localY
+                    + carModel[8] * localZ + carModel[12];
+            float wz = carModel[2] * localX + carModel[6] * localY
+                    + carModel[10] * localZ + carModel[14];
+            float severity = clamp(tireSlip[i], 0f, 1f);
+            float asphalt = RoadNetwork.asphaltBlend(wx, wz, carY);
+            boolean onPavement = asphalt > .52f;
+            float groundY = RoadNetwork.drivingSurfaceHeight(wx, wz, carY);
+            if (wheelPreviousValid[i]) {
+                float dx = wx - wheelPreviousX[i], dz = wz - wheelPreviousZ[i];
+                float travel2 = dx * dx + dz * dz;
+                if (severity > .30f && absoluteSpeed > 7f && travel2 > .018f && travel2 < 16f) {
+                    SkidSegment mark = skidSegments[skidCursor];
+                    skidCursor = (skidCursor + 1) % skidSegments.length;
+                    mark.x0 = wheelPreviousX[i]; mark.z0 = wheelPreviousZ[i];
+                    mark.x1 = wx; mark.z1 = wz;
+                    mark.y0 = wheelPreviousGroundY[i] + .054f;
+                    mark.y1 = groundY + .054f;
+                    mark.born = effectTime;
+                    mark.pavement = onPavement;
+                    wheelPreviousX[i] = wx; wheelPreviousZ[i] = wz;
+                    wheelPreviousGroundY[i] = groundY;
+                } else if (severity <= .30f || travel2 >= 16f) {
+                    wheelPreviousX[i] = wx; wheelPreviousZ[i] = wz;
+                    wheelPreviousGroundY[i] = groundY;
                 }
             } else {
-                wheelPreviousX[i]=wx;wheelPreviousZ[i]=wz;
-                wheelPreviousGroundY[i]=groundY;
-                wheelPreviousValid[i]=true;
+                wheelPreviousX[i] = wx; wheelPreviousZ[i] = wz;
+                wheelPreviousGroundY[i] = groundY;
+                wheelPreviousValid[i] = true;
             }
-            float emissionSeverity=onPavement?severity:
-                    Math.max(severity,clamp((absoluteSpeed-18f)/80f,0f,.65f));
-            if(emissionSeverity>.24f && absoluteSpeed>9f) {
-                smokeAccumulator[i]+=dt*(emissionSeverity-.20f)*(onPavement?17f:21f);
-                int emitted=0;
-                while(smokeAccumulator[i]>=1f && emitted<2) {
-                    spawnTireParticle(wx,groundY,wz,onPavement,emissionSeverity);
-                    smokeAccumulator[i]-=1f;
+            float wetness = onPavement ? asphaltWetness : Math.max(gravelWetness, grassWetness);
+            float emissionSeverity = onPavement ? severity :
+                    Math.max(severity, clamp((absoluteSpeed - 18f) / 80f, 0f, .65f));
+            float minSlip = onPavement ? (.15f + .08f * clamp(asphaltWetness, 0f, 1f)) : .15f;
+            if (emissionSeverity > minSlip && (absoluteSpeed > 3.5f || severity > .22f)) {
+                float slipNorm = clamp((emissionSeverity - minSlip) / (1f - minSlip), 0f, 1f);
+                float wetRateScale = onPavement
+                        ? 1f - .58f * clamp((asphaltWetness - .15f) / .70f, 0f, 1f) : 1f;
+                float rate = onPavement
+                        ? (5.5f + 19f * slipNorm) * wetRateScale
+                        : (6.5f + 18f * slipNorm);
+                smokeAccumulator[i] += dt * rate;
+                int emitted = 0;
+                while (smokeAccumulator[i] >= 1f && emitted < 3) {
+                    spawnTireParticle(wx, groundY, wz, smoothCarVx, smoothCarVz,
+                            rearDirX, rearDirZ, onPavement, emissionSeverity, wetness);
+                    smokeAccumulator[i] -= 1f;
                     emitted++;
                 }
-            } else smokeAccumulator[i]=Math.min(.7f,smokeAccumulator[i]);
+            } else smokeAccumulator[i] = Math.min(.7f, smokeAccumulator[i]);
         }
+        updateWheelSpray(dt);
     }
 
     /** Emits BeamNG-style impact sparks/debris, engine bay smoke/steam, and tire smoke for nearby peers. */
@@ -3423,8 +3497,8 @@ public final class GameRenderer {
 
             // 3. Remote tire smoke / offroad dust when drifting or burning out
             float absSpeed = Math.abs(peer.speedKmh);
-            if (peer.tireSlip > 0.30f && absSpeed > 8f) {
-                peer.tireSmokeAcc += dt * (peer.tireSlip - 0.25f) * 18f;
+            if (peer.tireSlip > 0.18f && (absSpeed > 3.5f || peer.tireSlip > 0.25f)) {
+                peer.tireSmokeAcc += dt * (peer.tireSlip - 0.14f) * 18f;
                 int emitted = 0;
                 while (peer.tireSmokeAcc >= 1f && emitted < 2) {
                     peer.tireSmokeAcc -= 1f;
@@ -3435,7 +3509,11 @@ public final class GameRenderer {
                     float wz = peer.z - sinY * side + cosY * axleZ;
                     float groundY = RoadNetwork.drivingSurfaceHeight(wx, wz, peer.y);
                     boolean onPavement = RoadNetwork.asphaltBlend(wx, wz, peer.y) > 0.52f;
-                    spawnTireParticle(wx, groundY, wz, onPavement, peer.tireSlip);
+                    float peerSpeedMps = peer.speedKmh * (1f / 3.6f);
+                    float peerWet = onPavement ? asphaltWetness : Math.max(gravelWetness, grassWetness);
+                    spawnTireParticle(wx, groundY, wz,
+                            sinY * peerSpeedMps, -cosY * peerSpeedMps,
+                            -sinY, cosY, onPavement, peer.tireSlip, peerWet);
                 }
             } else {
                 peer.tireSmokeAcc = Math.min(0.6f, peer.tireSmokeAcc);
@@ -3466,29 +3544,47 @@ public final class GameRenderer {
         }
         skidMesh.upload();
         particleMesh.begin();
-        float dx=target[0]-camera[0],dz=target[2]-camera[2];
-        float inv=1f/((float)Math.sqrt(dx*dx+dz*dz)+1e-5f);
-        float rightX=-dz*inv,rightZ=dx*inv;
-        for(Particle p:particles) {
-            if(p.life<=0f) continue;
-            float cx=p.x-carX,cz=p.z-carZ;
-            if(cx*cx+cz*cz>maxSkidDistanceSquared) continue;
-            float age=1f-p.life/p.maxLife;
-            float size=p.size*(p.type<2?1f+age*1.65f:p.type>=6?1f+age*2.15f:p.type>=4?1f+age*0.55f:1f);
-            float rx=rightX*size,rz=rightZ*size;
+        float dirX = target[0] - camera[0], dirY = target[1] - camera[1], dirZ = target[2] - camera[2];
+        float dirLen = (float) Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ) + 1e-5f;
+        dirX /= dirLen; dirY /= dirLen; dirZ /= dirLen;
+        float horizInv = 1f / ((float) Math.sqrt(dirX * dirX + dirZ * dirZ) + 1e-5f);
+        float rightX = -dirZ * horizInv, rightZ = dirX * horizInv;
+        float upX = -rightZ * dirY, upY = rightZ * dirX - rightX * dirZ, upZ = rightX * dirY;
+        for (Particle p : particles) {
+            if (p.life <= 0f) continue;
+            float cx = p.x - carX, cz = p.z - carZ;
+            if (cx * cx + cz * cz > maxSkidDistanceSquared) continue;
+            float age = 1f - p.life / p.maxLife;
+            boolean isSoftPuff = p.type < 2 || p.type >= 6;
+            float size = p.size * (p.type == 0 || p.type == 8 ? 1f + age * 2.10f
+                    : p.type == 1 || p.type == 9 ? 1f + age * 1.95f
+                    : p.type >= 6 ? 1f + age * 2.15f
+                    : p.type >= 4 ? 1f + age * 0.55f : 1f);
             int color;
             float alpha;
-            if(p.type==0) {color=0xFFC9D1D0;alpha=.33f*(1f-age);}
-            else if(p.type==1) {color=0xFFC0A078;alpha=.30f*(1f-age);}
-            else if(p.type==2) {color=0xFFFFC66E;alpha=.84f*(1f-age);}
-            else if(p.type==4) {color=age<.45f?0xFFA6ECFF:0xFFFFDF8A;alpha=.96f*(1f-age);}
-            else if(p.type==5) {color=age<.50f?0xFFFF8A1F:0xFFE83A0C;alpha=.88f*(1f-age*age);}
-            else if(p.type==6) {color=0xFF42484C;alpha=.44f*(1f-age);}
-            else if(p.type==7) {color=0xFFE3EEF2;alpha=.42f*(1f-age);}
-            else {color=0xFF606969;alpha=.88f*(1f-age);}
-            float lowY=p.y-size,highY=p.y+size*(p.type<2||p.type>=6?1.25f:1f);
-            particleMesh.quad(p.x-rx,lowY,p.z-rz,p.x+rx,lowY,p.z+rz,
-                    p.x+rx,highY,p.z+rz,p.x-rx,highY,p.z-rz,color,alpha,.02f);
+            float fadeIn = clamp(age / 0.11f, 0f, 1f);
+            float softOut = (1f - age) * (1f - 0.30f * age);
+            if (p.type == 0) { color = 0xFFD4D8DA; alpha = (.20f + .24f * p.intensity) * fadeIn * softOut; }
+            else if (p.type == 8) { color = 0xFFD9E6EC; alpha = (.16f + .18f * p.intensity) * fadeIn * softOut; }
+            else if (p.type == 1) { color = 0xFFC0A078; alpha = (.22f + .18f * p.intensity) * fadeIn * softOut; }
+            else if (p.type == 9) { color = 0xFF8C775E; alpha = (.20f + .17f * p.intensity) * fadeIn * softOut; }
+            else if (p.type == 2) { color = 0xFFFFC66E; alpha = .84f * (1f - age); }
+            else if (p.type == 4) { color = age < .45f ? 0xFFA6ECFF : 0xFFFFDF8A; alpha = .96f * (1f - age); }
+            else if (p.type == 5) { color = age < .50f ? 0xFFFF8A1F : 0xFFE83A0C; alpha = .88f * (1f - age * age); }
+            else if (p.type == 6) { color = 0xFF42484C; alpha = .44f * fadeIn * (1f - age); }
+            else if (p.type == 7) { color = 0xFFE3EEF2; alpha = .42f * fadeIn * (1f - age); }
+            else { color = 0xFF606969; alpha = .88f * (1f - age); }
+            if (isSoftPuff) {
+                particleMesh.softPuff(p.x, p.y, p.z,
+                        rightX * size, 0f, rightZ * size,
+                        upX * size * 1.08f, upY * size * 1.08f, upZ * size * 1.08f,
+                        color, alpha, .02f);
+            } else {
+                float rx = rightX * size, rz = rightZ * size;
+                float lowY = p.y - size, highY = p.y + size;
+                particleMesh.quad(p.x - rx, lowY, p.z - rz, p.x + rx, lowY, p.z + rz,
+                        p.x + rx, highY, p.z + rz, p.x - rx, highY, p.z - rz, color, alpha, .02f);
+            }
         }
         particleMesh.upload();
     }
@@ -3533,17 +3629,51 @@ public final class GameRenderer {
                         0xFFD5E0E4, opacity, .015f);
             }
         }
-        if (asphaltWetness > .035f || gravelWetness > .035f
-                || grassWetness > .035f) {
-            appendWheelSpray(carX, carY, carZ, carYaw, speed, playerWheelTrackX(2));
-            int nearbyTraffic = 0;
-            int trafficLimit = graphics.skyAndWeather <= 0 ? 2 : 4;
-            for (TrafficSnapshot npc : traffic) {
-                if (!npc.active || Math.abs(npc.speedKmh) < 15f) continue;
-                float dx = npc.x - camera[0], dz = npc.z - camera[2];
-                if (dx * dx + dz * dz > 2500f) continue;
-                appendWheelSpray(npc.x, npc.y, npc.z, npc.yaw, npc.speedKmh);
-                if (++nearbyTraffic >= trafficLimit) break;
+        for (SprayParticle s : sprayParticles) {
+            if (s.life <= 0f) continue;
+            float dx = s.x - camera[0], dz = s.z - camera[2];
+            if (dx * dx + dz * dz > 19600f) continue;
+            float age = 1f - s.life / s.maxLife;
+            if (s.kind == 0) {
+                float dX = target[0] - camera[0], dY = target[1] - camera[1], dZ = target[2] - camera[2];
+                float dLen = (float) Math.sqrt(dX * dX + dY * dY + dZ * dZ) + 1e-5f;
+                dX /= dLen; dY /= dLen; dZ /= dLen;
+                float hInv = 1f / ((float) Math.sqrt(dX * dX + dZ * dZ) + 1e-5f);
+                float rX = -dZ * hInv, rZ = dX * hInv;
+                float uX = -rZ * dY, uY = rZ * dX - rX * dZ, uZ = rX * dY;
+                float fadeIn = clamp(age / 0.14f, 0f, 1f);
+                float fadeOut = (1f - age) * (1f - 0.25f * age);
+                float size = s.size * (1f + age * 2.15f);
+                weatherMesh.softPuff(s.x, s.y, s.z,
+                        rX * size, 0f, rZ * size,
+                        uX * size * 0.92f, uY * size * 0.92f, uZ * size * 0.92f,
+                        s.color, s.alpha * fadeIn * fadeOut, .015f);
+            } else {
+                float spd = (float) Math.sqrt(s.vx * s.vx + s.vy * s.vy + s.vz * s.vz);
+                float vxN = spd > 0.05f ? s.vx / spd : 0f;
+                float vyN = spd > 0.05f ? s.vy / spd : 1f;
+                float vzN = spd > 0.05f ? s.vz / spd : 0f;
+                float streakLen = clamp(spd * 0.024f, 0.06f, 0.24f);
+                float cY = s.y - camera[1];
+                float px = cY * vzN - dz * vyN;
+                float py = dz * vxN - dx * vzN;
+                float pz = dx * vyN - cY * vxN;
+                float pLen = (float) Math.sqrt(px * px + py * py + pz * pz);
+                if (pLen < 1e-4f) {
+                    float hInv = 1f / ((float) Math.sqrt(dx * dx + dz * dz) + 1e-5f);
+                    px = -dz * hInv; py = 0f; pz = dx * hInv;
+                } else {
+                    px /= pLen; py /= pLen; pz /= pLen;
+                }
+                float hw = s.size;
+                float tx = s.x - vxN * streakLen, ty = s.y - vyN * streakLen, tz = s.z - vzN * streakLen;
+                float a = s.alpha * (1f - age * age);
+                weatherMesh.quadGrad(
+                        tx - px * hw, ty - py * hw, tz - pz * hw,
+                        tx + px * hw, ty + py * hw, tz + pz * hw,
+                        s.x + px * hw * 0.7f, s.y + py * hw * 0.7f, s.z + pz * hw * 0.7f,
+                        s.x - px * hw * 0.7f, s.y - py * hw * 0.7f, s.z - pz * hw * 0.7f,
+                        s.color, 0f, s.color, 0f, s.color, a, s.color, a, .04f);
             }
         }
         weatherMesh.upload();
@@ -3676,55 +3806,226 @@ public final class GameRenderer {
                 + carModel[10] * z + carModel[14];
     }
 
-    private void appendWheelSpray(float x, float y, float z, float yaw,
-                                  float speedKmh) {
-        appendWheelSpray(x, y, z, yaw, speedKmh, .88f);
+    /** Advances world-space wheel rain spray mist and arcing water splash droplets at vsync rate. */
+    private void updateWheelSpray(float dt) {
+        if (dt <= 0f) return;
+        for (SprayParticle s : sprayParticles) {
+            if (s.life <= 0f) continue;
+            s.life -= dt;
+            if (s.life <= 0f) continue;
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.z += s.vz * dt;
+            if (s.kind == 0) {
+                float drag = Math.max(0f, 1f - 2.3f * dt);
+                s.vx *= drag;
+                s.vz *= drag;
+                s.vy += (0.28f - s.vy * 1.4f) * dt;
+            } else {
+                s.vy -= 9.8f * dt;
+                float drag = Math.max(0f, 1f - 0.85f * dt);
+                s.vx *= drag;
+                s.vz *= drag;
+                if (s.vy < 0f) {
+                    float ground = RoadNetwork.drivingSurfaceHeight(s.x, s.z, s.y);
+                    if (s.y <= ground + 0.02f) s.life = 0f;
+                }
+            }
+        }
+        if (asphaltWetness <= .035f && gravelWetness <= .035f && grassWetness <= .035f) return;
+
+        int skyWeather = graphics.skyAndWeather;
+        float qScale = skyWeather <= 0 ? 0.48f : skyWeather == 1 ? 0.76f : 1.0f;
+        float carSpeedMps = (float) Math.hypot(smoothCarVx, smoothCarVz);
+        float fwdX = -carModel[8], fwdZ = -carModel[10];
+        float fwdLen = (float) Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) + 1e-5f;
+        fwdX /= fwdLen; fwdZ /= fwdLen;
+        float carRightX = carModel[0], carRightZ = carModel[2];
+        float carRightLen = (float) Math.sqrt(carRightX * carRightX + carRightZ * carRightZ) + 1e-5f;
+        carRightX /= carRightLen; carRightZ /= carRightLen;
+
+        for (int i = 0; i < 4; i++) {
+            if (detachedPartActive[i + 2]) {
+                sprayMistAcc[i] = sprayDropAcc[i] = 0f;
+                continue;
+            }
+            float side = (i & 1) == 0 ? -1f : 1f;
+            float localX = side * playerWheelTrackX(i);
+            float localZ = hasFlexbody[vehicleType]
+                    ? (i < 2 ? flexbodyFrontWheelZ[vehicleType] : flexbodyRearWheelZ[vehicleType])
+                    : (i < 2 ? -1.47f : 1.43f);
+            float comp = clamp(suspension[i], 0f, 1f);
+            float localY = hasFlexbody[vehicleType]
+                    ? Math.min(0.50f, 0.125f + 0.58f * comp)
+                    : Math.min(0.57f, 0.195f + 0.58f * comp);
+            float wx = carModel[0] * localX + carModel[4] * localY + carModel[8] * localZ + carModel[12];
+            float wy = carModel[1] * localX + carModel[5] * localY + carModel[9] * localZ + carModel[13];
+            float wz = carModel[2] * localX + carModel[6] * localY + carModel[10] * localZ + carModel[14];
+            float groundY = RoadNetwork.drivingSurfaceHeight(wx, wz, carY);
+            if (wy - groundY > 0.85f) continue;
+
+            float asphalt = RoadNetwork.asphaltBlend(wx, wz, carY);
+            float gravel = Math.min(1f - asphalt, RoadNetwork.gravelBlend(wx, wz));
+            float wet = asphalt * clamp(asphaltWetness + asphaltWaterFilm * .14f, 0f, 1f)
+                    + gravel * gravelWetness
+                    + Math.max(0f, 1f - asphalt - gravel) * grassWetness;
+            float slip = clamp(tireSlip[i], 0f, 1f);
+            float effectiveSpeed = Math.max(carSpeedMps, slip > 0.14f ? slip * 14f : 0f);
+            float moving = clamp((effectiveSpeed - 3.0f) / 21f, 0f, 1f);
+            float intensity = clamp(wet * moving * (1f + 0.35f * slip), 0f, 1.25f);
+            if (intensity < .035f) {
+                sprayMistAcc[i] = Math.min(0.5f, sprayMistAcc[i]);
+                sprayDropAcc[i] = Math.min(0.5f, sprayDropAcc[i]);
+                continue;
+            }
+
+            float moveX, moveZ;
+            if (carSpeedMps > 1.2f) {
+                moveX = smoothCarVx / carSpeedMps;
+                moveZ = smoothCarVz / carSpeedMps;
+            } else {
+                float dirSign = speed < -0.5f ? -1f : 1f;
+                moveX = fwdX * dirSign;
+                moveZ = fwdZ * dirSign;
+            }
+            boolean rear = i >= 2;
+            boolean muddy = asphalt < 0.45f;
+            float mistRate = (rear ? (16f + 26f * intensity) : (5.5f + 9f * intensity)) * qScale;
+            float dropRate = (rear ? (14f + 24f * intensity) : (6.5f + 11f * intensity)) * qScale;
+
+            sprayMistAcc[i] += dt * mistRate;
+            int emittedMist = 0;
+            while (sprayMistAcc[i] >= 1f && emittedMist < 3) {
+                spawnWheelSprayMist(wx, groundY, wz, smoothCarVx, smoothCarVz,
+                        moveX, moveZ, carRightX * side, carRightZ * side,
+                        intensity, rear, muddy);
+                sprayMistAcc[i] -= 1f;
+                emittedMist++;
+            }
+
+            sprayDropAcc[i] += dt * dropRate;
+            int emittedDrops = 0;
+            while (sprayDropAcc[i] >= 1f && emittedDrops < 3) {
+                spawnWheelSprayDroplet(wx, groundY, wz, smoothCarVx, smoothCarVz,
+                        moveX, moveZ, carRightX * side, carRightZ * side,
+                        intensity, rear, muddy);
+                sprayDropAcc[i] -= 1f;
+                emittedDrops++;
+            }
+        }
+
+        int trafficLimit = skyWeather <= 0 ? 2 : skyWeather == 1 ? 3 : 4;
+        int nearbyTraffic = 0;
+        trafficSprayAcc += dt * (11f * qScale);
+        boolean emitTraffic = trafficSprayAcc >= 1f;
+        if (emitTraffic) trafficSprayAcc -= (float) Math.floor(trafficSprayAcc);
+        if (emitTraffic) {
+            for (TrafficSnapshot npc : traffic) {
+                if (!npc.active || Math.abs(npc.speedKmh) < 15f) continue;
+                float dx = npc.x - camera[0], dz = npc.z - camera[2];
+                if (dx * dx + dz * dz > 3600f) continue;
+                int npcType = npc.vehicleTypeOverride >= 0
+                        ? Math.max(0, Math.min(trafficBodies.length - 1, npc.vehicleTypeOverride))
+                        : Math.floorMod(npc.paintIndex, trafficBodies.length);
+                emitActorRearSpray(npc.x, npc.y, npc.z, npc.yaw, npc.speedKmh, npcType);
+                if (++nearbyTraffic >= trafficLimit) break;
+            }
+            for (RemoteSnapshot peer : remotes) {
+                if (!peer.active || Math.abs(peer.speedKmh) < 15f) continue;
+                float dx = peer.x - camera[0], dz = peer.z - camera[2];
+                if (dx * dx + dz * dz > 4900f) continue;
+                int peerType = Math.max(0, Math.min(trafficBodies.length - 1, peer.vehicleType));
+                emitActorRearSpray(peer.x, peer.y, peer.z, peer.yaw, peer.speedKmh, peerType);
+            }
+        }
     }
 
-    private void appendWheelSpray(float x, float y, float z, float yaw,
-                                  float speedKmh, float trackX) {
+    private void emitActorRearSpray(float x, float y, float z, float yaw,
+                                    float speedKmh, int type) {
         float speedMps = Math.abs(speedKmh) * (1f / 3.6f);
-        float moving = clamp((speedMps - 4f) / 20f, 0f, 1f);
-        if (moving <= .03f) return;
-        float asphalt = RoadNetwork.asphaltBlend(x, z);
+        float moving = clamp((speedMps - 4f) / 21f, 0f, 1f);
+        if (moving <= 0.04f) return;
+        float asphalt = RoadNetwork.asphaltBlend(x, z, y);
         float gravel = Math.min(1f - asphalt, RoadNetwork.gravelBlend(x, z));
-        float wet = asphalt * clamp(asphaltWetness + asphaltWaterFilm * .12f, 0f, 1f)
+        float wet = asphalt * clamp(asphaltWetness + asphaltWaterFilm * .14f, 0f, 1f)
                 + gravel * gravelWetness
-                + (1f - asphalt - gravel) * grassWetness;
+                + Math.max(0f, 1f - asphalt - gravel) * grassWetness;
         float intensity = wet * moving;
-        if (intensity < .035f) return;
-        float forwardX = (float) Math.sin(yaw);
-        float forwardZ = -(float) Math.cos(yaw);
-        float rightX = -forwardZ, rightZ = forwardX;
-        float trail = .60f + speedMps * .029f;
-        float baseY = y - 1.02f;
-        float opacity = .06f + .19f * intensity;
+        if (intensity < 0.05f) return;
+        boolean flex = type >= 0 && type < hasFlexbody.length && hasFlexbody[type];
+        float trackX = flex ? flexbodyWheelTrackX[type] : .88f;
+        float rearZ = flex ? flexbodyRearWheelZ[type] : 1.43f;
+        float fwdX = (float) Math.sin(yaw), fwdZ = -(float) Math.cos(yaw);
+        float rightX = -fwdZ, rightZ = fwdX;
+        float dirSign = speedKmh < 0f ? -1f : 1f;
+        float actorVx = fwdX * speedKmh * (1f / 3.6f);
+        float actorVz = fwdZ * speedKmh * (1f / 3.6f);
+        boolean muddy = asphalt < 0.45f;
         for (int side = -1; side <= 1; side += 2) {
-            float wheelX = x + rightX * side * trackX - forwardX * 1.43f;
-            float wheelZ = z + rightZ * side * trackX - forwardZ * 1.43f;
-            float shiver = (float) Math.sin(weatherVisualTime * 13f
-                    + side * 3.2f + x * .13f + z * .09f) * .10f;
-            float tailX = wheelX - forwardX * trail + rightX * shiver;
-            float tailZ = wheelZ - forwardZ * trail + rightZ * shiver;
-            weatherMesh.quad(
-                    wheelX - rightX * .12f, baseY + .13f, wheelZ - rightZ * .12f,
-                    wheelX + rightX * .12f, baseY + .13f, wheelZ + rightZ * .12f,
-                    tailX + rightX * .40f, baseY + .30f + intensity * .19f,
-                    tailZ + rightZ * .40f,
-                    tailX - rightX * .40f, baseY + .30f + intensity * .19f,
-                    tailZ - rightZ * .40f,
-                    0xFFC7D8DC, opacity, .015f);
-            weatherMesh.quad(
-                    wheelX - rightX * .09f, baseY + .08f, wheelZ - rightZ * .09f,
-                    wheelX + rightX * .09f, baseY + .08f, wheelZ + rightZ * .09f,
-                    tailX + rightX * .25f - forwardX * .34f,
-                    baseY + .50f + intensity * .24f,
-                    tailZ + rightZ * .25f - forwardZ * .34f,
-                    tailX - rightX * .25f - forwardX * .34f,
-                    baseY + .50f + intensity * .24f,
-                    tailZ - rightZ * .25f - forwardZ * .34f,
-                    0xFFD8E2E4, opacity * .48f, .015f);
+            float wx = x + rightX * (side * trackX) - fwdX * rearZ;
+            float wz = z + rightZ * (side * trackX) - fwdZ * rearZ;
+            float groundY = RoadNetwork.drivingSurfaceHeight(wx, wz, y);
+            spawnWheelSprayMist(wx, groundY, wz, actorVx, actorVz,
+                    fwdX * dirSign, fwdZ * dirSign, rightX * side, rightZ * side,
+                    intensity * 0.82f, true, muddy);
+            if (effectRandom() < 0.55f) {
+                spawnWheelSprayDroplet(wx, groundY, wz, actorVx, actorVz,
+                        fwdX * dirSign, fwdZ * dirSign, rightX * side, rightZ * side,
+                        intensity * 0.85f, true, muddy);
+            }
         }
+    }
+
+    private void spawnWheelSprayMist(float wx, float groundY, float wz,
+                                     float carVx, float carVz,
+                                     float moveX, float moveZ,
+                                     float outX, float outZ,
+                                     float intensity, boolean rear, boolean muddy) {
+        SprayParticle s = nextSprayParticle();
+        s.kind = 0;
+        float wakeBack = rear ? (0.24f + effectRandom() * 0.22f) : (0.10f + effectRandom() * 0.14f);
+        float outOffset = rear ? (effectRandom() * 0.08f) : (0.04f + effectRandom() * 0.08f);
+        s.x = wx - moveX * wakeBack + outX * outOffset + (effectRandom() - 0.5f) * 0.10f;
+        s.y = groundY + (rear ? 0.09f + effectRandom() * 0.14f : 0.07f + effectRandom() * 0.08f);
+        s.z = wz - moveZ * wakeBack + outZ * outOffset + (effectRandom() - 0.5f) * 0.10f;
+        float wakeCarry = rear ? (0.28f + effectRandom() * 0.20f) : (0.20f + effectRandom() * 0.15f);
+        float lateralKick = (rear ? 0.22f + effectRandom() * 0.45f : 0.42f + effectRandom() * 0.65f)
+                * (0.55f + 0.55f * intensity);
+        s.vx = carVx * wakeCarry + outX * lateralKick + (effectRandom() - 0.5f) * 0.45f;
+        s.vy = (rear ? 0.42f : 0.28f) + intensity * (rear ? 0.72f + effectRandom() * 0.82f : 0.35f + effectRandom() * 0.45f);
+        s.vz = carVz * wakeCarry + outZ * lateralKick + (effectRandom() - 0.5f) * 0.45f;
+        s.maxLife = (rear ? (0.25f + 0.16f * intensity) : (0.18f + 0.10f * intensity))
+                * (0.82f + effectRandom() * 0.36f);
+        s.life = s.maxLife;
+        s.size = (rear ? (0.13f + 0.08f * intensity) : (0.10f + 0.05f * intensity))
+                * (0.85f + effectRandom() * 0.30f);
+        s.alpha = clamp((rear ? 0.13f : 0.09f) + (rear ? 0.14f : 0.08f) * intensity, 0.05f, 0.29f);
+        s.color = muddy ? 0xFFB4ADA0 : 0xFFD6E3EA;
+    }
+
+    private void spawnWheelSprayDroplet(float wx, float groundY, float wz,
+                                        float carVx, float carVz,
+                                        float moveX, float moveZ,
+                                        float outX, float outZ,
+                                        float intensity, boolean rear, boolean muddy) {
+        SprayParticle s = nextSprayParticle();
+        s.kind = 1;
+        float wakeBack = rear ? (0.18f + effectRandom() * 0.16f) : (0.04f + effectRandom() * 0.12f);
+        float outOffset = (rear ? 0.02f : 0.05f) + effectRandom() * 0.07f;
+        s.x = wx - moveX * wakeBack + outX * outOffset + (effectRandom() - 0.5f) * 0.08f;
+        s.y = groundY + 0.04f + effectRandom() * 0.08f;
+        s.z = wz - moveZ * wakeBack + outZ * outOffset + (effectRandom() - 0.5f) * 0.08f;
+        float wakeCarry = rear ? (0.16f + effectRandom() * 0.22f) : (0.12f + effectRandom() * 0.18f);
+        float fanOut = (rear ? (0.55f + effectRandom() * 1.15f) : (0.85f + effectRandom() * 1.35f))
+                * (0.55f + 0.50f * intensity);
+        s.vx = carVx * wakeCarry + outX * fanOut + (effectRandom() - 0.5f) * 0.65f;
+        s.vy = (rear ? 1.05f : 0.70f) + intensity * (rear ? (1.35f + effectRandom() * 1.75f) : (0.85f + effectRandom() * 1.05f));
+        s.vz = carVz * wakeCarry + outZ * fanOut + (effectRandom() - 0.5f) * 0.65f;
+        s.maxLife = (rear ? 0.24f : 0.18f) + effectRandom() * 0.14f;
+        s.life = s.maxLife;
+        s.size = 0.011f + 0.009f * effectRandom() + 0.005f * clamp(intensity, 0f, 1f);
+        s.alpha = clamp(0.24f + 0.26f * intensity, 0.16f, 0.54f);
+        s.color = muddy ? 0xFFC8C2B4 : 0xFFEAF4F8;
     }
 
     private static int weatherHash(int value) {
@@ -4877,12 +5178,20 @@ public final class GameRenderer {
     }
 
     private static final class Particle {
-        float x,y,z,vx,vy,vz,life,maxLife,size;
+        float x,y,z,vx,vy,vz,life,maxLife,size,intensity;
         int type,bounces;
+    }
+
+    private static final class SprayParticle {
+        float x,y,z,vx,vy,vz,life,maxLife,size,alpha;
+        int color;
+        byte kind; // 0 = soft mist puff, 1 = arcing water droplet streak
     }
 
     /** One reused VBO each for ground marks and camera-facing particles. */
     private static final class EffectMesh {
+        private static final float[] PUFF_COS = {1f, 0.5f, -0.5f, -1f, -0.5f, 0.5f};
+        private static final float[] PUFF_SIN = {0f, 0.8660254f, 0.8660254f, 0f, -0.8660254f, -0.8660254f};
         final GlApi gl;
         final float[] values;
         final int capacity;
@@ -4915,6 +5224,23 @@ public final class GameRenderer {
                   int color,float alpha,float gloss) {
             quadGrad(ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,
                     color,alpha,color,alpha,color,alpha,color,alpha,gloss);
+        }
+
+        void softPuff(float cx,float cy,float cz,
+                      float rx,float ry,float rz,
+                      float ux,float uy,float uz,
+                      int color,float alpha,float gloss) {
+            if(count+18>capacity || alpha<=0.002f) return;
+            for(int k=0;k<6;k++) {
+                int k1=(k+1)%6;
+                float c0=PUFF_COS[k],s0=PUFF_SIN[k];
+                float c1=PUFF_COS[k1],s1=PUFF_SIN[k1];
+                vertex(cx,cy,cz,0f,1f,0f,color,alpha,gloss);
+                vertex(cx+rx*c0+ux*s0,cy+ry*c0+uy*s0,cz+rz*c0+uz*s0,
+                        0f,1f,0f,color,0f,gloss);
+                vertex(cx+rx*c1+ux*s1,cy+ry*c1+uy*s1,cz+rz*c1+uz*s1,
+                        0f,1f,0f,color,0f,gloss);
+            }
         }
 
         void quadGrad(float ax,float ay,float az,float bx,float by,float bz,
@@ -5458,6 +5784,8 @@ public final class GameRenderer {
                 ? buildNurburgringGpDetails() : buildDetails()).upload(gl, false);
         for (SkidSegment skid : skidSegments) skid.born = -1000f;
         for (Particle particle : particles) particle.life = 0f;
+        for (SprayParticle spray : sprayParticles) spray.life = 0f;
+        smoothCarVelValid = false;
         cameraReady = false;
     }
 
@@ -7078,6 +7406,34 @@ public final class GameRenderer {
         return b;
     }
 
+    private static float circuitSurfaceY(float baseY, float hw, float sinBank, float signedOff) {
+        return baseY - clamp(signedOff, -(hw + 3.5f), hw + 3.5f) * sinBank;
+    }
+
+    private static int circuitGrassColor(float x, float z) {
+        float field = (float) (Math.sin(x * 0.028f + z * 0.019f) * Math.cos(z * 0.031f - x * 0.017f));
+        return blendTerrainColor(0xFF476D43, 0xFF60824E, field * 0.5f + 0.5f);
+    }
+
+    private static void emitCircuitRibbon(Builder b, float side,
+                                          float x0, float y0, float z0, float nx0, float nz0, float hw0, float sb0,
+                                          float x1, float y1, float z1, float nx1, float nz1, float hw1, float sb1,
+                                          float dIn0, float dOut0, float dyIn0, float dyOut0,
+                                          float dIn1, float dOut1, float dyIn1, float dyOut1,
+                                          int color, float gloss) {
+        float sIn0 = side * dIn0, sOut0 = side * dOut0;
+        float sIn1 = side * dIn1, sOut1 = side * dOut1;
+        float[] pIn0 = p(x0 + nx0 * sIn0, circuitSurfaceY(y0, hw0, sb0, sIn0) + dyIn0, z0 + nz0 * sIn0);
+        float[] pIn1 = p(x1 + nx1 * sIn1, circuitSurfaceY(y1, hw1, sb1, sIn1) + dyIn1, z1 + nz1 * sIn1);
+        float[] pOut1 = p(x1 + nx1 * sOut1, circuitSurfaceY(y1, hw1, sb1, sOut1) + dyOut1, z1 + nz1 * sOut1);
+        float[] pOut0 = p(x0 + nx0 * sOut0, circuitSurfaceY(y0, hw0, sb0, sOut0) + dyOut0, z0 + nz0 * sOut0);
+        if (side > 0f) {
+            b.quad(pIn0, pIn1, pOut1, pOut0, color, 1f, gloss);
+        } else {
+            b.quad(pOut0, pOut1, pIn1, pIn0, color, 1f, gloss);
+        }
+    }
+
     /** Builds the high-detail procedural Full FIA Nürburgring GP circuit: multi-band rubbered tarmac, 3D kerbs, catch fencing, marshal posts & landmarks. */
     private Builder buildNurburgringGpDetails() {
         Builder b = new Builder();
@@ -7087,13 +7443,15 @@ public final class GameRenderer {
         final int TARMAC_GROOVE = 0xFF232930;
         final int TARMAC_BRAKE = 0xFF1A1F25;
         final int RUNOFF_TARMAC = 0xFF414951;
-        final int ASTROTURF = 0xFF2C6B3B;
+        final int PIT_APRON = 0xFF3B434B;
+        final int ASTROTURF = 0xFF2B6939;
         final int WHITE_LINE = 0xFFEDF0EA;
         final int KERB_RED = 0xFFC82D29;
         final int KERB_WHITE = 0xFFECEFE9;
         final int KERB_DARK = 0xFF7D201D;
-        final int GRAVEL_A = 0xFFC2AB82;
-        final int GRAVEL_B = 0xFFB29B73;
+        final int GRAVEL_CURB = 0xFFC5CAC6;
+        final int GRAVEL_A = 0xFFC4AD84;
+        final int GRAVEL_B = 0xFFBCA47B;
         final int ARMCO_RAIL = 0xFFB7BFC6;
         final int ARMCO_GROOVE = 0xFF6B737B;
         final int ARMCO_POST = 0xFF565E66;
@@ -7151,26 +7509,24 @@ public final class GameRenderer {
                         WHITE_LINE, 1f, 0.03f);
             }
 
-            // 3. True 3D Sculpted FIA Rumble Kerbs + Green Astroturf + Apex Sausage Kerbs
+            // 3. True 3D Sculpted FIA Rumble Kerbs + Smoothly Tapered Astroturf + Apex Sausage Kerbs
             for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
                 float side = sideIdx == 0 ? -1f : 1f;
                 float k0 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftKerb(i) : NurburgringGpTrack.segmentRightKerb(i);
                 float k1 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftKerb(j) : NurburgringGpTrack.segmentRightKerb(j);
                 if (k0 < 0.35f && k1 < 0.35f) continue;
 
-                // Green FIA astroturf strip immediately behind the kerb
-                float atIn0 = side * (hw0 + NurburgringGpTrack.KERB_WIDTH - 0.04f);
-                float atOut0 = side * (hw0 + NurburgringGpTrack.KERB_WIDTH + 1.45f);
-                float atIn1 = side * (hw1 + NurburgringGpTrack.KERB_WIDTH - 0.04f);
-                float atOut1 = side * (hw1 + NurburgringGpTrack.KERB_WIDTH + 1.45f);
-                float atY0 = y0 - clamp(atIn0, -(hw0 + 3.5f), hw0 + 3.5f) * sb0 + 0.046f;
-                float atY1 = y1 - clamp(atIn1, -(hw1 + 3.5f), hw1 + 3.5f) * sb1 + 0.046f;
-                b.quad(
-                        p(x0 + nx0 * atIn0, atY0, z0 + nz0 * atIn0),
-                        p(x1 + nx1 * atIn1, atY1, z1 + nz1 * atIn1),
-                        p(x1 + nx1 * atOut1, atY1, z1 + nz1 * atOut1),
-                        p(x0 + nx0 * atOut0, atY0, z0 + nz0 * atOut0),
-                        ASTROTURF, 1f, 0.02f);
+                // Green FIA astroturf strip immediately behind the kerb, tapering cleanly at ends
+                float atInD0 = k0 > 0.35f ? hw0 + NurburgringGpTrack.KERB_WIDTH - 0.06f : hw0 + 0.02f;
+                float atOutD0 = k0 > 0.35f ? hw0 + NurburgringGpTrack.KERB_WIDTH + 1.45f : hw0 + 0.35f;
+                float atInD1 = k1 > 0.35f ? hw1 + NurburgringGpTrack.KERB_WIDTH - 0.06f : hw1 + 0.02f;
+                float atOutD1 = k1 > 0.35f ? hw1 + NurburgringGpTrack.KERB_WIDTH + 1.45f : hw1 + 0.35f;
+                emitCircuitRibbon(b, side,
+                        x0, y0, z0, nx0, nz0, hw0, sb0,
+                        x1, y1, z1, nx1, nz1, hw1, sb1,
+                        atInD0, atOutD0, 0.044f, 0.042f,
+                        atInD1, atOutD1, 0.044f, 0.042f,
+                        ASTROTURF, -0.75f);
 
                 int stripes = 2;
                 for (int st = 0; st < stripes; st++) {
@@ -7228,39 +7584,119 @@ public final class GameRenderer {
                 }
             }
 
-            // 4. Runoff aprons, raked gravel traps, triple-beam Armco, catch fencing, tire walls & sponsor boards
+            // 4. Runoff aprons, pebble gravel traps, spline Eifel grass verges, Armco, catch fencing & tire walls
             boolean inPitOpen = NurburgringGpTrack.isPitOpenZone(x0, z0);
+            int grassCol = circuitGrassColor((x0 + x1) * 0.5f, (z0 + z1) * 0.5f);
             for (int sideIdx = 0; sideIdx < 2; sideIdx++) {
                 float side = sideIdx == 0 ? -1f : 1f;
-                if (inPitOpen && side > 0f) continue;
+                if (inPitOpen && side > 0f) {
+                    // Pit-lane straight open side: continuous paddock/pit apron + outer grass transition skirt
+                    float pitOuter = NurburgringGpTrack.OUTER_PIT_WALL_X + 0.8f;
+                    emitCircuitRibbon(b, 1f,
+                            x0, y0, z0, nx0, nz0, hw0, sb0,
+                            x1, y1, z1, nx1, nz1, hw1, sb1,
+                            hw0 - 0.02f, pitOuter, 0.034f, 0.034f,
+                            hw1 - 0.02f, pitOuter, 0.034f, 0.034f,
+                            PIT_APRON, -0.038f);
+                    emitCircuitRibbon(b, 1f,
+                            x0, y0, z0, nx0, nz0, hw0, sb0,
+                            x1, y1, z1, nx1, nz1, hw1, sb1,
+                            pitOuter - 0.04f, pitOuter + 3.6f, 0.026f, 0.018f,
+                            pitOuter - 0.04f, pitOuter + 3.6f, 0.026f, 0.018f,
+                            grassCol, -0.75f);
+                    emitCircuitRibbon(b, 1f,
+                            x0, y0, z0, nx0, nz0, hw0, sb0,
+                            x1, y1, z1, nx1, nz1, hw1, sb1,
+                            pitOuter + 3.56f, pitOuter + 7.6f, 0.018f, -0.62f,
+                            pitOuter + 3.56f, pitOuter + 7.6f, 0.018f, -0.62f,
+                            grassCol, -0.75f);
+                    continue;
+                }
                 float r0 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftRunoff(i) : NurburgringGpTrack.segmentRightRunoff(i);
                 float r1 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftRunoff(j) : NurburgringGpTrack.segmentRightRunoff(j);
-                boolean gravel = sideIdx == 0 ? NurburgringGpTrack.segmentLeftGravel(i) : NurburgringGpTrack.segmentRightGravel(i);
+                boolean gravel0 = (sideIdx == 0 ? NurburgringGpTrack.segmentLeftGravel(i) : NurburgringGpTrack.segmentRightGravel(i)) && r0 > 6f;
+                boolean gravel1 = (sideIdx == 0 ? NurburgringGpTrack.segmentLeftGravel(j) : NurburgringGpTrack.segmentRightGravel(j)) && r1 > 6f;
+                boolean gravel = gravel0;
+                float k0 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftKerb(i) : NurburgringGpTrack.segmentRightKerb(i);
+                float k1 = sideIdx == 0 ? NurburgringGpTrack.segmentLeftKerb(j) : NurburgringGpTrack.segmentRightKerb(j);
 
-                // Paved safety apron outside track/kerb
-                float apIn0 = side * (hw0 + 0.8f), apOut0 = side * (hw0 + Math.min(4.6f, r0));
-                float apIn1 = side * (hw1 + 0.8f), apOut1 = side * (hw1 + Math.min(4.6f, r1));
-                float ay0 = y0 - clamp(apIn0, -(hw0 + 3.5f), hw0 + 3.5f) * sb0 + 0.036f;
-                float ay1 = y1 - clamp(apIn1, -(hw1 + 3.5f), hw1 + 3.5f) * sb1 + 0.036f;
-                b.quad(
-                        p(x0 + nx0 * apIn0, ay0, z0 + nz0 * apIn0),
-                        p(x1 + nx1 * apIn1, ay1, z1 + nz1 * apIn1),
-                        p(x1 + nx1 * apOut1, ay1, z1 + nz1 * apOut1),
-                        p(x0 + nx0 * apOut0, ay0, z0 + nz0 * apOut0),
-                        RUNOFF_TARMAC, 1f, -0.025f);
+                // Paved safety apron right up against track/kerb edge (zero gap) and properly banked at outer edge
+                float apInD0 = hw0 + (k0 > 0.35f ? NurburgringGpTrack.KERB_WIDTH - 0.04f : -0.02f);
+                float apInD1 = hw1 + (k1 > 0.35f ? NurburgringGpTrack.KERB_WIDTH - 0.04f : -0.02f);
+                float apOutD0 = hw0 + Math.max(2.0f, Math.min(gravel0 ? 3.85f : 4.65f, r0 - 0.8f));
+                float apOutD1 = hw1 + Math.max(2.0f, Math.min(gravel1 ? 3.85f : 4.65f, r1 - 0.8f));
+                emitCircuitRibbon(b, side,
+                        x0, y0, z0, nx0, nz0, hw0, sb0,
+                        x1, y1, z1, nx1, nz1, hw1, sb1,
+                        apInD0, apOutD0, 0.034f, 0.034f,
+                        apInD1, apOutD1, 0.034f, 0.034f,
+                        RUNOFF_TARMAC, -0.028f);
 
-                // Raked gravel trap bed on heavy braking outsides
-                if (gravel && r0 > 6f) {
-                    float gIn0 = side * (hw0 + 3.8f), gOut0 = side * (hw0 + r0 - 1.1f);
-                    float gIn1 = side * (hw1 + 3.8f), gOut1 = side * (hw1 + r1 - 1.1f);
-                    int gCol = (i & 1) == 0 ? GRAVEL_A : GRAVEL_B;
-                    b.quad(
-                            p(x0 + nx0 * gIn0, ay0 - 0.015f, z0 + nz0 * gIn0),
-                            p(x1 + nx1 * gIn1, ay1 - 0.015f, z1 + nz1 * gIn1),
-                            p(x1 + nx1 * gOut1, ay1 - 0.015f, z1 + nz1 * gOut1),
-                            p(x0 + nx0 * gOut0, ay0 - 0.015f, z0 + nz0 * gOut0),
-                            gCol, 1f, 0.02f);
+                if (gravel0 && gravel1) {
+                    // Pale concrete containment curb bordering gravel bed
+                    float cIn0 = apOutD0 - 0.04f, cOut0 = cIn0 + 0.28f;
+                    float cIn1 = apOutD1 - 0.04f, cOut1 = cIn1 + 0.28f;
+                    emitCircuitRibbon(b, side,
+                            x0, y0, z0, nx0, nz0, hw0, sb0,
+                            x1, y1, z1, nx1, nz1, hw1, sb1,
+                            cIn0, cOut0, 0.044f, 0.044f,
+                            cIn1, cOut1, 0.044f, 0.044f,
+                            GRAVEL_CURB, 0.05f);
+
+                    // Continuous warm raked gravel trap (fine pebble detail added per-pixel by shader)
+                    float gIn0 = cOut0 - 0.04f, gOut0 = hw0 + r0 - 0.80f;
+                    float gIn1 = cOut1 - 0.04f, gOut1 = hw1 + r1 - 0.80f;
+                    int gCol = blendTerrainColor(GRAVEL_B, GRAVEL_A, 0.5f + 0.5f * (float) Math.sin(i * 0.42f));
+                    emitCircuitRibbon(b, side,
+                            x0, y0, z0, nx0, nz0, hw0, sb0,
+                            x1, y1, z1, nx1, nz1, hw1, sb1,
+                            gIn0, gOut0, 0.024f, 0.020f,
+                            gIn1, gOut1, 0.024f, 0.020f,
+                            gCol, -0.60f);
+
+                    // Grass footing strip directly under outer tire wall / Armco
+                    emitCircuitRibbon(b, side,
+                            x0, y0, z0, nx0, nz0, hw0, sb0,
+                            x1, y1, z1, nx1, nz1, hw1, sb1,
+                            gOut0 - 0.04f, hw0 + r0 + 0.65f, 0.020f, 0.024f,
+                            gOut1 - 0.04f, hw1 + r1 + 0.65f, 0.020f, 0.024f,
+                            grassCol, -0.75f);
+                } else {
+                    // Clean spline-aligned grass verge filling non-gravel & gravel-transition corridors
+                    emitCircuitRibbon(b, side,
+                            x0, y0, z0, nx0, nz0, hw0, sb0,
+                            x1, y1, z1, nx1, nz1, hw1, sb1,
+                            apOutD0 - 0.04f, hw0 + r0 + 0.65f, 0.026f, 0.024f,
+                            apOutD1 - 0.04f, hw1 + r1 + 0.65f, 0.026f, 0.024f,
+                            grassCol, -0.75f);
+                    if (gravel0 || gravel1) {
+                        // Smooth diagonal gravel wedge & curb on transition segment
+                        float gIn0 = gravel0 ? apOutD0 - 0.02f : apOutD0 + 0.20f;
+                        float gIn1 = gravel1 ? apOutD1 - 0.02f : apOutD1 + 0.20f;
+                        float gOut0 = gravel0 ? hw0 + r0 - 0.80f : gIn0 + 0.10f;
+                        float gOut1 = gravel1 ? hw1 + r1 - 0.80f : gIn1 + 0.10f;
+                        emitCircuitRibbon(b, side,
+                                x0, y0, z0, nx0, nz0, hw0, sb0,
+                                x1, y1, z1, nx1, nz1, hw1, sb1,
+                                gIn0, gOut0, 0.032f, 0.030f,
+                                gIn1, gOut1, 0.032f, 0.030f,
+                                GRAVEL_A, -0.60f);
+                    }
                 }
+
+                // Level shoulder outside catch fence -> tucked skirt blending smoothly into outer Eifel hills
+                emitCircuitRibbon(b, side,
+                        x0, y0, z0, nx0, nz0, hw0, sb0,
+                        x1, y1, z1, nx1, nz1, hw1, sb1,
+                        hw0 + r0 + 0.60f, hw0 + r0 + 3.60f, 0.024f, 0.014f,
+                        hw1 + r1 + 0.60f, hw1 + r1 + 3.60f, 0.024f, 0.014f,
+                        grassCol, -0.75f);
+                emitCircuitRibbon(b, side,
+                        x0, y0, z0, nx0, nz0, hw0, sb0,
+                        x1, y1, z1, nx1, nz1, hw1, sb1,
+                        hw0 + r0 + 3.55f, hw0 + r0 + 7.60f, 0.014f, -0.62f,
+                        hw1 + r1 + 3.55f, hw1 + r1 + 7.60f, 0.014f, -0.62f,
+                        grassCol, -0.75f);
 
                 // Triple-beam Armco guardrail at barrier edge
                 float bOff0 = side * (hw0 + r0);

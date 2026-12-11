@@ -24,6 +24,7 @@ public final class LapTimer {
 
     private boolean active;
     private boolean timingStarted;
+    private boolean outLap;
     private boolean lapInvalid;
     private int vehicleType;
     private int lapCount;
@@ -65,6 +66,7 @@ public final class LapTimer {
 
     public void resetSession() {
         timingStarted = false;
+        outLap = false;
         lapInvalid = false;
         lapCount = 0;
         furthestSectorReached = 0;
@@ -96,9 +98,11 @@ public final class LapTimer {
             // Starting right behind the start/finish line on the grid arms timing on first crossing.
             if (s > lapLen - 140f) {
                 timingStarted = false;
+                outLap = false;
             } else {
                 // Spawned mid-lap (e.g., Dunlop Hairpin or Schumacher-S): start out-lap timer.
                 timingStarted = true;
+                outLap = true;
                 lapInvalid = true; // Out-lap doesn't overwrite full flying best lap
                 furthestSectorReached = sectorFor(s);
             }
@@ -109,9 +113,12 @@ public final class LapTimer {
             currentLapSeconds += dt;
             if (!onTrackOrKerb && !onPitLane && speedMps > 2.5f) {
                 offTrackSeconds += dt;
-                if (offTrackSeconds > 0.45f && !lapInvalid) {
-                    lapInvalid = true;
-                    showBanner("OFF TRACK — LAP INVALID", 0xFFF8675B, 2.8f);
+                if (offTrackSeconds > 0.45f) {
+                    outLap = false;
+                    if (!lapInvalid) {
+                        lapInvalid = true;
+                        showBanner("OFF TRACK — LAP INVALID", 0xFFF8675B, 2.8f);
+                    }
                 }
             } else {
                 offTrackSeconds = Math.max(0f, offTrackSeconds - dt * 2f);
@@ -206,6 +213,7 @@ public final class LapTimer {
 
     private void startNewLap() {
         timingStarted = true;
+        outLap = false;
         lapInvalid = false;
         furthestSectorReached = 0;
         lastBin = -1;
@@ -242,6 +250,7 @@ public final class LapTimer {
 
     public boolean isActive() { return active; }
     public boolean isTimingStarted() { return timingStarted; }
+    public boolean isOutLap() { return outLap; }
     public boolean isLapInvalid() { return lapInvalid; }
     public int lapCount() { return lapCount; }
     public int currentSector() { return Math.min(2, furthestSectorReached); }
