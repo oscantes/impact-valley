@@ -13,6 +13,7 @@ public final class WeatherSystemTest {
         standingWaterPenalizesFastTires();
         blendedShouldersAndSprayStayBounded();
         invalidElapsedTimeCannotAdvanceTheWeather();
+        randomizedWeatherVariesAcrossSeedsAndPreWetsRoad();
         System.out.println("Weather system tests passed (" + checks + " checks)");
     }
 
@@ -207,6 +208,28 @@ public final class WeatherSystemTest {
         check(Float.isFinite(weather.gripMultiplier(
                         RoadNetwork.SURFACE_ASPHALT, Float.NaN, 99)),
                 "invalid wheel speed cannot produce nonfinite grip");
+    }
+
+    private static void randomizedWeatherVariesAcrossSeedsAndPreWetsRoad() {
+        WeatherSystem weather = new WeatherSystem(0x51A7E2026L);
+        int dryStarts = 0;
+        int wetStarts = 0;
+        for (long seed = 1L; seed <= 80L; seed++) {
+            weather.randomize(seed * 0x9E3779B97F4A7C15L);
+            if (weather.rainIntensity() <= 0.01f) {
+                dryStarts++;
+                near(weather.asphaltWetness(), 0f, 0.0001f,
+                        "dry randomized start must begin with dry asphalt");
+            } else {
+                wetStarts++;
+                check(weather.asphaltWetness() > 0.10f,
+                        "rainy randomized start must pre-wet asphalt");
+                check(weather.asphaltWaterFilmMm() > 0.2f,
+                        "rainy randomized start must initialize road water film");
+            }
+        }
+        check(dryStarts > 15 && wetStarts > 15,
+                "randomized weather must produce both dry and rainy map starts");
     }
 
     private static WeatherSystem stormThenClear() {

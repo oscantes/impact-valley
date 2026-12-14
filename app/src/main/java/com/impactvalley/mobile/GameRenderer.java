@@ -257,8 +257,10 @@ public final class GameRenderer {
     private int frontWheelOffsetMm, rearWheelOffsetMm;
     private float weatherRain, weatherCloud, weatherLight = 1f;
     private float headlightVisualLevel;
-    private float wiperPhase, wiperAmplitude;
-    private final float[] dropletClearedUntil = new float[96];
+    private float wiperPhase, wiperAmplitude, prevWiperSweep = 0.06f;
+    private float rainFlowPhase;
+    private static final int MAX_WINDSHIELD_DROPS = 160;
+    private final float[] dropletClearedUntil = new float[MAX_WINDSHIELD_DROPS];
     private final float[] windshieldCorners = new float[12];
     private final float[] headlightOrigin = new float[3];
     private final float[] taillightOrigin = new float[3];
@@ -737,12 +739,14 @@ public final class GameRenderer {
         skidMesh = new EffectMesh(gl, MAX_SKIDS * 6);
         particleMesh = new EffectMesh(gl, MAX_PARTICLES * 18);
         weatherMesh = new EffectMesh(gl, MAX_RAIN_STREAKS * 6 + MAX_SPRAY_PARTICLES * 18);
-        windshieldMesh = new EffectMesh(gl, 96 * 3 * 6);
+        windshieldMesh = new EffectMesh(gl, (MAX_WINDSHIELD_DROPS * 5 + 96) * 6);
         navMesh = new EffectMesh(gl, 2048 * 6);
         clearEffects();
         weatherVisualTime = 0f;
         navAnimTime = 0f;
         wiperPhase = wiperAmplitude = 0f;
+        prevWiperSweep = 0.06f;
+        rainFlowPhase = 0f;
         for (int i = 0; i < dropletClearedUntil.length; i++)
             dropletClearedUntil[i] = 0f;
         vehicleType = -1;
@@ -3690,113 +3694,308 @@ public final class GameRenderer {
         weatherMesh.upload();
     }
 
-    /** Rain lives on the sloped windshield rather than in the driver's eye. */
+    /**
+     * Renders BeamNG-style articulated 3D tandem wipers and speed-driven multi-layer
+     * raindrops flush on the outer sloped & gently bowed windshield surface of all 6 vehicles.
+     */
     private void prepareWindshieldMesh(float dt) {
         windshieldMesh.begin();
         float targetWiping = autoWipersEnabled && weatherRain > .035f ? 1f : 0f;
-        float response = targetWiping > 0f ? 4.6f : 3.4f;
+        float response = targetWiping > 0f ? 4.4f : 3.2f;
         wiperAmplitude += (targetWiping - wiperAmplitude)
                 * clamp(dt * response, 0f, 1f);
-        if (wiperAmplitude > .005f)
-            wiperPhase += dt * (1.10f + .55f * weatherRain);
+        if (wiperAmplitude > .004f) {
+            wiperPhase += dt * (0.92f + 0.62f * weatherRain);
+        }
         float cycle = wiperPhase - (float) Math.floor(wiperPhase);
-        float sweep = (1f - Math.abs(2f * cycle - 1f))
-                * .86f * wiperAmplitude;
+        float tri = 1f - Math.abs(2f * cycle - 1f);
+        float eased = 0.5f - 0.5f * (float) Math.cos(tri * Math.PI);
+        float parkAngle = 0.06f;
+        float sweepAngle = parkAngle + eased * 1.38f * wiperAmplitude;
+
         boolean flex = hasFlexbody[vehicleType];
         VehicleCatalog.Entry wsEntry = VehicleCatalog.get(vehicleType);
-        float lowerY = flex ? wsEntry.windshieldSillY : (vehicleType == 1 ? 1.12f : vehicleType == 2 ? 1.04f : 1.13f);
-        float upperY = flex ? wsEntry.windshieldTopY : (vehicleType == 1 ? 1.73f : vehicleType == 2 ? 1.43f : 1.61f);
-        float lowerZ = flex ? wsEntry.windshieldSillZ : (vehicleType == 1 ? -1.13f : vehicleType == 2 ? -.99f : -.96f);
-        float upperZ = flex ? wsEntry.windshieldTopZ : (vehicleType == 1 ? -.59f : vehicleType == 2 ? -.25f : -.61f);
-        float lowerHalf = flex ? (wsEntry.bodyHalfWidth * 0.78f) : (vehicleType == 1 ? .80f : vehicleType == 2 ? .77f : .78f);
-        if (!freeCamActive && cameraMode == 2 && weatherRain > .03f) {
+        float lowerY = flex ? wsEntry.windshieldSillY
+                : (vehicleType == 1 ? 1.12f : vehicleType == 2 ? 1.04f : 1.13f);
+        float upperY = flex ? wsEntry.windshieldTopY
+                : (vehicleType == 1 ? 1.73f : vehicleType == 2 ? 1.43f : 1.61f);
+        float lowerZ = flex ? wsEntry.windshieldSillZ
+                : (vehicleType == 1 ? -1.13f : vehicleType == 2 ? -.99f : -.96f);
+        float upperZ = flex ? wsEntry.windshieldTopZ
+                : (vehicleType == 1 ? -.59f : vehicleType == 2 ? -.25f : -.61f);
+        float lowerHalf = flex ? (wsEntry.bodyHalfWidth * 0.72f)
+                : (vehicleType == 1 ? .74f : vehicleType == 2 ? .72f : .72f);
+
+        // True orthonormal windshield surface basis:
+        // v = arc-length up the sloped glass, n = outward normal (+Y, -Z) off exterior glass.
+        float ty = upperY - lowerY;
+        float tz = upperZ - lowerZ;
+        float glassLen = Math.max(0.35f, (float) Math.hypot(ty, tz));
+        float nY = tz / glassLen;
+        float nZ = -ty / glassLen;
+
+        // Tandem LHD dual wiper geometry fitted to each car's actual glass arc length & width
+        float maxArc = Math.min(glassLen * 0.80f, lowerHalf * 0.82f);
+        float driverPivotU = -lowerHalf * 0.58f;
+        float driverPivotV = 0.028f;
+        float driverArmLen = maxArc;
+        float passPivotU = lowerHalf * 0.08f;
+        float passPivotV = 0.026f;
+        float passArmLen = maxArc * 0.86f;
+        float driverSweep = sweepAngle;
+        float passSweep = parkAngle + eased * 1.32f * wiperAmplitude;
+        float prevDriverSweep = prevWiperSweep;
+        float prevPassSweep = parkAngle + ((prevWiperSweep - parkAngle) * (1.32f / 1.38f));
+
+        // Speed-driven airflow phase: drops creep down when stopped, blow up the glass at speed.
+        float speedMps = Math.abs(speed) / 3.6f;
+        float airflow = clamp((speedMps - 8f) / 26f, 0f, 1.85f);
+        float flowVel = -0.055f + airflow * 0.25f;
+        rainFlowPhase += dt * flowVel;
+
+        boolean showRaindrops = !freeCamActive && !setupCameraActive && cameraMode == 2
+                && weatherRain > .025f;
+        if (showRaindrops) {
             int skyWeather = graphics.skyAndWeather;
-            int budget = skyWeather <= 0 ? 38 : skyWeather >= 2 ? 88 : 62;
-            int count = Math.max(12, (int) (budget * (.25f + .75f * weatherRain)));
+            int budget = skyWeather <= 0 ? 64 : skyWeather >= 2 ? MAX_WINDSHIELD_DROPS : 112;
+            int count = Math.max(18, Math.min(MAX_WINDSHIELD_DROPS,
+                    (int) (budget * (0.24f + 0.76f * weatherRain))));
+            float sweepLoD = Math.min(prevDriverSweep, driverSweep) - 0.07f;
+            float sweepHiD = Math.max(prevDriverSweep, driverSweep) + 0.07f;
+            float sweepLoP = Math.min(prevPassSweep, passSweep) - 0.07f;
+            float sweepHiP = Math.max(prevPassSweep, passSweep) + 0.07f;
+            float skyDay = clamp((weatherLight - 0.12f) / 0.65f, 0f, 1f);
+            int dropBodyColor = blendArgb(0xFF3E5866, 0xFFB8DAE6, skyDay);
+            int dropRimColor = blendArgb(0xFF14222B, 0xFF3B5A68, skyDay);
+            int dropSpecColor = blendArgb(0xFF9AC2D2, 0xFFF7FEFF, skyDay);
+
             for (int i = 0; i < count; i++) {
                 int hash = weatherHash(i * 0x5F356495 + 0x614F1A5D);
-                float randomX = (hash & 1023) * (1f / 1023f);
-                float randomY = (hash >>> 10 & 1023) * (1f / 1023f);
-                float drift = .060f + (hash >>> 20 & 255) * (1f / 255f) * .085f;
-                float fractionY = randomY - weatherVisualTime * drift;
-                fractionY -= (float) Math.floor(fractionY);
-                fractionY = .08f + .84f * fractionY;
-                float y = mix(lowerY, upperY, fractionY);
-                float halfWidth = mix(lowerHalf, lowerHalf * .79f, fractionY);
-                float x = (randomX * 2f - 1f) * halfWidth * .89f;
-                int side = x < 0f ? -1 : 1;
-                float span = Math.min(.68f, (upperY - lowerY) * 1.19f);
-                float pivotX = side * .62f;
-                float pivotY = lowerY + .035f;
-                float tipX = pivotX - side * span * (float) Math.cos(sweep);
-                float tipY = pivotY + span * (float) Math.sin(sweep);
-                float bladeX = tipX - pivotX, bladeY = tipY - pivotY;
-                float along = ((x - pivotX) * bladeX + (y - pivotY) * bladeY)
-                        / (span * span + 1e-5f);
-                float distance = Math.abs((x - pivotX) * bladeY
-                        - (y - pivotY) * bladeX) / (span + 1e-5f);
-                if (wiperAmplitude > .12f && along >= 0f && along <= 1f
-                        && distance < .025f)
-                    dropletClearedUntil[i] = weatherVisualTime + .48f;
+                float randU = (hash & 1023) * (1f / 1023f);
+                float randV = ((hash >>> 10) & 1023) * (1f / 1023f);
+                float jitter = ((hash >>> 20) & 255) * (1f / 255f);
+                boolean flowing = (i % 9) < 5;
+
+                float fracV;
+                if (flowing) {
+                    float speedScale = 0.65f + jitter * 0.85f;
+                    fracV = randV + rainFlowPhase * speedScale;
+                    fracV -= (float) Math.floor(fracV);
+                } else {
+                    fracV = randV;
+                }
+                fracV = 0.06f + 0.88f * fracV;
+                float v = fracV * glassLen;
+                float halfWAtV = mix(lowerHalf, lowerHalf * 0.80f, fracV);
+                float u = (randU * 2f - 1f) * halfWAtV * 0.90f;
+                if (flowing && airflow > 0.1f) {
+                    u += Math.signum(u) * airflow * 0.025f * jitter;
+                    u = clamp(u, -halfWAtV * 0.93f, halfWAtV * 0.93f);
+                }
+
+                // Swept-arc clearing for both tandem wiper blades
+                if (wiperAmplitude > 0.10f) {
+                    boolean hit = isDropSweptByWiper(u, v, driverPivotU, driverPivotV,
+                            driverArmLen, sweepLoD, sweepHiD)
+                            || isDropSweptByWiper(u, v, passPivotU, passPivotV,
+                            passArmLen, sweepLoP, sweepHiP);
+                    if (hit) {
+                        dropletClearedUntil[i] = weatherVisualTime + 0.50f + jitter * 0.55f;
+                    }
+                }
                 if (weatherVisualTime < dropletClearedUntil[i]) continue;
-                float radius = .005f + (hash >>> 28 & 15) * .00062f;
-                float alpha = (.33f + .28f * weatherRain)
-                        * (.65f + (hash >>> 25 & 7) * .05f);
-                appendWindshieldQuad(x - radius, y - radius * 1.4f,
-                        x + radius, y - radius * 1.4f,
-                        x + radius * .55f, y + radius * 1.7f,
-                        x - radius * .55f, y + radius * 1.7f,
-                        lowerY, upperY, lowerZ, upperZ, .026f,
-                        0xFF8DBBC7, alpha, .91f);
-                appendWindshieldQuad(x - radius * .52f, y + radius * .2f,
-                        x + radius * .14f, y + radius * .2f,
-                        x + radius * .12f, y + radius * 1.12f,
-                        x - radius * .27f, y + radius * 1.12f,
-                        lowerY, upperY, lowerZ, upperZ, .030f,
-                        0xFFF2FCFF, alpha * .82f, .99f);
-                if ((i & 7) == 0) {
-                    float trail = .025f + radius * 2f;
-                    appendWindshieldQuad(x - radius * .26f, y - trail,
-                            x + radius * .20f, y - trail,
-                            x + radius * .36f, y - radius,
-                            x - radius * .36f, y - radius,
-                            lowerY, upperY, lowerZ, upperZ, .024f,
-                            0xFF93B7C0, alpha * .34f, .82f);
+
+                float baseR = flowing
+                        ? (0.0046f + ((hash >>> 28) & 15) * 0.00048f)
+                        : (0.0026f + ((hash >>> 28) & 15) * 0.00024f);
+                float alpha = (0.36f + 0.34f * weatherRain) * (0.68f + ((hash >>> 25) & 7) * 0.045f);
+                float stretch = flowing ? (1.15f + Math.min(1.6f, Math.abs(flowVel) * 5.0f)) : 1.05f;
+                float rx = baseR;
+                float rv = baseR * stretch;
+
+                // 1. Subtle lower refraction shadow crescent
+                appendWindshieldQuad(u - rx * 1.04f, v - rv * 1.18f,
+                        u + rx * 1.04f, v - rv * 1.18f,
+                        u + rx * 0.78f, v - rv * 0.10f,
+                        u - rx * 0.78f, v - rv * 0.10f,
+                        lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf,
+                        0.0028f, dropRimColor, alpha * 0.44f, 0.85f);
+
+                // 2. Rounded translucent water bead dome (hex-like tapered quad)
+                appendWindshieldQuad(u - rx * 0.95f, v - rv * 0.92f,
+                        u + rx * 0.95f, v - rv * 0.92f,
+                        u + rx * 0.62f, v + rv * 1.02f,
+                        u - rx * 0.62f, v + rv * 1.02f,
+                        lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf,
+                        0.0038f, dropBodyColor, alpha * 0.68f, 0.96f);
+
+                // 3. Crisp upper-left meniscus specular highlight
+                appendWindshieldQuad(u - rx * 0.54f, v + rv * 0.14f,
+                        u + rx * 0.16f, v + rv * 0.14f,
+                        u + rx * 0.10f, v + rv * 0.78f,
+                        u - rx * 0.36f, v + rv * 0.78f,
+                        lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf,
+                        0.0046f, dropSpecColor, alpha * 0.88f, 1.0f);
+
+                // 4. Wet streak trail behind flowing drops (opposing motion direction)
+                if (flowing && Math.abs(flowVel) > 0.025f && (i & 3) == 0) {
+                    float dirSign = flowVel >= 0f ? -1f : 1f;
+                    float trailLen = (0.018f + baseR * 3.8f)
+                            * clamp(Math.abs(flowVel) * 5.2f, 0.45f, 2.2f);
+                    float vStart = v + dirSign * rv * 0.7f;
+                    float vEnd = clamp(vStart + dirSign * trailLen, 0.02f, glassLen - 0.02f);
+                    float vLo = Math.min(vStart, vEnd);
+                    float vHi = Math.max(vStart, vEnd);
+                    float wNear = rx * 0.36f;
+                    float wFar = rx * 0.12f;
+                    float wLo = dirSign < 0f ? wFar : wNear;
+                    float wHi = dirSign < 0f ? wNear : wFar;
+                    appendWindshieldQuad(u - wLo, vLo, u + wLo, vLo,
+                            u + wHi, vHi, u - wHi, vHi,
+                            lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf,
+                            0.0024f, dropBodyColor, alpha * 0.28f, 0.88f);
                 }
             }
         }
-        float span = Math.min(.68f, (upperY - lowerY) * 1.19f);
-        for (int side = -1; side <= 1; side += 2) {
-            float pivotX = side * .62f, pivotY = lowerY + .035f;
-            float tipX = pivotX - side * span * (float) Math.cos(sweep);
-            float tipY = pivotY + span * (float) Math.sin(sweep);
-            float dx = tipX - pivotX, dy = tipY - pivotY;
-            float nx = -dy / span * .0055f, ny = dx / span * .0055f;
-            appendWindshieldQuad(pivotX - nx, pivotY - ny,
-                    pivotX + nx, pivotY + ny,
-                    tipX + nx, tipY + ny,
-                    tipX - nx, tipY - ny,
-                    lowerY, upperY, lowerZ, upperZ, .043f,
-                    0xFF101B20, 1f, .16f);
-            appendWindshieldQuad(pivotX, pivotY + .002f,
-                    pivotX + dx * .9f, pivotY + dy * .9f + .002f,
-                    pivotX + dx * .9f, pivotY + dy * .9f + .004f,
-                    pivotX, pivotY + .004f,
-                    lowerY, upperY, lowerZ, upperZ, .047f,
-                    0xFF78888B, .62f, .66f);
-        }
+
+        // Articulated 3D tandem wipers (driver + passenger) flush on exterior glass
+        appendArticulatedWiper(driverPivotU, driverPivotV, driverArmLen, driverSweep,
+                lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf);
+        appendArticulatedWiper(passPivotU, passPivotV, passArmLen, passSweep,
+                lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf);
+
+        prevWiperSweep = driverSweep;
         windshieldMesh.upload();
     }
 
-    private void appendWindshieldQuad(float ax, float ay, float bx, float by,
-                                      float cx, float cy, float dx, float dy,
-                                      float lowerY, float upperY,
-                                      float lowerZ, float upperZ, float depth,
+    private static int blendArgb(int a, int b, float t) {
+        float k = clamp(t, 0f, 1f);
+        int ar = (a >>> 16) & 255, ag = (a >>> 8) & 255, ab = a & 255;
+        int br = (b >>> 16) & 255, bg = (b >>> 8) & 255, bb = b & 255;
+        int r = Math.round(ar + (br - ar) * k);
+        int g = Math.round(ag + (bg - ag) * k);
+        int bl = Math.round(ab + (bb - ab) * k);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    private static boolean isDropSweptByWiper(float u, float v, float pivotU, float pivotV,
+                                              float armLen, float angleLo, float angleHi) {
+        float du = u - pivotU;
+        float dv = v - pivotV;
+        float r2 = du * du + dv * dv;
+        float minR = armLen * 0.20f;
+        float maxR = armLen * 1.03f;
+        if (r2 < minR * minR || r2 > maxR * maxR) return false;
+        float ang = (float) Math.atan2(dv, du);
+        return ang >= angleLo && ang <= angleHi;
+    }
+
+    /** Builds a multi-part 3D frameless aero wiper (pivot cap, tapered arm, clip, segmented rubber & spoiler blade). */
+    private void appendArticulatedWiper(float pivotU, float pivotV, float armLen, float angle,
+                                        float lowerY, float lowerZ, float ty, float tz,
+                                        float glassLen, float nY, float nZ, float lowerHalf) {
+        float cosA = (float) Math.cos(angle);
+        float sinA = (float) Math.sin(angle);
+        // Perpendicular to arm in glass (u, v) plane
+        float perpU = -sinA;
+        float perpV = cosA;
+
+        // 1. Cowl pivot nut housing (octagonal/square dark cap at base)
+        float capR = 0.020f;
+        appendWindshieldQuad(pivotU - capR, pivotV - capR * 0.8f,
+                pivotU + capR, pivotV - capR * 0.8f,
+                pivotU + capR, pivotV + capR * 0.8f,
+                pivotU - capR, pivotV + capR * 0.8f,
+                lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf,
+                0.020f, 0xFF151C22, 1f, 0.24f);
+        appendWindshieldQuad(pivotU - capR * 0.55f, pivotV - capR * 0.45f,
+                pivotU + capR * 0.55f, pivotV - capR * 0.45f,
+                pivotU + capR * 0.55f, pivotV + capR * 0.45f,
+                pivotU - capR * 0.55f, pivotV + capR * 0.45f,
+                lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf,
+                0.023f, 0xFF2B353E, 1f, 0.42f);
+
+        // 2. Tapered matte-black metal arm from pivot to central blade connector (with subtle dogleg)
+        float clipDist = armLen * 0.57f;
+        float elbowDist = armLen * 0.34f;
+        float elbowOffset = -0.012f;
+        float eU = pivotU + cosA * elbowDist + perpU * elbowOffset;
+        float eV = pivotV + sinA * elbowDist + perpV * elbowOffset;
+        float cU = pivotU + cosA * clipDist;
+        float cV = pivotV + sinA * clipDist;
+
+        appendWiperSegment(pivotU, pivotV, eU, eV, 0.0085f, 0.0062f, 0.020f,
+                lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, 0xFF141A20, 0.28f);
+        appendWiperSegment(eU, eV, cU, cV, 0.0062f, 0.0052f, 0.021f,
+                lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, 0xFF182028, 0.34f);
+
+        // 3. Central blade hook / connector housing
+        float clipHalfL = 0.024f;
+        float clipHalfW = 0.0090f;
+        appendWiperSegment(cU - cosA * clipHalfL, cV - sinA * clipHalfL,
+                cU + cosA * clipHalfL, cV + sinA * clipHalfL,
+                clipHalfW, clipHalfW, 0.022f,
+                lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, 0xFF202A33, 0.38f);
+
+        // 4. Multi-segment curved frameless aero beam blade (rubber squeegee + sculpted aero spine + highlight bevel)
+        float bladeStart = armLen * 0.21f;
+        float bladeEnd = armLen;
+        int segments = 4;
+        for (int s = 0; s < segments; s++) {
+            float t0 = (float) s / segments;
+            float t1 = (float) (s + 1) / segments;
+            float d0 = mix(bladeStart, bladeEnd, t0);
+            float d1 = mix(bladeStart, bladeEnd, t1);
+            // Slight beam-blade arch toward the tips
+            float w0 = mix(0.0068f, 0.0048f, Math.abs(t0 - 0.5f) * 2f);
+            float w1 = mix(0.0068f, 0.0048f, Math.abs(t1 - 0.5f) * 2f);
+            float u0 = pivotU + cosA * d0;
+            float v0 = pivotV + sinA * d0;
+            float u1 = pivotU + cosA * d1;
+            float v1 = pivotV + sinA * d1;
+
+            // Rubber squeegee lip flush on glass
+            appendWiperSegment(u0, v0, u1, v1, w0 * 1.15f, w1 * 1.15f, 0.007f,
+                    lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, 0xFF0C1015, 0.14f);
+            // Contoured aero spoiler spine above rubber
+            appendWiperSegment(u0, v0, u1, v1, w0 * 0.85f, w1 * 0.85f, 0.015f,
+                    lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, 0xFF1F2932, 0.42f);
+            // Subtle metallic top ridge catchlight
+            appendWiperSegment(u0 + perpU * 0.0012f, v0 + perpV * 0.0012f,
+                    u1 + perpU * 0.0012f, v1 + perpV * 0.0012f,
+                    w0 * 0.30f, w1 * 0.30f, 0.0175f,
+                    lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, 0xFF566672, 0.72f);
+        }
+    }
+
+    private void appendWiperSegment(float u0, float v0, float u1, float v1,
+                                    float halfW0, float halfW1, float heightOffGlass,
+                                    float lowerY, float lowerZ, float ty, float tz,
+                                    float glassLen, float nY, float nZ, float lowerHalf,
+                                    int color, float gloss) {
+        float du = u1 - u0;
+        float dv = v1 - v0;
+        float len = Math.max(1e-4f, (float) Math.hypot(du, dv));
+        float pu = -dv / len;
+        float pv = du / len;
+        appendWindshieldQuad(u0 - pu * halfW0, v0 - pv * halfW0,
+                u0 + pu * halfW0, v0 + pv * halfW0,
+                u1 + pu * halfW1, v1 + pv * halfW1,
+                u1 - pu * halfW1, v1 - pv * halfW1,
+                lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf,
+                heightOffGlass, color, 1f, gloss);
+    }
+
+    private void appendWindshieldQuad(float au, float av, float bu, float bv,
+                                      float cu, float cv, float du, float dv,
+                                      float lowerY, float lowerZ, float ty, float tz,
+                                      float glassLen, float nY, float nZ, float lowerHalf,
+                                      float heightOffGlass,
                                       int color, float alpha, float gloss) {
-        windshieldPoint(ax, ay, lowerY, upperY, lowerZ, upperZ, depth, 0);
-        windshieldPoint(bx, by, lowerY, upperY, lowerZ, upperZ, depth, 3);
-        windshieldPoint(cx, cy, lowerY, upperY, lowerZ, upperZ, depth, 6);
-        windshieldPoint(dx, dy, lowerY, upperY, lowerZ, upperZ, depth, 9);
+        windshieldPoint(au, av, lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, heightOffGlass, 0);
+        windshieldPoint(bu, bv, lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, heightOffGlass, 3);
+        windshieldPoint(cu, cv, lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, heightOffGlass, 6);
+        windshieldPoint(du, dv, lowerY, lowerZ, ty, tz, glassLen, nY, nZ, lowerHalf, heightOffGlass, 9);
         windshieldMesh.quad(windshieldCorners[0], windshieldCorners[1],
                 windshieldCorners[2], windshieldCorners[3], windshieldCorners[4],
                 windshieldCorners[5], windshieldCorners[6], windshieldCorners[7],
@@ -3804,17 +4003,24 @@ public final class GameRenderer {
                 windshieldCorners[11], color, alpha, gloss);
     }
 
-    private void windshieldPoint(float x, float y, float lowerY, float upperY,
-                                 float lowerZ, float upperZ, float depth,
-                                 int at) {
-        float z = mix(lowerZ, upperZ,
-                clamp((y - lowerY) / (upperY - lowerY), 0f, 1f)) + depth;
-        windshieldCorners[at] = carModel[0] * x + carModel[4] * y
-                + carModel[8] * z + carModel[12];
-        windshieldCorners[at + 1] = carModel[1] * x + carModel[5] * y
-                + carModel[9] * z + carModel[13];
-        windshieldCorners[at + 2] = carModel[2] * x + carModel[6] * y
-                + carModel[10] * z + carModel[14];
+    private void windshieldPoint(float u, float v, float lowerY, float lowerZ,
+                                 float ty, float tz, float glassLen,
+                                 float nY, float nZ, float lowerHalf,
+                                 float heightOffGlass, int at) {
+        float tV = clamp(v / glassLen, -0.08f, 1.08f);
+        float halfW = mix(lowerHalf, lowerHalf * 0.80f, clamp(tV, 0f, 1f));
+        float uNorm = clamp(u / Math.max(0.25f, halfW), -1.15f, 1.15f);
+        float bow = 0.026f * (1f - uNorm * uNorm);
+        float totalN = heightOffGlass + bow;
+        float lx = u;
+        float ly = lowerY + ty * tV + nY * totalN;
+        float lz = lowerZ + tz * tV + nZ * totalN;
+        windshieldCorners[at] = carModel[0] * lx + carModel[4] * ly
+                + carModel[8] * lz + carModel[12];
+        windshieldCorners[at + 1] = carModel[1] * lx + carModel[5] * ly
+                + carModel[9] * lz + carModel[13];
+        windshieldCorners[at + 2] = carModel[2] * lx + carModel[6] * ly
+                + carModel[10] * lz + carModel[14];
     }
 
     /** Advances world-space wheel rain spray mist and arcing water splash droplets at vsync rate. */

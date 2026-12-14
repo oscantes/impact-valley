@@ -618,6 +618,11 @@ public final class GameController implements HudOverlay.Actions {
             }
         }
         if (!overlay.isDriving()) {
+            if (overlay.isOnMap() && bindings.actionForGamepad(button) == ControlBindings.ACT_MAP) {
+                clearMenuDpadHold();
+                onMapClosed();
+                return true;
+            }
             switch (button) {
                 case GP_START:
                     clearMenuDpadHold();
@@ -682,9 +687,6 @@ public final class GameController implements HudOverlay.Actions {
             return true;
         }
         int action = bindings.actionForGamepad(button);
-        if (action < 0 && button == GP_BACK) {
-            action = ControlBindings.ACT_RESET_CAR;
-        }
         switch (action) {
             case ControlBindings.ACT_HANDBRAKE:
                 gpHandbrakeHeld = true;
@@ -708,6 +710,9 @@ public final class GameController implements HudOverlay.Actions {
                 gpLookBack = true;
                 updateLookBackState();
                 return true;
+            case ControlBindings.ACT_MAP:
+                onMapRequested();
+                return true;
             default: return false;
         }
     }
@@ -718,9 +723,6 @@ public final class GameController implements HudOverlay.Actions {
             if (!overlay.isDriving()) return true;
         }
         int action = bindings.actionForGamepad(button);
-        if (action < 0 && button == GP_BACK) {
-            action = ControlBindings.ACT_RESET_CAR;
-        }
         if (action == ControlBindings.ACT_HANDBRAKE) {
             gpHandbrakeHeld = false;
             gpHandbrake = 0f;
@@ -1254,6 +1256,10 @@ public final class GameController implements HudOverlay.Actions {
                     return true;
                 }
             }
+            if (overlay.isOnMap() && bindings.actionForKey(code) == ControlBindings.ACT_MAP) {
+                if (!isRepeat) onMapClosed();
+                return true;
+            }
             if ("KeyP".equals(code) || "Escape".equals(code)) {
                 if (!isRepeat) handleBackNavigation();
                 return true;
@@ -1301,6 +1307,9 @@ public final class GameController implements HudOverlay.Actions {
             case ControlBindings.ACT_LOOK_BACK:
                 keyLookBack = true;
                 updateLookBackState();
+                return true;
+            case ControlBindings.ACT_MAP:
+                if (!isRepeat) onMapRequested();
                 return true;
             default:
                 if ("KeyP".equals(code)) {
@@ -1425,6 +1434,10 @@ public final class GameController implements HudOverlay.Actions {
             simulation.trafficDensity = wantDensity;
             simulation.trafficMode = wantMode;
             simulation.reset();
+            if (!multiplayerActive) {
+                simulation.weather.randomize(nextTrafficSeed()
+                        ^ (RoadNetwork.activeMap() * 0x9E3779B97F4A7C15L));
+            }
             vehicleSetup.apply(simulation.car);
             positionAtSpawn(activeSpawnIndex);
             simulation.settleStaticSuspension();

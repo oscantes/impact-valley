@@ -22,7 +22,8 @@ public final class ControlBindings {
     public static final int ACT_FOV_UP = 13;
     public static final int ACT_HORN = 14;
     public static final int ACT_LOOK_BACK = 15;
-    public static final int ACTION_COUNT = 16;
+    public static final int ACT_MAP = 16;
+    public static final int ACTION_COUNT = 17;
 
     public static final int GP_UNBOUND = -1;
     public static final int GP_A = 0;
@@ -56,7 +57,8 @@ public final class ControlBindings {
             "FOV DECREASE",
             "FOV INCREASE",
             "HORN",
-            "LOOK BACK"
+            "LOOK BACK",
+            "MAP"
     };
 
     private static final String[] DEFAULT_KEYS = {
@@ -75,7 +77,8 @@ public final class ControlBindings {
             "BracketLeft",
             "BracketRight",
             "KeyH",
-            "KeyB"
+            "KeyB",
+            "KeyM"
     };
 
     private static final int[] DEFAULT_GAMEPAD = {
@@ -94,7 +97,8 @@ public final class ControlBindings {
             GP_LB,
             GP_RB,
             GP_DPAD_RIGHT,               // D-Pad Right sounds the horn
-            GP_DPAD_UP                   // D-Pad Up looks back while held
+            GP_DPAD_UP,                  // D-Pad Up looks back while held
+            GP_BACK                      // Back / View button toggles the Map
     };
 
     private final String[] keyCodes = new String[ACTION_COUNT];

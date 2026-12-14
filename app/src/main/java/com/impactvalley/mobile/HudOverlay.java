@@ -3484,6 +3484,10 @@ public final class HudOverlay {
         }
     }
 
+    private static final int KEYBIND_ROWS_PER_COL = (ControlBindings.ACTION_COUNT + 1) / 2;
+    private static final float KEYBIND_ROW_STEP = 54f;
+    private static final float KEYBIND_ROW_H = 48f;
+
     private void drawKeybindsTab(UiCanvas canvas, float cardL, float cardR) {
         float colGap = 28f;
         float colW = (cardR - cardL - colGap) * 0.5f;
@@ -3493,20 +3497,20 @@ public final class HudOverlay {
             float kbR = colL + colW - 210f;
             float gpL = colL + colW - 198f;
             float gpR = colL + colW - 12f;
-            label(canvas, "ACTION", colL + 20f, 408f, 16.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
-            label(canvas, "KEYBOARD", (kbL + kbR) * 0.5f, 408f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
-            label(canvas, "GAMEPAD", (gpL + gpR) * 0.5f, 408f, 16.5f, LIME, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "ACTION", colL + 20f, 404f, 16.5f, MUTED, faceBold, UiCanvas.ALIGN_LEFT);
+            label(canvas, "KEYBOARD", (kbL + kbR) * 0.5f, 404f, 16.5f, CYAN, faceBold, UiCanvas.ALIGN_CENTER);
+            label(canvas, "GAMEPAD", (gpL + gpR) * 0.5f, 404f, 16.5f, LIME, faceBold, UiCanvas.ALIGN_CENTER);
 
-            for (int row = 0; row < 8; row++) {
-                int action = col * 8 + row;
+            for (int row = 0; row < KEYBIND_ROWS_PER_COL; row++) {
+                int action = col * KEYBIND_ROWS_PER_COL + row;
                 if (action >= ControlBindings.ACTION_COUNT) continue;
-                float top = 414f + row * 60f;
-                float bot = top + 53f;
-                round(canvas, colL, top, colL + colW, bot, 14f, PANEL);
-                strokeRound(canvas, colL, top, colL + colW, bot, 14f,
+                float top = 412f + row * KEYBIND_ROW_STEP;
+                float bot = top + KEYBIND_ROW_H;
+                round(canvas, colL, top, colL + colW, bot, 13f, PANEL);
+                strokeRound(canvas, colL, top, colL + colW, bot, 13f,
                         UiCanvas.argb(72, 91, 139, 148), 1.3f);
-                label(canvas, ControlBindings.actionName(action), colL + 20f, top + 34f,
-                        18.5f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
+                label(canvas, ControlBindings.actionName(action), colL + 20f, top + 31f,
+                        18f, WHITE, faceBold, UiCanvas.ALIGN_LEFT);
 
                 // Keyboard binding button
                 boolean capKb = capturingAction == action && !capturingGamepad;
@@ -3515,9 +3519,9 @@ public final class HudOverlay {
                 int kbFill = capKb ? UiCanvas.argb(225, 118, 66, 12) : UiCanvas.argb(200, 14, 46, 54);
                 int kbStroke = capKb ? ORANGE : UiCanvas.argb(120, 45, 216, 222);
                 int kbColor = capKb ? ORANGE : "---".equals(kbText) ? MUTED : WHITE;
-                round(canvas, kbL, top + 6f, kbR, bot - 6f, 10f, kbFill);
-                strokeRound(canvas, kbL, top + 6f, kbR, bot - 6f, 10f, kbStroke, capKb ? 2.6f : 1.5f);
-                label(canvas, kbText, (kbL + kbR) * 0.5f, top + 33f, 17f, kbColor,
+                round(canvas, kbL, top + 5f, kbR, bot - 5f, 10f, kbFill);
+                strokeRound(canvas, kbL, top + 5f, kbR, bot - 5f, 10f, kbStroke, capKb ? 2.6f : 1.5f);
+                label(canvas, kbText, (kbL + kbR) * 0.5f, top + 30f, 16.5f, kbColor,
                         faceBold, UiCanvas.ALIGN_CENTER);
 
                 // Gamepad binding button
@@ -3531,9 +3535,9 @@ public final class HudOverlay {
                 int gpStroke = analog ? UiCanvas.argb(60, 91, 139, 148)
                         : capGp ? ORANGE : UiCanvas.argb(125, 82, 242, 155);
                 int gpColor = analog ? MUTED : capGp ? ORANGE : "---".equals(gpText) ? MUTED : WHITE;
-                round(canvas, gpL, top + 6f, gpR, bot - 6f, 10f, gpFill);
-                strokeRound(canvas, gpL, top + 6f, gpR, bot - 6f, 10f, gpStroke, capGp ? 2.6f : 1.5f);
-                label(canvas, gpText, (gpL + gpR) * 0.5f, top + 33f, analog ? 15f : 17f, gpColor,
+                round(canvas, gpL, top + 5f, gpR, bot - 5f, 10f, gpFill);
+                strokeRound(canvas, gpL, top + 5f, gpR, bot - 5f, 10f, gpStroke, capGp ? 2.6f : 1.5f);
+                label(canvas, gpText, (gpL + gpR) * 0.5f, top + 30f, analog ? 14.5f : 16.5f, gpColor,
                         faceBold, UiCanvas.ALIGN_CENTER);
             }
         }
@@ -6919,12 +6923,12 @@ public final class HudOverlay {
                     float kbR = colL + colW - 210f;
                     float gpL = colL + colW - 198f;
                     float gpR = colL + colW - 12f;
-                    for (int row = 0; row < 8; row++) {
-                        int action = col * 8 + row;
+                    for (int row = 0; row < KEYBIND_ROWS_PER_COL; row++) {
+                        int action = col * KEYBIND_ROWS_PER_COL + row;
                         if (action >= ControlBindings.ACTION_COUNT) continue;
-                        float top = 414f + row * 60f;
-                        float bot = top + 53f;
-                        if (in(x, y, kbL, top + 6f, kbR, bot - 6f)) {
+                        float top = 412f + row * KEYBIND_ROW_STEP;
+                        float bot = top + KEYBIND_ROW_H;
+                        if (in(x, y, kbL, top + 5f, kbR, bot - 5f)) {
                             menuClick();
                             if (capturingAction == action && !capturingGamepad) {
                                 cancelBindingCapture();
@@ -6936,7 +6940,7 @@ public final class HudOverlay {
                             break;
                         }
                         if (!ControlBindings.isGamepadAnalogAction(action)
-                                && in(x, y, gpL, top + 6f, gpR, bot - 6f)) {
+                                && in(x, y, gpL, top + 5f, gpR, bot - 5f)) {
                             menuClick();
                             if (capturingAction == action && capturingGamepad) {
                                 cancelBindingCapture();
@@ -7481,14 +7485,14 @@ public final class HudOverlay {
                     float kbR = colL + colW - 210f;
                     float gpL = colL + colW - 198f;
                     float gpR = colL + colW - 12f;
-                    for (int row = 0; row < 8; row++) {
-                        int action = col * 8 + row;
+                    for (int row = 0; row < KEYBIND_ROWS_PER_COL; row++) {
+                        int action = col * KEYBIND_ROWS_PER_COL + row;
                         if (action >= ControlBindings.ACTION_COUNT) continue;
-                        float top = 414f + row * 60f;
-                        float bot = top + 53f;
-                        addMenuTarget(300 + action * 2, kbL, top + 6f, kbR, bot - 6f, 10f, false, false);
+                        float top = 412f + row * KEYBIND_ROW_STEP;
+                        float bot = top + KEYBIND_ROW_H;
+                        addMenuTarget(300 + action * 2, kbL, top + 5f, kbR, bot - 5f, 10f, false, false);
                         if (!ControlBindings.isGamepadAnalogAction(action)) {
-                            addMenuTarget(300 + action * 2 + 1, gpL, top + 6f, gpR, bot - 6f, 10f, false, false);
+                            addMenuTarget(300 + action * 2 + 1, gpL, top + 5f, gpR, bot - 5f, 10f, false, false);
                         }
                     }
                 }

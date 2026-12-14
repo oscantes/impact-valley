@@ -30,7 +30,8 @@ public final class WeatherSystem {
     public static final float DAY_CYCLE_SECONDS = 1080f;
     public static final float START_TIME_HOURS = 12f;
 
-    private final long seed;
+    private long seed;
+    private boolean allowInitialRain;
     private double elapsedSeconds;
     private float rainIntensity;
     private float cloudCover;
@@ -56,7 +57,23 @@ public final class WeatherSystem {
         grassWetness = 0f;
         asphaltWaterFilmMm = 0f;
         updateSky();
+        if (allowInitialRain && rainIntensity > 0.04f) {
+            asphaltWetness = clamp(rainIntensity * 0.68f, 0f, 0.85f);
+            gravelWetness = clamp(rainIntensity * 0.58f, 0f, 0.80f);
+            grassWetness = clamp(rainIntensity * 0.58f, 0f, 0.80f);
+            asphaltWaterFilmMm = clamp(rainIntensity * 2.4f, 0f, MAX_ROAD_FILM_MM);
+            updateSky();
+        }
     }
+
+    /** Assigns a fresh random weather seed and enables immediate random rain states for a new drive. */
+    public void randomize(long newSeed) {
+        this.seed = newSeed;
+        this.allowInitialRain = true;
+        reset();
+    }
+
+    public long seed() { return seed; }
 
     /**
      * Advances water storage. The bounded internal integration step prevents a
@@ -275,9 +292,10 @@ public final class WeatherSystem {
     }
 
     private float rainAt(double time) {
-        if (time <= 0.0) return 0f;
-        long cell = (long) Math.floor(time / WEATHER_CELL_SECONDS);
-        double phase = (time - cell * WEATHER_CELL_SECONDS)
+        if (!allowInitialRain && time <= 0.0) return 0f;
+        double t = Math.max(0.0, time);
+        long cell = (long) Math.floor(t / WEATHER_CELL_SECONDS);
+        double phase = (t - cell * WEATHER_CELL_SECONDS)
                 / WEATHER_CELL_SECONDS;
         float change = smoothstep(.49f, .83f, (float) phase);
         return targetRain(cell) * (1f - change)
@@ -297,8 +315,9 @@ public final class WeatherSystem {
     }
 
     private float targetRain(long cell) {
-        if (cell <= 0L) return 0f;
-        int draw = (int) ((mix64(seed + cell * SEED_MIX) >>> 1) % 100L);
+        if (!allowInitialRain && cell <= 0L) return 0f;
+        long key = allowInitialRain ? (seed + (cell + 17L) * SEED_MIX) : (seed + cell * SEED_MIX);
+        int draw = (int) ((mix64(key) >>> 1) % 100L);
         if (draw < 32) return 0f;
         if (draw < 52) return .0f;
         if (draw < 71) return .22f;
