@@ -978,10 +978,15 @@ public final class GameRenderer {
         flexbodyFrontWheelZ[type] = pack.frontWheelZ < -0.5f ? pack.frontWheelZ : entry.frontWheelZ;
         flexbodyRearWheelZ[type] = pack.rearWheelZ > 0.5f ? pack.rearWheelZ : entry.rearWheelZ;
 
-        // 8. Exterior-visible interior (keep our detailed playerCockpitInterior[type] for cockpit camera!)
+        // 8. Exterior-visible interior & real 3D steering wheel from flexbody pack
         if (rawInt != null && rawInt.length > 0) {
             disposeIfNonNull(playerInterior[type]);
             playerInterior[type] = uploadFloatArray(rawInt, false);
+        }
+        float[] rawSteer = pack.sectionVertices[FlexbodyMeshLoader.SEC_STEERING_WHEEL];
+        if (rawSteer != null && rawSteer.length > 0) {
+            disposeIfNonNull(playerSteeringWheels[type]);
+            playerSteeringWheels[type] = uploadFloatArray(rawSteer, false);
         }
 
         // 9. Headlights & taillights: split front/rear cleanly, upgrade to HDR automotive LEDs/halogen,

@@ -17,7 +17,8 @@ public final class FlexbodyMeshLoader {
     public static final int SEC_BRAKELIGHTS = 4;
     public static final int SEC_WHEEL = 5;
     public static final int SEC_INTERIOR = 6;
-    public static final int SECTION_COUNT = 7;
+    public static final int SEC_STEERING_WHEEL = 7;
+    public static final int SECTION_COUNT = 8;
 
     public static final byte REG_FIXED = -1;
     public static final byte REG_HOOD = 0;

@@ -20,7 +20,8 @@ public final class CarAssetTool {
     static final int SEC_BRAKELIGHTS = 4;
     static final int SEC_WHEEL = 5;
     static final int SEC_INTERIOR = 6;
-    static final int SECTION_COUNT = 7;
+    static final int SEC_STEERING_WHEEL = 7;
+    static final int SECTION_COUNT = 8;
 
     static final byte REG_FIXED = -1;
     static final byte REG_HOOD = 0;
@@ -224,13 +225,22 @@ public final class CarAssetTool {
         }
         if ("inspect".equals(args[0])) {
             inspectModel(Paths.get(args[1]));
+        } else if ("inspect-cockpit".equals(args[0])) {
+            CarConfig cfg = CONFIGS.get(args[1]);
+            if (cfg == null) throw new IllegalArgumentException("Unknown config: " + args[1]);
+            inspectCockpit(cfg, Paths.get(args[2]));
+        } else if ("preview-wheels".equals(args[0])) {
+            previewSteeringWheels(Paths.get(args[1]), Paths.get(args[2]));
+        } else if ("rebuild-all".equals(args[0])) {
+            rebuildAllCars(Paths.get(args[1]), Paths.get(args[2]), Paths.get(args[3]));
         } else if ("upgrade-wheels".equals(args[0])) {
             upgradeIvMeshWheels(Paths.get(args[1]));
         } else if ("convert".equals(args[0])) {
             CarConfig cfg = CONFIGS.get(args[1]);
             if (cfg == null) throw new IllegalArgumentException("Unknown config: " + args[1]);
             float yaw = args.length >= 6 ? Float.parseFloat(args[5]) : cfg.yawDeg;
-            convertModel(cfg, Paths.get(args[2]), Paths.get(args[3]), Paths.get(args[4]), yaw);
+            Path glbDir = Paths.get(args[2]).toAbsolutePath().getParent();
+            convertModel(cfg, Paths.get(args[2]), Paths.get(args[3]), Paths.get(args[4]), yaw, glbDir);
         }
     }
 
@@ -636,11 +646,465 @@ public final class CarAssetTool {
                 .forEach(e -> System.out.printf("    %-32s : %d tris%n", e.getKey(), e.getValue()));
     }
 
+    private static void inspectCockpit(CarConfig cfg, Path input) throws Exception {
+        GltfData g = loadGltf(input);
+        List<Tri> raw = extractAllTriangles(g, null);
+        float radY = (float) Math.toRadians(cfg.yawDeg);
+        float radX = (float) Math.toRadians(cfg.pitchDeg);
+        float cy = (float) Math.cos(radY), sy = (float) Math.sin(radY);
+        float cx = (float) Math.cos(radX), sx = (float) Math.sin(radX);
+        for (Tri t : raw) rotateTri(t, cx, sx, cy, sy);
+        float[] bb = bounds(raw);
+        float spanX = bb[1] - bb[0], spanZ = bb[5] - bb[4];
+        if (spanX > spanZ * 1.15f) {
+            for (Tri t : raw) rotateTri(t, 1f, 0f, 0f, 1f);
+            bb = bounds(raw);
+            spanZ = bb[5] - bb[4];
+        }
+        float scale = cfg.targetLength / Math.max(0.01f, spanZ);
+        float midX = (bb[0] + bb[1]) * 0.5f, minY = bb[2], midZ = (bb[4] + bb[5]) * 0.5f;
+        for (Tri t : raw) {
+            t.x0 = (t.x0 - midX) * scale; t.y0 = (t.y0 - minY) * scale; t.z0 = (t.z0 - midZ) * scale;
+            t.x1 = (t.x1 - midX) * scale; t.y1 = (t.y1 - minY) * scale; t.z1 = (t.z1 - midZ) * scale;
+            t.x2 = (t.x2 - midX) * scale; t.y2 = (t.y2 - minY) * scale; t.z2 = (t.z2 - midZ) * scale;
+        }
+        System.out.printf("=== COCKPIT [%s] raw=%d ===%n", cfg.id, raw.size());
+        if ("bmw_m4".equals(cfg.id)) {
+            int inSph = 0;
+            Map<String, Integer> bm = new LinkedHashMap<>();
+            List<Tri> sph = new ArrayList<>();
+            for (Tri t : raw) {
+                float cxT = (t.x0 + t.x1 + t.x2) / 3f;
+                float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+                float czT = (t.z0 + t.z1 + t.z2) / 3f;
+                double d = Math.sqrt((cxT + 0.372f)*(cxT + 0.372f) + (cyT - 0.88f)*(cyT - 0.88f) + (czT + 0.36f)*(czT + 0.36f));
+                if (d < 0.24) { inSph++; bm.merge(t.matName, 1, Integer::sum); sph.add(t); }
+            }
+            float[] sb = sph.isEmpty() ? new float[6] : bounds(sph);
+            System.out.printf("  bmw_m4 sphere(r=0.24): %d tris  X=[%.3f..%.3f] Y=[%.3f..%.3f] Z=[%.3f..%.3f]  mats=%s%n",
+                    inSph, sb[0], sb[1], sb[2], sb[3], sb[4], sb[5], bm);
+        }
+        List<Tri> zone = new ArrayList<>();
+        for (Tri t : raw) {
+            float cxT = (t.x0 + t.x1 + t.x2) / 3f;
+            float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+            float czT = (t.z0 + t.z1 + t.z2) / 3f;
+            String lm = (t.meshName + " " + t.matName).toLowerCase(Locale.ROOT);
+            if (lm.contains("window") || lm.contains("glass") || lm.contains("prozori") || lm.contains("palettematerial004") || lm.contains("palettematerial005")) continue;
+            if ("carconcept".equals(cfg.id)) {
+                if (lm.contains("steeringwheel")) zone.add(t);
+            } else if (cxT > -0.62f && cxT < -0.10f && cyT > 0.65f && cyT < 1.24f && czT > -0.66f && czT < -0.18f) {
+                zone.add(t);
+            }
+        }
+        // Connected components by welded vertex position (5mm grid)
+        int n = zone.size();
+        int[] par = new int[n];
+        for (int i = 0; i < n; i++) par[i] = i;
+        Map<Long, Integer> vmap = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            Tri t = zone.get(i);
+            long[] ks = {
+                vKey(t.x0, t.y0, t.z0, 200f),
+                vKey(t.x1, t.y1, t.z1, 200f),
+                vKey(t.x2, t.y2, t.z2, 200f)
+            };
+            for (long k : ks) {
+                Integer prev = vmap.putIfAbsent(k, i);
+                if (prev != null) {
+                    int a = i, b = prev;
+                    while (par[a] != a) a = par[a] = par[par[a]];
+                    while (par[b] != b) b = par[b] = par[par[b]];
+                    if (a != b) par[a] = b;
+                }
+            }
+        }
+        Map<Integer, List<Tri>> comps = new LinkedHashMap<>();
+        for (int i = 0; i < n; i++) {
+            int r = i;
+            while (par[r] != r) r = par[r] = par[par[r]];
+            comps.computeIfAbsent(r, k -> new ArrayList<>()).add(zone.get(i));
+        }
+        comps.values().stream().sorted((a, b) -> b.size() - a.size()).limit(10).forEach(c -> {
+            float[] b2 = bounds(c);
+            System.out.printf("  comp %5d tris  X=[%.3f..%.3f](%.2f) Y=[%.3f..%.3f](%.2f) Z=[%.3f..%.3f](%.2f)  sample=%s|%s%n",
+                    c.size(), b2[0], b2[1], b2[1]-b2[0], b2[2], b2[3], b2[3]-b2[2], b2[4], b2[5], b2[5]-b2[4],
+                    c.get(0).meshName, c.get(0).matName);
+        });
+    }
+
+    private static long vKey(float x, float y, float z, float inv) {
+        long ix = Math.round(x * inv) + 100000L;
+        long iy = Math.round(y * inv) + 100000L;
+        long iz = Math.round(z * inv) + 100000L;
+        return (ix << 40) ^ (iy << 20) ^ iz;
+    }
+
+    // =========================================================================
+    // Real 3D Steering Wheel Extraction (from CC-BY 4.0 GLB source models)
+    // =========================================================================
+
+    private static List<Tri> loadNormalizedGlb(CarConfig cfg, Path glbFile, boolean applyDrops) throws Exception {
+        GltfData g = loadGltf(glbFile);
+        List<Tri> raw = extractAllTriangles(g, applyDrops ? cfg : null);
+        float radY = (float) Math.toRadians(cfg.yawDeg);
+        float radX = (float) Math.toRadians(cfg.pitchDeg);
+        float cy = (float) Math.cos(radY), sy = (float) Math.sin(radY);
+        float cx = (float) Math.cos(radX), sx = (float) Math.sin(radX);
+        for (Tri t : raw) rotateTri(t, cx, sx, cy, sy);
+        float[] bb = bounds(raw);
+        float spanX = bb[1] - bb[0], spanZ = bb[5] - bb[4];
+        if (spanX > spanZ * 1.15f) {
+            for (Tri t : raw) rotateTri(t, 1f, 0f, 0f, 1f);
+            bb = bounds(raw);
+            spanZ = bb[5] - bb[4];
+        }
+        float scale = cfg.targetLength / Math.max(0.01f, spanZ);
+        float midX = (bb[0] + bb[1]) * 0.5f, minY = bb[2], midZ = (bb[4] + bb[5]) * 0.5f;
+        for (Tri t : raw) {
+            t.x0 = (t.x0 - midX) * scale; t.y0 = (t.y0 - minY) * scale; t.z0 = (t.z0 - midZ) * scale;
+            t.x1 = (t.x1 - midX) * scale; t.y1 = (t.y1 - minY) * scale; t.z1 = (t.z1 - midZ) * scale;
+            t.x2 = (t.x2 - midX) * scale; t.y2 = (t.y2 - minY) * scale; t.z2 = (t.z2 - midZ) * scale;
+        }
+        return raw;
+    }
+
+    private static List<Tri> largestConnectedComponent(List<Tri> tris) {
+        int n = tris.size();
+        if (n == 0) return tris;
+        int[] par = new int[n];
+        for (int i = 0; i < n; i++) par[i] = i;
+        Map<Long, Integer> vmap = new HashMap<>(n * 2);
+        for (int i = 0; i < n; i++) {
+            Tri t = tris.get(i);
+            long[] ks = {
+                vKey(t.x0, t.y0, t.z0, 200f),
+                vKey(t.x1, t.y1, t.z1, 200f),
+                vKey(t.x2, t.y2, t.z2, 200f)
+            };
+            for (long k : ks) {
+                Integer prev = vmap.putIfAbsent(k, i);
+                if (prev != null) {
+                    int a = i, b = prev;
+                    while (par[a] != a) a = par[a] = par[par[a]];
+                    while (par[b] != b) b = par[b] = par[par[b]];
+                    if (a != b) par[a] = b;
+                }
+            }
+        }
+        Map<Integer, List<Tri>> comps = new LinkedHashMap<>();
+        for (int i = 0; i < n; i++) {
+            int r = i;
+            while (par[r] != r) r = par[r] = par[par[r]];
+            comps.computeIfAbsent(r, k -> new ArrayList<>()).add(tris.get(i));
+        }
+        return comps.values().stream().max(Comparator.comparingInt(List::size)).orElse(tris);
+    }
+
+    private static List<Tri> extractRealSteeringWheel(CarConfig cfg, Path glbDir) throws Exception {
+        if (glbDir == null) return new ArrayList<>();
+        String donorId;
+        String donorFile;
+        float targetRadius;
+        if ("carconcept".equals(cfg.id)) {
+            donorId = "carconcept";
+            donorFile = "carconcept.glb";
+            targetRadius = 0.174f;
+        } else if ("audi100".equals(cfg.id) || "w123".equals(cfg.id) || "bmw_m4".equals(cfg.id)) {
+            donorId = "audi100";
+            donorFile = "audi100.glb";
+            targetRadius = "w123".equals(cfg.id) ? 0.184f : ("bmw_m4".equals(cfg.id) ? 0.172f : 0.176f);
+        } else {
+            donorId = "yugo";
+            donorFile = "yugo.glb";
+            targetRadius = "niva".equals(cfg.id) ? 0.180f : 0.174f;
+        }
+        Path donorPath = glbDir.resolve(donorFile);
+        if (!Files.exists(donorPath)) {
+            System.out.println("  [SteeringWheel] Donor GLB not found: " + donorPath);
+            return new ArrayList<>();
+        }
+        CarConfig donorCfg = CONFIGS.get(donorId);
+        List<Tri> raw = loadNormalizedGlb(donorCfg, donorPath, false);
+        List<Tri> sw = new ArrayList<>();
+
+        if ("carconcept".equals(donorId)) {
+            for (Tri t : raw) {
+                String lm = t.meshName.toLowerCase(Locale.ROOT);
+                float czT = (t.z0 + t.z1 + t.z2) / 3f;
+                if (lm.contains("steeringwheel")) {
+                    sw.add(t.copy());
+                } else if (lm.contains("steeringcylinder") && czT > -0.805f) {
+                    // Sculpted central hub boss connecting the 4 aluminum spoke bars
+                    sw.add(t.copy());
+                }
+            }
+        } else if ("audi100".equals(donorId)) {
+            List<Tri> cand = new ArrayList<>();
+            for (Tri t : raw) {
+                float cxT = (t.x0 + t.x1 + t.x2) / 3f;
+                float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+                float czT = (t.z0 + t.z1 + t.z2) / 3f;
+                String lm = t.matName.toLowerCase(Locale.ROOT);
+                if (lm.contains("palettematerial002") && cxT > -0.64f && cxT < -0.18f
+                        && cyT > 0.65f && cyT < 1.10f && czT > -0.68f && czT < -0.22f) {
+                    cand.add(t.copy());
+                }
+            }
+            sw = largestConnectedComponent(cand);
+        } else if ("yugo".equals(donorId)) {
+            List<Tri> cand = new ArrayList<>();
+            for (Tri t : raw) {
+                float cxT = (t.x0 + t.x1 + t.x2) / 3f;
+                float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+                float czT = (t.z0 + t.z1 + t.z2) / 3f;
+                String lm = t.matName.toLowerCase(Locale.ROOT);
+                if (lm.contains("unutrasnjost") && cxT > -0.57f && cxT < -0.14f
+                        && cyT > 0.80f && cyT < 1.22f && czT > -0.64f && czT < -0.34f) {
+                    cand.add(t.copy());
+                }
+            }
+            sw = largestConnectedComponent(cand);
+        }
+
+        if (sw.isEmpty()) return sw;
+
+        // Align steering wheel rim plane to XY using 2D PCA in (Y, Z)
+        double meanY = 0, meanZ = 0;
+        for (Tri t : sw) {
+            meanY += (t.y0 + t.y1 + t.y2) / 3.0;
+            meanZ += (t.z0 + t.z1 + t.z2) / 3.0;
+        }
+        meanY /= sw.size();
+        meanZ /= sw.size();
+        double cyy = 0, czz = 0, cyz = 0;
+        for (Tri t : sw) {
+            double dy = (t.y0 + t.y1 + t.y2) / 3.0 - meanY;
+            double dz = (t.z0 + t.z1 + t.z2) / 3.0 - meanZ;
+            cyy += dy * dy;
+            czz += dz * dz;
+            cyz += dy * dz;
+        }
+        double tiltRad = 0.5 * Math.atan2(2.0 * cyz, cyy - czz);
+        float cosA = (float) Math.cos(-tiltRad);
+        float sinA = (float) Math.sin(-tiltRad);
+        for (Tri t : sw) {
+            float y0 = t.y0 - (float) meanY, z0 = t.z0 - (float) meanZ;
+            t.y0 = y0 * cosA - z0 * sinA; t.z0 = y0 * sinA + z0 * cosA;
+            float y1 = t.y1 - (float) meanY, z1 = t.z1 - (float) meanZ;
+            t.y1 = y1 * cosA - z1 * sinA; t.z1 = y1 * sinA + z1 * cosA;
+            float y2 = t.y2 - (float) meanY, z2 = t.z2 - (float) meanZ;
+            t.y2 = y2 * cosA - z2 * sinA; t.z2 = y2 * sinA + z2 * cosA;
+            float ny0 = t.ny0, nz0 = t.nz0; t.ny0 = ny0 * cosA - nz0 * sinA; t.nz0 = ny0 * sinA + nz0 * cosA;
+            float ny1 = t.ny1, nz1 = t.nz1; t.ny1 = ny1 * cosA - nz1 * sinA; t.nz1 = ny1 * sinA + nz1 * cosA;
+            float ny2 = t.ny2, nz2 = t.nz2; t.ny2 = ny2 * cosA - nz2 * sinA; t.nz2 = ny2 * sinA + nz2 * cosA;
+        }
+
+        // Trim any steering column shaft / stalk behind the hub
+        float[] sb = bounds(sw);
+        float maxZ = sb[5];
+        float depthLimit = "carconcept".equals(donorId) ? 0.095f : ("audi100".equals(donorId) ? 0.072f : 0.056f);
+        List<Tri> trimmed = new ArrayList<>(sw.size());
+        for (Tri t : sw) {
+            float czT = (t.z0 + t.z1 + t.z2) / 3f;
+            if (czT >= maxZ - depthLimit) trimmed.add(t);
+        }
+        if (trimmed.size() >= 40) sw = trimmed;
+
+        // Recenter X/Y/Z (for carconcept, center on the outer rim so hub & rim are concentric)
+        sb = bounds(sw);
+        float midX = (sb[0] + sb[1]) * 0.5f;
+        float midY = (sb[2] + sb[3]) * 0.5f;
+        float midZ = (sb[4] + sb[5]) * 0.5f;
+        float curR = Math.max(0.05f, Math.max(sb[1] - sb[0], sb[3] - sb[2]) * 0.5f);
+        float sc = targetRadius / curR;
+        // Level carconcept's slight artist scene roll (~14 deg) so spoke bars sit dead horizontal
+        float rollRad = "carconcept".equals(donorId) ? (float) Math.toRadians(14.0) : 0f;
+        float cosR = (float) Math.cos(rollRad), sinR = (float) Math.sin(rollRad);
+
+        for (Tri t : sw) {
+            float x0 = (t.x0 - midX) * sc, y0 = (t.y0 - midY) * sc, z0 = (t.z0 - midZ) * sc;
+            float x1 = (t.x1 - midX) * sc, y1 = (t.y1 - midY) * sc, z1 = (t.z1 - midZ) * sc;
+            float x2 = (t.x2 - midX) * sc, y2 = (t.y2 - midY) * sc, z2 = (t.z2 - midZ) * sc;
+            if (rollRad != 0f) {
+                t.x0 = x0 * cosR - y0 * sinR; t.y0 = x0 * sinR + y0 * cosR; t.z0 = z0;
+                t.x1 = x1 * cosR - y1 * sinR; t.y1 = x1 * sinR + y1 * cosR; t.z1 = z1;
+                t.x2 = x2 * cosR - y2 * sinR; t.y2 = x2 * sinR + y2 * cosR; t.z2 = z2;
+                float nx0 = t.nx0, ny0 = t.ny0; t.nx0 = nx0 * cosR - ny0 * sinR; t.ny0 = nx0 * sinR + ny0 * cosR;
+                float nx1 = t.nx1, ny1 = t.ny1; t.nx1 = nx1 * cosR - ny1 * sinR; t.ny1 = nx1 * sinR + ny1 * cosR;
+                float nx2 = t.nx2, ny2 = t.ny2; t.nx2 = nx2 * cosR - ny2 * sinR; t.ny2 = nx2 * sinR + ny2 * cosR;
+            } else {
+                t.x0 = x0; t.y0 = y0; t.z0 = z0;
+                t.x1 = x1; t.y1 = y1; t.z1 = z1;
+                t.x2 = x2; t.y2 = y2; t.z2 = z2;
+            }
+            t.section = SEC_STEERING_WHEEL;
+            t.region = REG_FIXED;
+            t.a = 1.0f;
+
+            // Style each car's real 3D steering wheel cleanly to match its cockpit theme (de-badged)
+            float cxT = (t.x0 + t.x1 + t.x2) / 3f;
+            float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+            float rDist = (float) Math.hypot(cxT, cyT);
+            String lm = (t.meshName + " " + t.matName).toLowerCase(Locale.ROOT);
+            if ("carconcept".equals(cfg.id)) {
+                if (lm.contains("steeringwheel04")) {
+                    t.r = 0.68f; t.g = 0.71f; t.b = 0.76f; t.gloss = 0.82f; // Brushed aluminum twin spokes
+                } else if (lm.contains("carmine") || lm.contains("steeringwheel01")) {
+                    t.r = 0.64f; t.g = 0.15f; t.b = 0.17f; t.gloss = 0.24f; // Carmine alcantara grips
+                } else if (lm.contains("steeringwheel02")) {
+                    t.r = 0.15f; t.g = 0.16f; t.b = 0.20f; t.gloss = 0.44f; // Matte carbon outer rim
+                } else {
+                    t.r = 0.13f; t.g = 0.14f; t.b = 0.17f; t.gloss = 0.42f; // Matte carbon central hub boss
+                }
+            } else if ("bmw_m4".equals(cfg.id)) {
+                boolean topStripe = (cyT > targetRadius * 0.74f && Math.abs(cxT) < 0.018f);
+                if (topStripe) {
+                    t.r = 0.84f; t.g = 0.14f; t.b = 0.16f; t.gloss = 0.45f; // M-Sport 12-o'clock red marker
+                } else if (rDist > targetRadius * 0.74f) {
+                    t.r = 0.14f; t.g = 0.15f; t.b = 0.17f; t.gloss = 0.28f; // dark perforated M leather rim
+                } else if (rDist > targetRadius * 0.40f) {
+                    t.r = 0.56f; t.g = 0.59f; t.b = 0.64f; t.gloss = 0.72f; // brushed satin silver M spokes
+                } else {
+                    t.r = 0.15f; t.g = 0.16f; t.b = 0.19f; t.gloss = 0.26f; // dark leather airbag center boss
+                }
+            } else if ("w123".equals(cfg.id)) {
+                if (rDist > targetRadius * 0.74f) {
+                    t.r = 0.46f; t.g = 0.25f; t.b = 0.11f; t.gloss = 0.78f; // glossy Zebrano walnut rim
+                } else if (rDist > targetRadius * 0.40f) {
+                    t.r = 0.66f; t.g = 0.68f; t.b = 0.72f; t.gloss = 0.82f; // brushed chrome classic spokes
+                } else {
+                    t.r = 0.20f; t.g = 0.16f; t.b = 0.13f; t.gloss = 0.24f; // espresso leather horn pad
+                }
+            } else if ("audi100".equals(cfg.id)) {
+                if (rDist > targetRadius * 0.74f) {
+                    t.r = 0.17f; t.g = 0.18f; t.b = 0.20f; t.gloss = 0.26f; // charcoal leather rim
+                } else if (rDist > targetRadius * 0.40f) {
+                    t.r = 0.29f; t.g = 0.31f; t.b = 0.35f; t.gloss = 0.38f; // satin dark titanium spokes
+                } else {
+                    t.r = 0.16f; t.g = 0.17f; t.b = 0.19f; t.gloss = 0.22f; // clean de-badged center pad
+                }
+            } else if ("niva".equals(cfg.id)) {
+                if (rDist > targetRadius * 0.74f) {
+                    t.r = 0.15f; t.g = 0.16f; t.b = 0.17f; t.gloss = 0.20f; // matte rugged rubber grip
+                } else {
+                    t.r = 0.26f; t.g = 0.28f; t.b = 0.30f; t.gloss = 0.34f; // utilitarian steel spokes & hub
+                }
+            } else { // yugo
+                if (rDist > targetRadius * 0.74f) {
+                    t.r = 0.18f; t.g = 0.19f; t.b = 0.21f; t.gloss = 0.24f; // classic charcoal vinyl rim
+                } else {
+                    t.r = 0.24f; t.g = 0.25f; t.b = 0.27f; t.gloss = 0.28f; // retro 2-spoke boss
+                }
+            }
+        }
+        recomputeSmoothNormals(sw, 42f);
+        System.out.printf("  [SteeringWheel] %s <- %s: %d tris, tilt=%.1f deg, R=%.3fm%n",
+                cfg.id, donorId, sw.size(), Math.toDegrees(tiltRad), targetRadius);
+        return sw;
+    }
+
+    private static void previewSteeringWheels(Path glbDir, Path outDir) throws Exception {
+        Files.createDirectories(outDir);
+        String[] ids = {"audi100", "niva", "bmw_m4", "w123", "yugo", "carconcept"};
+        for (int idx = 0; idx < ids.length; idx++) {
+            CarConfig cfg = CONFIGS.get(ids[idx]);
+            List<Tri> sw = extractRealSteeringWheel(cfg, glbDir);
+            renderSteeringPreview(outDir.resolve("wheel_" + idx + "_" + ids[idx] + ".png"), sw);
+        }
+    }
+
+    private static void renderSteeringPreview(Path outPng, List<Tri> tris) throws Exception {
+        int W = 320, H = 320;
+        BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
+        float[] zbuf = new float[W * H];
+        Arrays.fill(zbuf, Float.NEGATIVE_INFINITY);
+        for (int y = 0; y < H; y++) {
+            int bg = (255 << 24) | (24 << 16) | (28 << 8) | 36;
+            for (int x = 0; x < W; x++) img.setRGB(x, y, bg);
+        }
+        // Slight 3/4 driver view: yaw 18 deg, pitch -12 deg
+        float yaw = (float) Math.toRadians(18), pit = (float) Math.toRadians(-12);
+        float cy = (float) Math.cos(yaw), sy = (float) Math.sin(yaw);
+        float cp = (float) Math.cos(pit), sp = (float) Math.sin(pit);
+        float scale = W * 2.15f;
+        float lx = 0.35f, ly = 0.72f, lz = 0.60f;
+        for (Tri t : tris) {
+            float[][] p = new float[3][3];
+            float[][] n = new float[3][3];
+            float[] xs = {t.x0, t.x1, t.x2}, ys = {t.y0, t.y1, t.y2}, zs = {t.z0, t.z1, t.z2};
+            float[] nxs = {t.nx0, t.nx1, t.nx2}, nys = {t.ny0, t.ny1, t.ny2}, nzs = {t.nz0, t.nz1, t.nz2};
+            for (int k = 0; k < 3; k++) {
+                float x1 = xs[k] * cy + zs[k] * sy;
+                float z1 = -xs[k] * sy + zs[k] * cy;
+                float y2 = ys[k] * cp - z1 * sp;
+                float z2 = ys[k] * sp + z1 * cp;
+                p[k][0] = W * 0.5f + x1 * scale;
+                p[k][1] = H * 0.5f - y2 * scale;
+                p[k][2] = z2;
+                float nx1 = nxs[k] * cy + nzs[k] * sy;
+                float nz1 = -nxs[k] * sy + nzs[k] * cy;
+                n[k][0] = nx1;
+                n[k][1] = nys[k] * cp - nz1 * sp;
+                n[k][2] = nys[k] * sp + nz1 * cp;
+            }
+            int minX = Math.max(0, (int) Math.floor(Math.min(p[0][0], Math.min(p[1][0], p[2][0]))));
+            int maxX = Math.min(W - 1, (int) Math.ceil(Math.max(p[0][0], Math.max(p[1][0], p[2][0]))));
+            int minY = Math.max(0, (int) Math.floor(Math.min(p[0][1], Math.min(p[1][1], p[2][1]))));
+            int maxY = Math.min(H - 1, (int) Math.ceil(Math.max(p[0][1], Math.max(p[1][1], p[2][1]))));
+            float denom = (p[1][1] - p[2][1]) * (p[0][0] - p[2][0]) + (p[2][0] - p[1][0]) * (p[0][1] - p[2][1]);
+            if (Math.abs(denom) < 1e-4f) continue;
+            for (int y = minY; y <= maxY; y++) {
+                for (int x = minX; x <= maxX; x++) {
+                    float w0 = ((p[1][1] - p[2][1]) * (x - p[2][0]) + (p[2][0] - p[1][0]) * (y - p[2][1])) / denom;
+                    float w1 = ((p[2][1] - p[0][1]) * (x - p[2][0]) + (p[0][0] - p[2][0]) * (y - p[2][1])) / denom;
+                    float w2 = 1f - w0 - w1;
+                    if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                    float z = w0 * p[0][2] + w1 * p[1][2] + w2 * p[2][2];
+                    int idx = y * W + x;
+                    if (z > zbuf[idx]) {
+                        zbuf[idx] = z;
+                        float nx = w0 * n[0][0] + w1 * n[1][0] + w2 * n[2][0];
+                        float ny = w0 * n[0][1] + w1 * n[1][1] + w2 * n[2][1];
+                        float nz = w0 * n[0][2] + w1 * n[1][2] + w2 * n[2][2];
+                        float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6f;
+                        nx /= nl; ny /= nl; nz /= nl;
+                        float diff = Math.max(0f, Math.abs(nx * lx + ny * ly + nz * lz));
+                        float lit = 0.28f + 0.72f * diff;
+                        int rr = (int) (clamp01(t.r * lit) * 255);
+                        int gg = (int) (clamp01(t.g * lit) * 255);
+                        int bb = (int) (clamp01(t.b * lit) * 255);
+                        img.setRGB(x, y, (255 << 24) | (rr << 16) | (gg << 8) | bb);
+                    }
+                }
+            }
+        }
+        ImageIO.write(img, "png", outPng.toFile());
+    }
+
+    private static void rebuildAllCars(Path glbDir, Path modelsDir, Path thumbsDir) throws Exception {
+        String[][] cars = {
+            {"audi100", "audi100.glb", "car_0"},
+            {"niva", "niva.glb", "car_1"},
+            {"bmw_m4", "bmw_m4.glb", "car_2"},
+            {"w123", "w123.glb", "car_3"},
+            {"yugo", "yugo.glb", "car_4"},
+            {"carconcept", "carconcept.glb", "car_5"}
+        };
+        for (String[] c : cars) {
+            CarConfig cfg = CONFIGS.get(c[0]);
+            convertModel(cfg, glbDir.resolve(c[1]),
+                    modelsDir.resolve(c[2] + ".ivmesh"),
+                    thumbsDir.resolve(c[2] + ".png"),
+                    cfg.yawDeg, glbDir);
+        }
+    }
+
     // =========================================================================
     // Conversion Pipeline
     // =========================================================================
 
-    private static void convertModel(CarConfig cfg, Path input, Path outMesh, Path outThumb, float yawDeg) throws Exception {
+    private static void convertModel(CarConfig cfg, Path input, Path outMesh, Path outThumb, float yawDeg, Path glbDir) throws Exception {
         GltfData g = loadGltf(input);
         List<Tri> raw = extractAllTriangles(g, cfg);
         if (raw.isEmpty()) throw new IllegalStateException("No triangles extracted from " + input);
@@ -711,8 +1175,10 @@ public final class CarAssetTool {
             if ("niva".equals(cfg.id) && lMat.contains("tiremat") && cyT > 0.74f) continue; // tall vertical strut rods
             if ("audi100".equals(cfg.id) && lMat.contains("palettematerial003") && Math.abs(cxT) < 0.24f && cyT > 0.50f && cyT < 0.78f && czT < -2.12f) continue; // front rings badge
             if ("audi100".equals(cfg.id) && Math.abs(cxT) < 0.30f && cyT > 0.26f && cyT < 0.48f && czT < -2.31f) continue; // front bumper plate
-            if ("audi100".equals(cfg.id) && cxT > -0.63f && cxT < -0.15f && cyT > 0.62f && cyT < 1.12f && czT > -0.66f && czT < -0.22f) continue; // static steering wheel
+            if ("audi100".equals(cfg.id) && cxT > -0.64f && cxT < -0.15f && cyT > 0.62f && cyT < 1.18f && czT > -0.66f && czT < -0.22f
+                    && (lMat.contains("palettematerial002") || cyT < 1.10f)) continue; // static steering wheel
             if ("bmw_m4".equals(cfg.id) && cxT > -0.58f && cxT < -0.15f && cyT > 0.65f && cyT < 1.08f && czT > -0.49f && czT < -0.18f) continue; // static steering wheel
+            if ("carconcept".equals(cfg.id) && lMesh.contains("steering")) continue; // center-mounted static wheel/column replaced by live animated steering wheel
 
             boolean isWheel = matchesAny(both, cfg.wheelKeywords);
             if (!isWheel && "w123".equals(cfg.id) && cyT < 0.65f && Math.abs(cxT) > 0.46f) {
@@ -925,17 +1391,21 @@ public final class CarAssetTool {
         addUnderbodyChassis(bodyTris, bodyW, bodyH, bodyL);
         addBespokeInteriorAndExhaust(bodyTris, cfg);
 
+        // Extract real 3D steering wheel from CC-BY 4.0 GLB assets
+        List<Tri> steeringWheelTris = extractRealSteeringWheel(cfg, glbDir);
+
         @SuppressWarnings("unchecked")
         List<Tri>[] sections = new List[SECTION_COUNT];
         for (int s = 0; s < SECTION_COUNT; s++) sections[s] = new ArrayList<>();
         for (Tri t : bodyTris) sections[t.section].add(t);
         sections[SEC_WHEEL].addAll(singleWheel);
+        sections[SEC_STEERING_WHEEL].addAll(steeringWheelTris);
 
-        System.out.printf("  Final [%s]: paint=%d trim=%d glass=%d head=%d tail=%d wheel=%d interior=%d (total=%d) W=%.2f H=%.2f L=%.2f wTrack=%.2f fZ=%.2f rZ=%.2f%n",
+        System.out.printf("  Final [%s]: paint=%d trim=%d glass=%d head=%d tail=%d wheel=%d interior=%d steer=%d (total=%d) W=%.2f H=%.2f L=%.2f wTrack=%.2f fZ=%.2f rZ=%.2f%n",
                 cfg.id, sections[0].size(), sections[1].size(), sections[2].size(),
                 sections[3].size(), sections[4].size(), sections[5].size(), sections[6].size(),
-                bodyTris.size() + singleWheel.size(), bodyW, bodyH, bodyL,
-                wheelAnchors[0], wheelAnchors[1], wheelAnchors[2]);
+                sections[7].size(), bodyTris.size() + singleWheel.size() + steeringWheelTris.size(),
+                bodyW, bodyH, bodyL, wheelAnchors[0], wheelAnchors[1], wheelAnchors[2]);
 
         Files.createDirectories(outMesh.getParent());
         writeIvMesh(outMesh, bodyBb, wheelAnchors, sections);
@@ -1523,15 +1993,17 @@ public final class CarAssetTool {
             for (float px : new float[]{-0.46f, -0.35f, -0.24f}) {
                 addBox(tris, px, 0.36f, -1.04f, 0.030f, 0.055f, 0.012f, 0.66f, 0.68f, 0.72f, 0.78f, SEC_INTERIOR);
             }
-            // Wraparound matte-carbon & crimson-alcantara supercar dash bridge
-            addBox(tris, 0f, 0.82f, -0.84f, 0.82f, 0.058f, 0.28f, 0.15f, 0.16f, 0.19f, 0.34f, SEC_INTERIOR);
-            addBox(tris, 0f, 0.73f, -0.78f, 0.80f, 0.062f, 0.18f, 0.44f, 0.13f, 0.15f, 0.20f, SEC_INTERIOR);
-            addBox(tris, 0f, 0.855f, -0.58f, 0.76f, 0.008f, 0.012f, 0.76f, 0.18f, 0.20f, 0.48f, SEC_INTERIOR);
-            // Low-profile carbon digital instrument hood (houses live cluster at x=-0.36, y=0.79, z=-0.56)
-            addBox(tris, -0.36f, 0.885f, -0.65f, 0.20f, 0.015f, 0.12f, 0.14f, 0.15f, 0.18f, 0.42f, SEC_INTERIOR);
-            addBox(tris, -0.55f, 0.80f, -0.65f, 0.015f, 0.082f, 0.12f, 0.14f, 0.15f, 0.18f, 0.42f, SEC_INTERIOR);
-            addBox(tris, -0.17f, 0.80f, -0.65f, 0.015f, 0.082f, 0.12f, 0.14f, 0.15f, 0.18f, 0.42f, SEC_INTERIOR);
-            addBox(tris, -0.36f, 0.80f, -0.60f, 0.18f, 0.072f, 0.014f, 0.06f, 0.07f, 0.10f, 0.18f, SEC_INTERIOR);
+            // Wraparound matte-carbon & crimson-alcantara supercar dash bridge (recessed cleanly behind live gauge cluster)
+            addBox(tris, 0f, 0.815f, -0.88f, 0.82f, 0.052f, 0.24f, 0.14f, 0.15f, 0.18f, 0.36f, SEC_INTERIOR);
+            addBox(tris, 0.32f, 0.815f, -0.605f, 0.48f, 0.048f, 0.045f, 0.14f, 0.15f, 0.18f, 0.36f, SEC_INTERIOR);
+            addBox(tris, 0f, 0.725f, -0.80f, 0.80f, 0.058f, 0.18f, 0.44f, 0.13f, 0.15f, 0.20f, SEC_INTERIOR);
+            addBox(tris, 0.32f, 0.855f, -0.565f, 0.44f, 0.008f, 0.010f, 0.76f, 0.18f, 0.20f, 0.48f, SEC_INTERIOR);
+            // Sculpted carbon digital instrument hood (cleanly frames live cluster at x=-0.36, y=0.835, z=-0.572)
+            addBox(tris, -0.36f, 0.915f, -0.615f, 0.205f, 0.014f, 0.095f, 0.13f, 0.14f, 0.17f, 0.44f, SEC_INTERIOR);
+            addBox(tris, -0.36f, 0.922f, -0.525f, 0.195f, 0.006f, 0.008f, 0.76f, 0.18f, 0.20f, 0.52f, SEC_INTERIOR);
+            addBox(tris, -0.555f, 0.835f, -0.615f, 0.015f, 0.078f, 0.095f, 0.13f, 0.14f, 0.17f, 0.44f, SEC_INTERIOR);
+            addBox(tris, -0.165f, 0.835f, -0.615f, 0.015f, 0.078f, 0.095f, 0.13f, 0.14f, 0.17f, 0.44f, SEC_INTERIOR);
+            addBox(tris, -0.36f, 0.835f, -0.595f, 0.185f, 0.070f, 0.012f, 0.05f, 0.06f, 0.09f, 0.18f, SEC_INTERIOR);
             // Carbon steering column sleeve
             addCylZ(tris, -0.36f, 0.74f, -0.64f, -0.36f, 0.77f, -0.44f, 0.026f, 12, 0.16f, 0.17f, 0.20f, 0.42f, SEC_INTERIOR);
             // Fighter-jet floating carbon center spine connecting seamlessly to dash
@@ -2207,7 +2679,7 @@ public final class CarAssetTool {
         List<Tri> opaque = new ArrayList<>();
         List<Tri> trans = new ArrayList<>();
         for (int s = 0; s < SECTION_COUNT; s++) {
-            if (s == SEC_WHEEL) continue;
+            if (s == SEC_WHEEL || s == SEC_STEERING_WHEEL) continue;
             for (Tri t : sections[s]) {
                 Tri c = t.copy();
                 if (s == SEC_BODY_PAINT) { c.r *= paintR; c.g *= paintG; c.b *= paintB; }
