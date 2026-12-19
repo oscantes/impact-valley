@@ -30,7 +30,7 @@ Record the source, license, author, and attribution requirement here before addi
 
 ## Third-Party 3D Vehicle Assets (Web Flexbody Meshes & Studio Thumbnails)
 
-All 3D car meshes in `web/public/models/car_0.ivmesh`..`car_5.ivmesh` (and their rendered studio thumbnails in `web/public/thumbs/car_0.png`..`car_5.png`) are de-badged, normalized, decimated, and region-tagged derivatives built via `tools/CarAssetTool.java` from the following **CC BY 4.0** community models (no endorsement by the authors is implied). Each car's live animated 3D steering wheel (`SEC_STEERING_WHEEL`) is also extracted, PCA-aligned, de-badged, and material-styled from these same CC BY 4.0 source models (`Audi 100 C4` for Valley 100, Vortex M4, and Stern 300; `Yugo Koral 45` for Koral 45 and Ridgeline 4x4; `Car Concept` for Apex GT):
+All 3D car meshes in `web/public/models/car_0.ivmesh`..`car_5.ivmesh` (and their rendered studio thumbnails in `web/public/thumbs/car_0.png`..`car_5.png`) are de-badged, normalized, decimated, and region-tagged derivatives built via `tools/CarAssetTool.java` from the following **CC BY 4.0** community models (no endorsement by the authors is implied). Each car's live animated 3D steering wheel (`SEC_STEERING_WHEEL`) is also extracted, PCA-aligned, de-badged, and material-styled from these same CC BY 4.0 source models (`Audi 100 C4` for Valley 100 and Stern 300; `BMW M4 Competition` for Vortex M4; `Yugo Koral 45` for Koral 45 and Ridgeline 4x4; `Car Concept` for Apex GT):
 
 - **`car_0.ivmesh` (Valley 100 Sedan)**:
   - **Original Model**: "Audi 100 C4" by **Nieve5677** on Sketchfab — https://sketchfab.com/3d-models/audi-100-c4-70d9ad6d4de64659bc827075df7affb5 (via `comanjoni/svrljig-auto-theft`)

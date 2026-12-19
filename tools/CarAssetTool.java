@@ -231,6 +231,8 @@ public final class CarAssetTool {
             inspectCockpit(cfg, Paths.get(args[2]));
         } else if ("preview-wheels".equals(args[0])) {
             previewSteeringWheels(Paths.get(args[1]), Paths.get(args[2]));
+        } else if ("patch-steering-wheels".equals(args[0])) {
+            patchIvMeshSteeringWheels(Paths.get(args[1]), Paths.get(args[2]));
         } else if ("rebuild-all".equals(args[0])) {
             rebuildAllCars(Paths.get(args[1]), Paths.get(args[2]), Paths.get(args[3]));
         } else if ("upgrade-wheels".equals(args[0])) {
@@ -810,10 +812,14 @@ public final class CarAssetTool {
             donorId = "carconcept";
             donorFile = "carconcept.glb";
             targetRadius = 0.174f;
-        } else if ("audi100".equals(cfg.id) || "w123".equals(cfg.id) || "bmw_m4".equals(cfg.id)) {
+        } else if ("bmw_m4".equals(cfg.id)) {
+            donorId = "bmw_m4";
+            donorFile = "bmw_m4_full.glb";
+            targetRadius = 0.176f;
+        } else if ("audi100".equals(cfg.id) || "w123".equals(cfg.id)) {
             donorId = "audi100";
             donorFile = "audi100.glb";
-            targetRadius = "w123".equals(cfg.id) ? 0.184f : ("bmw_m4".equals(cfg.id) ? 0.172f : 0.176f);
+            targetRadius = "w123".equals(cfg.id) ? 0.184f : 0.176f;
         } else {
             donorId = "yugo";
             donorFile = "yugo.glb";
@@ -836,6 +842,18 @@ public final class CarAssetTool {
                     sw.add(t.copy());
                 } else if (lm.contains("steeringcylinder") && czT > -0.805f) {
                     // Sculpted central hub boss connecting the 4 aluminum spoke bars
+                    sw.add(t.copy());
+                }
+            }
+        } else if ("bmw_m4".equals(donorId)) {
+            // Native 3,594-tri BMW M4 Competition steering wheel (rim, spokes, buttons, airbag hub; de-badged)
+            for (Tri t : raw) {
+                float cxT = (t.x0 + t.x1 + t.x2) / 3f;
+                float cyT = (t.y0 + t.y1 + t.y2) / 3f;
+                float czT = (t.z0 + t.z1 + t.z2) / 3f;
+                String lMat = t.matName.toLowerCase(Locale.ROOT);
+                if (lMat.contains("logo") || lMat.contains("window") || lMat.contains("dash")) continue;
+                if (cxT > -0.57f && cxT < -0.17f && cyT > 0.72f && cyT < 1.09f && czT > -0.445f && czT < -0.255f) {
                     sw.add(t.copy());
                 }
             }
@@ -903,7 +921,9 @@ public final class CarAssetTool {
         // Trim any steering column shaft / stalk behind the hub
         float[] sb = bounds(sw);
         float maxZ = sb[5];
-        float depthLimit = "carconcept".equals(donorId) ? 0.095f : ("audi100".equals(donorId) ? 0.072f : 0.056f);
+        float depthLimit = "carconcept".equals(donorId) ? 0.095f
+                : ("bmw_m4".equals(donorId) ? 0.112f
+                : ("audi100".equals(donorId) ? 0.072f : 0.056f));
         List<Tri> trimmed = new ArrayList<>(sw.size());
         for (Tri t : sw) {
             float czT = (t.z0 + t.z1 + t.z2) / 3f;
@@ -958,15 +978,15 @@ public final class CarAssetTool {
                     t.r = 0.13f; t.g = 0.14f; t.b = 0.17f; t.gloss = 0.42f; // Matte carbon central hub boss
                 }
             } else if ("bmw_m4".equals(cfg.id)) {
-                boolean topStripe = (cyT > targetRadius * 0.74f && Math.abs(cxT) < 0.018f);
-                if (topStripe) {
-                    t.r = 0.84f; t.g = 0.14f; t.b = 0.16f; t.gloss = 0.45f; // M-Sport 12-o'clock red marker
-                } else if (rDist > targetRadius * 0.74f) {
-                    t.r = 0.14f; t.g = 0.15f; t.b = 0.17f; t.gloss = 0.28f; // dark perforated M leather rim
-                } else if (rDist > targetRadius * 0.40f) {
-                    t.r = 0.56f; t.g = 0.59f; t.b = 0.64f; t.gloss = 0.72f; // brushed satin silver M spokes
+                // Native M4 Competition perforated black leather rim, satin silver M-Sport spoke bezel & shift paddles
+                if (lm.contains("interior181")) {
+                    t.r = 0.64f; t.g = 0.67f; t.b = 0.72f; t.gloss = 0.76f; // Brushed satin silver M-Sport trim & paddles
+                } else if (rDist > targetRadius * 0.75f) {
+                    t.r = 0.13f; t.g = 0.14f; t.b = 0.16f; t.gloss = 0.28f; // Thick perforated black M leather rim
+                } else if (rDist < targetRadius * 0.34f) {
+                    t.r = 0.15f; t.g = 0.16f; t.b = 0.18f; t.gloss = 0.24f; // Matte dark leather round airbag hub
                 } else {
-                    t.r = 0.15f; t.g = 0.16f; t.b = 0.19f; t.gloss = 0.26f; // dark leather airbag center boss
+                    t.r = 0.20f; t.g = 0.22f; t.b = 0.25f; t.gloss = 0.38f; // Dark charcoal multifunction switch pods
                 }
             } else if ("w123".equals(cfg.id)) {
                 if (rDist > targetRadius * 0.74f) {
@@ -1080,6 +1100,71 @@ public final class CarAssetTool {
             }
         }
         ImageIO.write(img, "png", outPng.toFile());
+    }
+
+    private static void patchIvMeshSteeringWheels(Path glbDir, Path modelsDir) throws Exception {
+        String[] ids = {"audi100", "niva", "bmw_m4", "w123", "yugo", "carconcept"};
+        for (int car = 0; car < ids.length; car++) {
+            Path p = modelsDir.resolve("car_" + car + ".ivmesh");
+            byte[] data = Files.readAllBytes(p);
+            int pos = 0;
+            int magic = readIntLE(data, pos); pos += 4;
+            if (magic != MAGIC) throw new IllegalStateException("Bad magic in " + p);
+            float[] bb = new float[6];
+            for (int i = 0; i < 6; i++) { bb[i] = readFloatLE(data, pos); pos += 4; }
+            float[] anchors = new float[4];
+            for (int i = 0; i < 4; i++) { anchors[i] = readFloatLE(data, pos); pos += 4; }
+            int secCount = readIntLE(data, pos); pos += 4;
+
+            @SuppressWarnings("unchecked")
+            List<Tri>[] sections = new List[SECTION_COUNT];
+            for (int s = 0; s < SECTION_COUNT; s++) sections[s] = new ArrayList<>();
+
+            for (int s = 0; s < secCount; s++) {
+                int triCount = readIntLE(data, pos); pos += 4;
+                byte[] regions = new byte[triCount];
+                System.arraycopy(data, pos, regions, 0, triCount);
+                pos += triCount;
+                for (int t = 0; t < triCount; t++) {
+                    Tri tri = new Tri();
+                    tri.section = s;
+                    tri.region = regions[t];
+                    float[][] v = new float[3][11];
+                    for (int k = 0; k < 3; k++) {
+                        v[k][0] = readShortLE(data, pos) / 2000f; pos += 2;
+                        v[k][1] = readShortLE(data, pos) / 2000f; pos += 2;
+                        v[k][2] = readShortLE(data, pos) / 2000f; pos += 2;
+                        v[k][3] = data[pos++] / 127f;
+                        v[k][4] = data[pos++] / 127f;
+                        v[k][5] = data[pos++] / 127f;
+                        v[k][6] = (data[pos++] & 0xFF) / 255f;
+                        v[k][7] = (data[pos++] & 0xFF) / 255f;
+                        v[k][8] = (data[pos++] & 0xFF) / 255f;
+                        v[k][9] = (data[pos++] & 0xFF) / 255f;
+                        int gb = data[pos++] & 0xFF;
+                        v[k][10] = gb >= 250 ? 2.0f : (gb / 200f);
+                    }
+                    tri.x0 = v[0][0]; tri.y0 = v[0][1]; tri.z0 = v[0][2];
+                    tri.nx0 = v[0][3]; tri.ny0 = v[0][4]; tri.nz0 = v[0][5];
+                    tri.x1 = v[1][0]; tri.y1 = v[1][1]; tri.z1 = v[1][2];
+                    tri.nx1 = v[1][3]; tri.ny1 = v[1][4]; tri.nz1 = v[1][5];
+                    tri.x2 = v[2][0]; tri.y2 = v[2][1]; tri.z2 = v[2][2];
+                    tri.nx2 = v[2][3]; tri.ny2 = v[2][4]; tri.nz2 = v[2][5];
+                    tri.r = (v[0][6] + v[1][6] + v[2][6]) / 3f;
+                    tri.g = (v[0][7] + v[1][7] + v[2][7]) / 3f;
+                    tri.b = (v[0][8] + v[1][8] + v[2][8]) / 3f;
+                    tri.a = (v[0][9] + v[1][9] + v[2][9]) / 3f;
+                    tri.gloss = (v[0][10] + v[1][10] + v[2][10]) / 3f;
+                    if (s < SEC_STEERING_WHEEL) sections[s].add(tri);
+                }
+            }
+            CarConfig cfg = CONFIGS.get(ids[car]);
+            sections[SEC_STEERING_WHEEL] = extractRealSteeringWheel(cfg, glbDir);
+            writeIvMesh(p, bb, anchors, sections);
+            System.out.printf("Patched %s: preserved %d body/int tris, added %d steer tris (%d KB)%n",
+                    p.getFileName(), sections[0].size() + sections[1].size() + sections[6].size(),
+                    sections[SEC_STEERING_WHEEL].size(), Files.size(p) / 1024);
+        }
     }
 
     private static void rebuildAllCars(Path glbDir, Path modelsDir, Path thumbsDir) throws Exception {
